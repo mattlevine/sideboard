@@ -55,20 +55,20 @@ function CloudSetup({ onOpenChat }: { onOpenChat?: (id: string) => void }) {
             <li>
               A Claude subscription, for <code>claude setup-token</code>, and for Codex a ChatGPT plan
             </li>
-            <li>Docker, and a Sideboard checkout at this app’s version to build the cloud bundles</li>
           </ul>
           <p className="settings-hint cloud-setup-lead">Then:</p>
           <ol className="settings-hint cloud-setup-list">
-            <li>Build the two bundles (the full steps have the commands)</li>
             <li>
               <code>sideboard cloud init --name &lt;name&gt; --org &lt;fly-org&gt; --sprites-org &lt;sprites-org&gt;</code>
             </li>
             <li>
               <code>sideboard cloud deploy --workspaces</code>
+              <br />
+              It downloads this release’s cloud bundles. If it says the release has none, build them from source with Docker (see Full steps).
             </li>
             <li>
               Approve it in Needs you. Then paste your <code>claude setup-token</code> under Claude and sign in under ChatGPT, which appear here. New
-              workspace then offers Cloud under ···.
+              workspace still creates on this Mac; ask your Lead to start one directly in the cloud.
             </li>
           </ol>
           <p className="settings-hint">

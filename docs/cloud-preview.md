@@ -6,7 +6,7 @@ The design, threat model and checklists are in [system/self-hosted-cloud.md](sys
 
 ## The short way: your Lead
 
-**Settings → Cloud → Set up with your Lead.** The Lead does the steps it can: it finds your org slugs, builds the bundles, writes the stack file and checks the result. It asks you for your logins, one `deploy` command to paste into a terminal, the approval and your sign-ins. The rest of this page is the same setup by hand, and the security limits, which apply either way.
+**Settings → Cloud → Set up with your Lead.** The Lead does the steps it can: it finds your org slugs, builds the bundles if your release has none, writes the stack file and checks the result. It asks you for your logins, one `deploy` command to paste into a terminal, the approval and your sign-ins. The rest of this page is the same setup by hand, and the security limits, which apply either way.
 
 ## What you need
 
@@ -27,7 +27,7 @@ The design, threat model and checklists are in [system/self-hosted-cloud.md](sys
 - **A Claude subscription** (Pro, Max, Team or Enterprise). Cloud agents run Claude on it: you paste one `claude setup-token` into Settings → Cloud ([Sign in to Claude](#sign-in-to-claude)). No Anthropic API key is used.
 - **For Codex, a ChatGPT plan.** Cloud agents run Codex on it: you sign in from Settings → Cloud ([Sign in to ChatGPT](#sign-in-to-chatgpt)). No OpenAI API key is used. The browser sign-in needs the `codex` CLI on this Mac; without it, use a code.
 - **A GitHub account that can own an App** and install it on the repos you want in the cloud (for an organization's repos, the right to create an App in it). No GitHub token is needed. See [Connect GitHub](#connect-github).
-- **Docker**, while the preview builds its own workspace and host bundles (below).
+- **Docker**, only if your release carries no bundles (0.1.403 and earlier) or you want to build them yourself ([Deploy](#deploy), step 1).
 
 ## Where it is in the app
 
@@ -35,7 +35,9 @@ There is nothing to turn on. **Settings → Cloud** is there for everyone, and s
 
 ## Deploy
 
-1. **Build the workspace and host bundles** from a Sideboard checkout at your release's tag. Releases do not publish them yet. The cloud host runs on a Sprite too, from the second bundle:
+1. **The workspace and host bundles come from the release.** Starting with the first release that carries them (after 0.1.403), each GitHub Release has `sideboard-workspace-bundle.tgz` and `sideboard-cloud-host-bundle.tgz`. `deploy` and `upgrade` download the ones for the release they are deploying, about 250 MB each, and use a download only if its sha256 matches the one recorded on that release's image on GHCR. There is nothing to do in this step.
+
+   **To build them yourself**, for a release that carries none (0.1.403 and earlier) or to run your own build, work from a Sideboard checkout at your release's tag. The cloud host runs on a Sprite too, from the second bundle. A path you export wins over the download, and that file is used as it is, with no digest check:
 
    ```bash
    docker buildx build --platform linux/amd64 --load --target build -f apps/workspace/Dockerfile -t sideboard-workspace-build .
@@ -173,7 +175,7 @@ It shows under **Cloud workspaces** in Needs you. Its questions and approvals wa
 
 `deploy` never changes the code of a host that exists. After you update Sideboard, move the host yourself:
 
-1. **Build both bundles at the new release's tag** and export both paths, as in [Deploy](#deploy), step 1. `upgrade` refuses a bundle built from another release.
+1. **The bundles:** `upgrade` downloads the new release's own, as in [Deploy](#deploy), step 1. If you build them yourself, build both at the new release's tag and export both paths; if you exported the paths for an earlier release, unset them or rebuild. `upgrade` refuses a bundle built from another release.
 2. **In a terminal** (agents cannot run it), with Sideboard open on this Mac:
 
    ```bash
@@ -260,3 +262,4 @@ No prompt asks you first, and the audit log shows the server's name, not what wa
 
 - **Releases before 0.1.392 have no public cloud host image.** The release workflow publishes `ghcr.io/mattlevine/sideboard-cloud-host` and `sideboard-workspace`. For a release with none, `deploy` stops with "No cloud host image for release …".
 - `deploy` pins the image by digest. `gh attestation verify oci://<image>@<digest> --repo mattlevine/sideboard` checks that this repository's release workflow built it.
+- **The downloaded bundles** are checked against the digest on the release's image, which is kept apart from the release's files: replacing a file on the release is not enough to get it deployed. The same release workflow writes both, so someone who controls that workflow or can push the images controls both. The workflow also attests each bundle: download one and run `gh attestation verify sideboard-cloud-host-bundle.tgz --repo mattlevine/sideboard`. `deploy` does not check the attestation.

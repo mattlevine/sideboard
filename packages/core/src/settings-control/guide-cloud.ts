@@ -11,7 +11,7 @@ import { bundledCliCommand } from './bundled-cli.js';
 import { CLOUD_PREVIEW_DOC, done, todo, type CloudSnapshot, type SetupGuide } from './guide-types.js';
 import { settingsPaneLink } from './registry.js';
 
-/** The bundles, where the guide's commands put them (docs/cloud-preview.md). */
+/** Bundles built from source, where the guide's commands put them (docs/cloud-preview.md). Without these, the CLI downloads the release's own. */
 const BUNDLES = 'SIDEBOARD_SPRITES_BUNDLE=$HOME/sideboard-workspace-bundle.tgz SIDEBOARD_SPRITES_HOST_BUNDLE=$HOME/sideboard-cloud-host-bundle.tgz';
 
 /**
@@ -37,7 +37,8 @@ export function cloudGuide(bundled: string | null): SetupGuide {
           `You do this step yourself. ${whichCli}`,
           '1. `fly auth whoami`; if signed out, they run `fly auth login`. Sideboard must be signed in under Settings → Remote.',
           '2. Sprites org slug: `fly orgs list`, then `fly sprites api -o <fly-org> /v1/sprites` and read org.name. `fly orgs list` calls the personal org "personal", which is not its slug. Do not send them to a dashboard for it.',
-          '3. Releases do not publish the two bundles yet. With Docker running, create a workspace on the Sideboard repo (add https://github.com/mattlevine/sideboard as a project if needed), `git fetch --tags && git checkout --detach v<cli version>`, and run the commands in its docs/cloud-preview.md under Deploy, step 1, as a long-running job. They build for linux/amd64, which is slow on Apple Silicon: tell the person.',
+          '3. Bundles: build nothing if `gh release view v<cli version> -R mattlevine/sideboard --json assets` lists sideboard-workspace-bundle.tgz and sideboard-cloud-host-bundle.tgz (releases after 0.1.403 that carry them): deploy downloads them.',
+          'Otherwise, with Docker running, in a workspace on https://github.com/mattlevine/sideboard (add the project if needed), `git fetch --tags && git checkout --detach v<cli version>`, and run its docs/cloud-preview.md Deploy step 1 as a long-running job (slow on Apple Silicon: say so).',
           '4. `<cli> cloud init --name <name> --org <fly-org> --sprites-org <sprites-org>` with the real slugs (`--org personal` works; with one org both flags can be left out). Tell them the estimate it prints. A personal org works; a dedicated one is safer, because a stolen host token might reach that org\'s private network.',
         ].join('\n'),
         action: { kind: 'person', agentRuns: true, link: settingsPaneLink('cloud'), command: `${cli} cloud init --name <name> --org <fly-org> --sprites-org <sprites-org>` },
@@ -48,13 +49,14 @@ export function cloudGuide(bundled: string | null): SetupGuide {
         title: 'Deploy the cloud host',
         how: [
           'Deploy is human-only; agents cannot run it. Give the person this one line, filled in and checked, to paste into their own terminal:',
-          `\`${BUNDLES} ${cli} cloud deploy --workspaces\``,
+          `\`${cli} cloud deploy --workspaces\``,
+          `Source-built bundles: put \`${BUNDLES}\` in front.`,
           'It takes several minutes, prints a code, waits for their approval on this Mac, and ends with "Deploy complete". If it stops first, read the error with them; the same line resumes.',
-          'A host that already exists keeps its code. To move it to a newer release, build both bundles at that tag and they run the same line with `cloud upgrade` in place of `cloud deploy --workspaces`.',
+          'A host that already exists keeps its code. To move it to a newer release, they run the same line with `cloud upgrade` in place of `cloud deploy --workspaces` (source bundles: rebuild them first).',
           'You cannot see their terminal: ask, and go on only once they say it printed "Deploy complete". Then run `<cli> cloud status` yourself.',
           'A running deploy holds a "host access" token, so revoke none before they have seen "Deploy complete". Then, for a leftover Sprites org token status flags, say which one, and only on their yes revoke it with `fly sprites api -o <fly-org> /v1/tokens/<id> -X DELETE` (`… /v1/tokens` lists them). Never revoke a token status does not flag, or the "flyctl" one your own `fly sprites` calls made.',
         ].join('\n'),
-        action: { kind: 'person', link: settingsPaneLink('cloud'), command: bundled ? `${BUNDLES} ${bundled} cloud deploy --workspaces` : 'sideboard cloud deploy --workspaces' },
+        action: { kind: 'person', link: settingsPaneLink('cloud'), command: `${cli} cloud deploy --workspaces` },
         check: (ctx) => (ctx.cloud()?.deployed ? done('A cloud host is deployed.') : todo('No cloud host deployed from this Mac yet.')),
       },
       {

@@ -97,6 +97,10 @@ describe('Settings → Cloud', () => {
     const manual = container.querySelector('details.cloud-setup-manual')!;
     expect([manual.querySelector('summary')!.textContent, manual.hasAttribute('open')]).toEqual(['Set up by hand', false]);
     expect(manual.textContent).toContain('sideboard cloud deploy --workspaces');
+    // A release carries the bundles, so Docker and a source build are only the fallback.
+    expect(manual.textContent).toContain('It downloads this release’s cloud bundles. If it says the release has none, build them from source with Docker');
+    expect(manual.textContent).not.toContain('Build the two bundles');
+    expect(manual.querySelector('ul')!.textContent).not.toContain('Docker');
 
     await act(async () => button('Set up with your Lead').click());
     expect(calls).toEqual([['lead-1', expect.stringContaining('get_setup_guide id "cloud-preview"')]]);
