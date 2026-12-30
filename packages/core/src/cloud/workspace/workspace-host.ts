@@ -1,5 +1,4 @@
 import { join } from 'node:path';
-import type { AgentSpawner } from './agent-spawner.js';
 import { listedQuestion, type AnsweredDeps } from './answered.js';
 import { AskDesk } from './ask-desk.js';
 import { cloneCheckout } from './clone-checkout.js';
@@ -7,15 +6,16 @@ import { CloudChats, MOVED_NOTE } from './cloud-chats.js';
 import type { CloudSpawnDeps } from './cloud-spawn.js';
 import { DeviceTrust } from './device-trust.js';
 import { waitForGithubTrust } from './github-ca.js';
-import type { CloudHarnessId } from '../harnesses.js';
 import type { HarnessCommand } from './harness-launch.js';
+import { PromptRunTurns, runEnd, turnRun, type SendExtras } from './prompt-run.js';
+import type { WorkspaceHostOptions } from './workspace-host-options.js';
 import { handover, type Handover } from './handover.js';
-import { fetchLaunchEnv, openControl, postAudit, type ControlChannel, type HostTarget } from './host-link.js';
+import { fetchLaunchEnv, openControl, postAudit, type ControlChannel } from './host-link.js';
 import { applyOp } from './workspace-ops.js';
 import { answerRead, chatRow, receiptsFor } from './workspace-read.js';
 import { WorkspaceRepo } from './workspace-repo.js';
 import { newId, WorkspaceStore, type Chat } from './workspace-store.js';
-import { WORKSPACE_PATHS, WORKSPACE_SPEAKS, type HostToWorkspace, type SignedLease, type WorkspaceBoot, type WorkspaceEvent } from './wire.js';
+import { WORKSPACE_PATHS, WORKSPACE_SPEAKS, type HostToWorkspace, type SignedLease, type WorkspaceEvent } from './wire.js';
 import { setCodexAuthFile } from './codex-auth-file.js';
 
 /**
@@ -33,7 +33,7 @@ import { setCodexAuthFile } from './codex-auth-file.js';
  * its receipt in the same commit (§18.3, §18.4).
  */
 
-export type { HarnessCommand };
+export type { HarnessCommand, WorkspaceHostOptions };
 export { DirectSpawner, type AgentProcess, type AgentSpawner } from './agent-spawner.js';
 
 /** A send to an idle chat is answered once its turn starts, or after this long. */
@@ -42,45 +42,11 @@ const TURN_START_WAIT_MS = 10_000;
 /** A turn from its start on the runner to its end. */
 type TurnSlot = { turnId: string; launchId: string | null };
 
-export type WorkspaceHostOptions = {
-  boot: WorkspaceBoot;
-  target: HostTarget;
-  machineToken: string;
-  storeDir: string;
-  checkoutDir: string;
-  spawner: AgentSpawner;
-  /** What root found at the taint marker at this boot (§7). */
-  taintMarker: 'present' | 'absent' | 'unreadable';
-  release: string;
-  /** The lease goes where the root watchdog reads it; this process cannot forge one (it is signed). */
-  writeLease?: (lease: SignedLease) => void;
-  harness?: HarnessCommand;
-  /** Tests: the harnesses that may run here; the shipped ones when unset (harnesses.ts). */
-  enabledHarnesses?: ReadonlySet<CloudHarnessId>;
-  /** Base env for agent processes (PATH, HOME); never a credential. */
-  baseEnv?: Record<string, string>;
-  idleReportMs?: number;
-  /** S4: where the egress proxy writes its CA bundle and git config; unset where nothing intercepts GitHub. */
-  githubTrustDir?: string;
-  /** Where Codex's sign-in file is kept (the creds tmpfs). */
-  credsDir?: string;
-  /** Where repos are cloned from (tests point it at local bare repos). */
-  gitBase?: string;
-  /** Tests: the programs that write a takeover's files and read them back (handover.ts). */
-  handoffArgv?: string[];
-  handbackArgv?: string[];
-  now?: () => number;
-  log?: (line: string) => void;
-  /** Tests: how long a turn holds for an answer (ask-desk.ts `ASK_HOLD_MS`). */
-  askHoldMs?: number;
-  /** Tests: how long setup may run (setup.ts `SETUP_TIMEOUT_MS`). */
-  setupTimeoutMs?: number;
-};
-
 export class WorkspaceHost {
   readonly store: WorkspaceStore;
   private readonly chats: CloudChats;
   private readonly asks: AskDesk;
+  private readonly runs: PromptRunTurns;
   private readonly devices: DeviceTrust;
   private readonly handover: Handover;
   /** C5: setup, run-script sides and notes for the Mac. */
@@ -114,6 +80,7 @@ export class WorkspaceHost {
     this.store = new WorkspaceStore(opts.storeDir, opts.boot.workspaceId, this.now);
     this.archiving = this.store.frozen() !== null;
     this.devices = new DeviceTrust(opts.storeDir, opts.target.pin);
+    this.runs = new PromptRunTurns(this.store);
     this.asks = new AskDesk({ store: this.store, trust: this.devices, workspaceId: opts.boot.workspaceId, hostKey: opts.target.pin, hostBoot: () => this.hostBoot, hostAskLimit: () => this.hostAskLimit, forward: (events) => this.forward(events), now: this.now, holdMs: opts.askHoldMs });
     const spawn: CloudSpawnDeps = {
       boot: opts.boot,
@@ -140,6 +107,7 @@ export class WorkspaceHost {
       signInRejected: (launchId) => this.send({ type: 'sign-in-rejected', launchId }),
       writeSignInFile: (auth) => this.signInFile(auth),
       dead: () => this.stopped,
+      prepare: (chatId) => this.runs.prepare(chatId, () => this.repo.reset(opts.gitBase)),
       setup: (chatId, stopped) => this.repo.setup.forTurn(chatId, stopped),
     };
     this.repo = new WorkspaceRepo({
@@ -161,6 +129,7 @@ export class WorkspaceHost {
       // A `row` entry: every cloud host journals it, and an older reader ignores what it does not know.
       show: (chatId, shown) => this.forward(this.store.commit(() => ({ events: [['row', { chatId, ...shown }]] }))),
       repo: this.repo,
+      runs: this.runs,
       spawn,
       onTurnStarted: (chatId, prompt) => this.onTurnStarted(chatId, prompt),
       onTurnFinished: (chatId, exitCode, wasStopped) => this.onTurnFinished(chatId, exitCode, wasStopped),
@@ -347,7 +316,7 @@ export class WorkspaceHost {
       for (const item of chat.queue) {
         const i = queued.indexOf(item.text);
         if (i >= 0) queued.splice(i, 1);
-        else await this.chats.send(chat.chatId, chat.title, item.text);
+        else await this.chats.send(chat.chatId, chat.title, item.text, item.run);
       }
     }
   }
@@ -357,6 +326,7 @@ export class WorkspaceHost {
     return applyOp(
       {
         workspaceId: this.opts.boot.workspaceId,
+        boot: this.opts.boot,
         store: this.store,
         chats: this.chats,
         asks: this.asks,
@@ -368,7 +338,7 @@ export class WorkspaceHost {
         forward: (events) => this.forward(events),
         row: (chat) => this.row(chat),
         answerDeps: this.answerDeps,
-        sendAndStart: (chatId, title, text) => this.sendAndStart(chatId, title, text),
+        sendAndStart: (chatId, title, text, extras) => this.sendAndStart(chatId, title, text, extras),
         runSetupAgain: () => void this.repo.setup.runAgain(),
       },
       op,
@@ -380,14 +350,14 @@ export class WorkspaceHost {
   }
 
   /** Send to an idle chat and wait for its turn to exist. */
-  private async sendAndStart(chatId: string, title: string, text: string): Promise<void> {
+  private async sendAndStart(chatId: string, title: string, text: string, extras?: SendExtras): Promise<void> {
     let timer: NodeJS.Timeout | undefined;
     const started = new Promise<void>((resolve) => {
       this.starting.set(chatId, resolve);
       timer = setTimeout(resolve, TURN_START_WAIT_MS);
     });
     try {
-      await this.chats.send(chatId, title, text);
+      await this.chats.send(chatId, title, text, extras);
       if (!this.running.has(chatId)) await started;
     } finally {
       clearTimeout(timer);
@@ -405,7 +375,7 @@ export class WorkspaceHost {
         // The send this turn answers; a continue the runner queued itself answers none.
         const at = chat.queue.findIndex((q) => q.text === prompt);
         const sent = at >= 0 ? chat.queue.splice(at, 1)[0] : undefined;
-        chat.turns.push({ turnId, state: 'running', startedAt: this.now(), ...(sent ? { sendOpId: sent.opId } : {}) });
+        chat.turns.push({ turnId, state: 'running', startedAt: this.now(), ...(sent ? { sendOpId: sent.opId } : {}), ...turnRun(sent) });
         this.store.upsertChat(chat);
         return { events: [['turn', { chatId, turnId, state: 'running', planMode: this.chats.planMode(chatId), ...(sent ? { sendOpId: sent.opId } : {}) }]] };
       }),
@@ -426,7 +396,7 @@ export class WorkspaceHost {
         const t = chat.turns.find((x) => x.turnId === slot.turnId);
         if (t) Object.assign(t, { state, endedAt: this.now(), exitCode, ...(slot.launchId ? { launchId: slot.launchId } : {}) });
         this.store.upsertChat(chat);
-        return { events: [['turn', { chatId, turnId: slot.turnId, state, planMode: this.chats.planMode(chatId) }]] };
+        return { events: [['turn', { chatId, turnId: slot.turnId, state, planMode: this.chats.planMode(chatId), ...runEnd(t) }]] };
       }),
     );
     if (this.running.size === 0 && !this.waitingToStart()) this.idleSince = this.now();

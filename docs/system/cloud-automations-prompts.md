@@ -1,6 +1,6 @@
 # Prompt automations in the person's cloud
 
-**Contract only. Nothing is switched on:** no host lists `prompt-automations` (`PROMPT_AUTOMATIONS_FEATURE`), so no Mac sends anything about a prompt automation and no screen shows the switch.
+**The contract and the workspace side are built. Nothing is switched on:** no host lists `prompt-automations` (`PROMPT_AUTOMATIONS_FEATURE`), so no Mac sends anything about a prompt automation and no screen shows the switch.
 
 Command automations can already run in the person's cloud ([cloud-automations-sandbox.md](cloud-automations-sandbox.md)). This is the same choice for prompt automations: the switch **Continue in cloud when the Mac is closed** (`cloud/automation/cloud-switch.ts`), off by default, on both kinds. The cloud is the backup: the Mac runs an automation while it can.
 
@@ -38,22 +38,37 @@ Ask `hasNoCheckout(kind)`, never whether there is a kind: an `automation` worksp
 - Store the project as `ScheduledTask.projectPath: string | null`, a registered repository's path. The upload turns it into `PromptProject`.
 - A switched-off automation has no gate and fires as before.
 
-### Workspace side
+## In the workspace
 
-- Add `automation` to `WORKSPACE_SPEAKS.features` once the image handles it. Until then the host releases nothing to it.
-- Take the `prompt-run` operation (`PromptRunPayload`), only from `PROMPT_RUN_PRINCIPAL`, with a receipt like any operation. `reset`: stash and return to the default branch first. Then the new chat takes the model, effort, fast and plan settings, and the text is sent.
-- When that chat's turn ends, add `promptRun: { run, cannot? }` to the body of its `turn` event. `cannot` is what the `automation_cannot_run(reason)` tool was given.
-- `boot.promptAutomation` says to offer that tool (also in an orchestration chat), and `macPath` says what to link to the checkout.
+Built (`cloud/workspace/`): the image says it runs the `automation` kind, and takes a `prompt-run` operation only from `PROMPT_RUN_PRINCIPAL`.
+
+| File | Does |
+|---|---|
+| `prompt-run.ts` | The operation; the run on its queued message, then on its turn; `promptRun` on the event that ends it; `automation_cannot_run` |
+| `reset-checkout.ts` | Back to the default branch before a run |
+| `mac-path.ts` | The link from the Mac's checkout path, made by root at boot (both supervisors) |
+
+- **One run is one turn.** A follow-up in the same chat is no run. If the runner continues a crashed turn by itself, the run has already failed: a crashed turn does not count.
+- **A run id runs once**, whatever operation carries it. A repeat answers `applied` with `already`.
+- **The reset happens inside the run's turn**, in setup's queue, not while the operation is handled: a first run waits for the clone and setup, and Stop still works. A reset that fails ends the run with the reason, and the agent is not started.
+- **Nothing is thrown away.** Uncommitted and untracked files are stashed, a commit that only that checkout holds gets a `sideboard/kept-…` branch, and ignored files stay.
+- **Only an automation's own workspace is reset**, and only when asked. A `prompt-run` into a person's workspace runs on the files as they are.
+- **Refused while another chat there is working**, when it would reset: the files would move under it.
+- **A new run chat is `startedBy: person`**: they signed its words. An existing chat keeps its settings.
+- **A machine that stops mid-run** says so when it starts again (`workspace-store.ts`), with the run's end.
+- **A run gets only keys confirmed cloud-only**, on any host (`launch-release.ts`), and none of the account's claude.ai connectors. `leave_note_for_mac` refuses in an automation workspace.
 
 ### Cloud host
 
 - Give `HostAutomations.prompts` a `HostPromptAutomations`: `holds`, `list` (`claimedPrompt` of each spec that can run), `run`, `ended`. `run` resolves when the run counts and throws the reason when it does not.
 - Create with `pool.create(opId, { promptAutomation, kind, … })`: `kind: 'automation'` with a project, `'orchestration'` without. One workspace per automation, kept.
-- Forward a `prompt-run` operation to it and read its end with `promptRunEndOf` from the journaled events. A budget stop, a lost machine and the run limit end a run with no such event.
+- Forward a `prompt-run` operation to it and read its end with `promptRunEndOf` from the journaled events. A budget stop, a lost machine and the run limit end a run with no such event. A `refused` receipt is a run that did not start; a retry uses a new operation id and the same run id.
+- The harness, autonomy, project and Mac path are the workspace's, from its create. A change to one in a new approval needs a new workspace.
+- An image from before this kind refuses `prompt-run` in an orchestration chat (which it would otherwise start), and gets no launch for an `automation` row.
 - Upload commands arrive in `automation-part` messages beside the command ones: branch on `isPromptCommand` before the command store, and add `prompts: HostPromptRow[]` to `automation-rows`.
 - Still to do there: alerts read `automationStore(host).watched()`, which knows command automations only; the automations' budget and names go by the machine's name; a question from a cloud turn does not push.
 
 ### Later
 
-- **Approval and the way home** (Mac): `PromptCloudRecord` in a file of its own, the upload, and what the Mac does with a row that has `promptAutomation`. Until then, such a row is a cloud workspace like any other to the Mac. The Mac's claim source (`setCloudAutomationSource`) lists prompt automations only while the host lists `prompt-automations`.
+- **Approval and the way home** (Mac): `PromptCloudRecord` in a file of its own, the upload, and what the Mac does with a row that has `promptAutomation`. Until then, such a row is a cloud workspace like any other to the Mac, and its return carries files: a chat-only return needs `noCheckout` for the kind in `cloud/workspace/handover.ts`. The Mac's claim source (`setCloudAutomationSource`) lists prompt automations only while the host lists `prompt-automations`.
 - **A run already going on the Mac** continuing in the cloud, chat-bound automations, data files, orchestration tools and the ticket trigger.

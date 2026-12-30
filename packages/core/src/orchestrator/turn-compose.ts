@@ -1,3 +1,4 @@
+import { attachmentBlock } from '../composer/attachment-block.js';
 import { CLOUD_ALSO_PREFIX, CLOUD_TEXT_PREFIX, formatInjectedNoticesForTurn, pendingInjectedNotices } from '../threads/injected-notices.js';
 import { withTimeout } from '../agents/turn-trace.js';
 import { turnOpening } from '../agents/turn-meter.js';
@@ -386,7 +387,9 @@ export function composeIsolatedTurn(deps: ComposeDeps, turn: TurnRequest): Compo
     promptForAgent: () => {
       const draft = deps.openSteerPrompt.get(turn.threadId);
       if (draft) draft.spawned = true;
-      return [missed, draft?.text ?? turn.promptText].filter((part) => part !== null).join('\n\n');
+      // A prompt automation's run brings its files; a device's send to the cloud carries none.
+      const files = attachmentBlock(turn.turnAttachments);
+      return [missed, draft?.text ?? turn.promptText, files || null].filter((part) => part !== null).join('\n\n');
     },
     retryPrefix: seed,
     peerNotes: null,

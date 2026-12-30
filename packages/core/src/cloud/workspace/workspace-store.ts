@@ -6,6 +6,7 @@ import { sha256B64url, toB64url, utf8 } from '../encoding.js';
 import type { TurnAsk } from '../turn-ask.js';
 import type { ThreadMessage } from '../../types/thread.js';
 import { keepNotes, type CloudNote } from '../mac-note-wire.js';
+import { runEnd, type QueuedRun, type TurnRun } from './prompt-run.js';
 import type { WorkspaceEvent } from './wire.js';
 
 /**
@@ -29,8 +30,8 @@ import type { WorkspaceEvent } from './wire.js';
  * applies the rest. No reader ever sees an answered ask without its receipt.
  */
 
-export type Turn = { turnId: string; state: 'running' | 'done' | 'failed' | 'stopped' | 'killed'; startedAt: number; endedAt?: number; launchId?: string; exitCode?: number | null; sendOpId?: string };
-export type QueuedSend = { opId: string; text: string; at: number };
+export type Turn = { turnId: string; state: 'running' | 'done' | 'failed' | 'stopped' | 'killed'; startedAt: number; endedAt?: number; launchId?: string; exitCode?: number | null; sendOpId?: string; /** A prompt automation's run (prompt-run.ts). */ run?: TurnRun };
+export type QueuedSend = { opId: string; text: string; at: number; run?: QueuedRun };
 export type Chat = {
   chatId: string;
   title: string;
@@ -143,14 +144,16 @@ export class WorkspaceStore {
     this.wgen = toB64url(randomBytes(12));
     this.meta.generations.push({ wgen: this.wgen, lastSeq: 0 });
     // A turn that was running when the machine stopped did not finish. It is said as well as kept: a machine that
-    // died said nothing, and every device would go on reading the turn as running.
+    // died said nothing, and every device would go on reading the turn as running. A prompt run's end goes with it,
+    // so the cloud host does not wait out the run's limit.
     this.commit(() => ({
       events: Object.values(this.chats).flatMap((chat) =>
         chat.turns
           .filter((t) => t.state === 'running')
           .map((t): [WorkspaceEvent['kind'], Record<string, unknown>] => {
             Object.assign(t, { state: 'stopped', endedAt: this.now() });
-            return ['turn', { chatId: chat.chatId, turnId: t.turnId, state: 'stopped' }];
+            if (t.run) t.run = { ...t.run, cannot: t.run.cannot ?? 'the workspace stopped during the run' };
+            return ['turn', { chatId: chat.chatId, turnId: t.turnId, state: 'stopped', ...runEnd(t) }];
           }),
       ),
     }));

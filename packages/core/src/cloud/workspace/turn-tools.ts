@@ -9,7 +9,9 @@ import type { AgentProcess } from './agent-spawner.js';
 import type { AskDesk } from './ask-desk.js';
 import { ASK_HOLD_MS } from './ask-desk.js';
 import { withClaudeControl } from './claude-control.js';
-import { cloudDirective, cloudToolServer, ORCHESTRATION_DIRECTIVE, type CloudToolsContext } from './cloud-tools.js';
+import { cloudDirective, cloudToolServer, ORCHESTRATION_DIRECTIVE, runDirective, type CloudToolsContext } from './cloud-tools.js';
+import type { PromptRunTurns } from './prompt-run.js';
+import type { PromptAutomationRef } from './wire.js';
 import type { CloudScripts } from './script-sides.js';
 import { cloudCanUseTool } from './turn-asks.js';
 import type { CloudShown, ShowBudget } from './show-tools.js';
@@ -44,13 +46,17 @@ export type TurnToolsDeps = {
   desk: AskDesk;
   /** §26.6: these turns are an orchestration chat's. */
   orchestration?: boolean | undefined;
+  /** A prompt automation runs in this workspace (`boot.promptAutomation`). */
+  automation?: PromptAutomationRef | undefined;
+  /** The run a chat's turn carries. */
+  runs: Pick<PromptRunTurns, 'isRun' | 'cannot'>;
   /** The chat's record as it stands now. */
   thread(chatId: string): Thread | null;
   leavePlanMode(chatId: string): void;
   show(chatId: string, shown: CloudShown): void;
   /** C5: the run scripts by side, what a turn is told of them, and a note left for the Mac. */
   scripts(): Promise<CloudScripts>;
-  briefing(): Promise<string>;
+  briefing(opts: { notes: boolean }): Promise<string>;
   leaveNote(chatId: string, script: string, reason: string): Promise<string>;
 };
 
@@ -139,8 +145,13 @@ export class CloudTurnTools implements TurnTools {
       scripts: () => this.deps.scripts(),
       leaveNote: (script, reason) => this.deps.leaveNote(chatId, script, reason),
     };
+    const { automation, orchestration } = this.deps;
+    const scheduled = Boolean(automation) || this.deps.runs.isRun(chatId);
+    if (scheduled) ctx.cannotRun = (reason) => this.deps.runs.cannot(chatId, reason);
+    ctx.automationWorkspace = Boolean(automation);
     this.launches.set(bearer, ctx);
-    const directive = this.deps.orchestration ? ORCHESTRATION_DIRECTIVE : [cloudDirective(thread.agent), await this.deps.briefing()].filter(Boolean).join('\n');
+    const base = orchestration ? ORCHESTRATION_DIRECTIVE : [cloudDirective(thread.agent), await this.deps.briefing({ notes: !automation })].filter(Boolean).join('\n');
+    const directive = scheduled ? `${base}\n${runDirective({ checkout: Boolean(automation) && !orchestration, macPath: automation?.macPath ?? null })}` : base;
     const shared = { directive, close: () => void this.launches.delete(bearer) };
     if (codex) {
       const at = 'mcp_servers.sideboard';

@@ -5,6 +5,7 @@ import { isIP } from 'node:net';
 import { verifyLease } from '../host/launch-bearers.js';
 import { workspaceRuleset } from './nftables.js';
 import { pipeLines } from './entry.js';
+import { linkMacPath } from './mac-path.js';
 import { LEASE_MS, WORKSPACE_PATHS, type WorkspaceBoot } from './wire.js';
 
 /**
@@ -118,6 +119,8 @@ export async function runSupervisor(opts: SupervisorOptions): Promise<void> {
     mkdirSync(dir, { recursive: true });
     own(dir, uid, uid, mode);
   }
+
+  linkMacPath(boot.promptAutomation?.macPath, (script) => execFileSync('sh', ['-c', script], { stdio: 'pipe' }), say);
 
   // 5. Harness logins live in tmpfs only (§6.3): never on the volume, so never in a snapshot.
   mkdirSync(WORKSPACE_PATHS.creds, { recursive: true });

@@ -1,0 +1,228 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { pushSecrets, workspaceOp } from './client/client-flows.js';
+import { newOpId } from './client/client-outbox.js';
+import { opFingerprint } from './op-envelope.js';
+import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
+import { approveAsOwner } from './testing/flows.js';
+import { standInSpawner } from './testing/stand-in-claude.js';
+import { startWorkspaces } from './testing/workspace-stack.js';
+import { PROMPT_RUN_OP, PROMPT_RUN_PRINCIPAL, promptRunEndOf, type PromptRunPayload } from './workspace/prompt-run-wire.js';
+import { DirectSpawner, type AgentSpawner } from './workspace/workspace-host.js';
+
+/**
+ * A prompt automation's firing in its workspace
+ * (docs/system/cloud-automations-prompts.md): a real relay, cloud host,
+ * workspace host and git; "claude" is a stand-in that calls the turn's tools.
+ */
+
+const RUN_TEXT = '[Scheduled: Morning notes]\nSummarize yesterday’s commits.';
+const MAC_PATH = '/Users/alex/code/widgets';
+
+const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+
+/** Git and the host's own programs run for real; a "claude" launch is the stand-in. */
+function spawners() {
+  const direct = new DirectSpawner();
+  const stand = standInSpawner();
+  const spawner: AgentSpawner = {
+    spawn: (spec) => (spec.argv.includes('--mcp-config') ? stand.spawner.spawn(spec) : direct.spawn(spec)),
+    killAll: () => direct.killAll(),
+  };
+  return { spawner, turns: stand.started };
+}
+
+describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, () => {
+  let stack: CloudStack | undefined;
+  let ws: Awaited<ReturnType<typeof startWorkspaces>> | undefined;
+  afterEach(async () => {
+    await ws?.close();
+    await stack?.close();
+    ws = undefined;
+    stack = undefined;
+  });
+
+  async function setup(opts: { kind?: 'automation' | 'orchestration' | 'none'; automation?: boolean } = {}) {
+    const kind = opts.kind ?? 'automation';
+    stack = await startCloudStack();
+    const { mac } = await approveAsOwner(stack);
+    const secret = (project: string, name: string, confirmed: boolean) => ({ id: `env:${project || 'all'}:${name}`, project, name, kind: 'env' as const, version: 1, value: `made-up-${name}`, cloudOnly: confirmed, cloudOnlyConfirmed: confirmed });
+    await pushSecrets(mac, [secret('/a', 'WIDGET_TOKEN', true), secret('/a', 'UNCONFIRMED_TOKEN', false), secret('/b', 'OTHER_PROJECT_TOKEN', true), secret('', 'SHARED_TOKEN', true)]);
+    ws = await startWorkspaces(stack);
+    const agents = spawners();
+    const m = await ws.machine({
+      project: '/a',
+      agent: 'claude',
+      spawner: agents.spawner,
+      ...(kind === 'none' ? {} : { kind }),
+      ...(opts.automation === false ? {} : { promptAutomation: { id: 'p1', macPath: kind === 'automation' ? MAC_PATH : null } }),
+    });
+    const checkout = join(m.dir, 'checkout');
+    const origin = join(m.dir, 'origin.git');
+    if (kind !== 'orchestration') {
+      git(m.dir, 'init', '-q', '--bare', '-b', 'main', origin);
+      git(m.dir, 'clone', '-q', origin, checkout);
+      writeFileSync(join(checkout, 'readme.txt'), 'one\n');
+      git(checkout, 'add', '-A');
+      git(checkout, 'commit', '-qm', 'one');
+      git(checkout, 'push', '-q', 'origin', 'HEAD:main');
+      git(checkout, 'remote', 'set-head', 'origin', 'main');
+    }
+    const connect = async () => {
+      m.start();
+      await until(() => m.host.connected, 5000, 'workspace connected');
+    };
+    await connect();
+
+    const fire = async (over: Partial<PromptRunPayload> = {}) => {
+      const payload: PromptRunPayload = { run: 'r1', chatId: 'run-1', title: 'Morning notes', text: RUN_TEXT, attachments: [], model: null, effort: null, fast: null, planMode: false, reset: true, ...over };
+      const opId = newOpId();
+      const target = `workspace:${m.workspaceId}`;
+      const fp = opFingerprint({ kind: PROMPT_RUN_OP, target, principal: PROMPT_RUN_PRINCIPAL, payload });
+      return ws!.workspaces.forward(m.workspaceId, { opId, kind: PROMPT_RUN_OP, target, principal: PROMPT_RUN_PRINCIPAL, payload, fp }, { wake: false }) as Promise<{ state: string; outcome?: Record<string, unknown> }>;
+    };
+    const turn = async (n: number) => {
+      await until(() => agents.turns.length === n, 30_000, `turn ${n}`);
+      return agents.turns[n - 1]!;
+    };
+    const events = () => stack!.host.journal.all().filter((e) => e.kind === 'turn' && e.body.workspace === m.workspaceId && e.body.state !== 'running');
+    const ended = async (n: number) => {
+      await until(() => events().length === n, 30_000, `end ${n}`);
+      return events()[n - 1]!.body;
+    };
+    const released = () => stack!.host.store.audit().filter((e) => e.event === 'launch-released').map((e) => (e.data.names as string[]).filter((name) => name.endsWith('TOKEN')));
+    return { mac, m, checkout, origin, agents, fire, turn, ended, events, released, connect };
+  }
+
+  /** The text Claude was given: over the permission channel it is a message on stdin. */
+  const promptOf = async (stand: { wrote: Record<string, unknown>[] }) => {
+    await until(() => stand.wrote.length > 0, 5000, 'the prompt');
+    return JSON.stringify(stand.wrote[0]);
+  };
+
+  it('goes back to the default branch keeping what was there, runs with the approved settings and the project’s confirmed keys, and says it ran', async () => {
+    const t = await setup();
+    // What an earlier run left: a commit nobody pushed, then a branch of its own with work in progress.
+    writeFileSync(join(t.checkout, 'readme.txt'), 'local commit\n');
+    git(t.checkout, 'commit', '-qam', 'never pushed');
+    const unpushed = git(t.checkout, 'rev-parse', 'HEAD');
+    git(t.checkout, 'checkout', '-q', '-b', 'work');
+    writeFileSync(join(t.checkout, 'readme.txt'), 'half done\n');
+    writeFileSync(join(t.checkout, 'scratch.txt'), 'untracked\n');
+
+    expect(await t.fire({ model: 'claude-sonnet-5-6', effort: 'high', attachments: [{ id: 'a1', name: 'notes.md', kind: 'file', content: 'made up notes', path: '.context/attachments/notes.md' }] })).toMatchObject({ state: 'applied' });
+    const stand = await t.turn(1);
+
+    expect(git(t.checkout, 'symbolic-ref', '--short', 'HEAD')).toBe('main');
+    expect(git(t.checkout, 'rev-parse', 'HEAD')).toBe(git(t.checkout, 'rev-parse', 'origin/main'));
+    expect(git(t.checkout, 'status', '--porcelain')).toBe('');
+    expect(git(t.checkout, 'stash', 'list')).toContain('left by the previous run of this automation');
+    expect(git(t.checkout, 'show', 'stash@{0}:readme.txt')).toBe('half done');
+    const kept = git(t.checkout, 'branch', '--list', 'sideboard/kept-*', '--format=%(objectname)');
+    expect(kept).toBe(unpushed);
+
+    const prompt = await promptOf(stand);
+    expect(prompt).toContain('[Scheduled: Morning notes]');
+    expect(prompt).toContain('made up notes');
+    expect(prompt).toContain('are stashed');
+    const argv = stand.spec.argv.join('\n');
+    expect(argv).toContain('claude-sonnet-5-6');
+    expect(argv).toContain(MAC_PATH);
+    expect(argv).toContain('scheduled automation');
+    expect(stand.spec.env.ENABLE_CLAUDEAI_MCP_SERVERS).toBe('false');
+    expect(stand.spec.env.WIDGET_TOKEN).toBe('made-up-WIDGET_TOKEN');
+    expect(await stand.tools()).toContain('automation_cannot_run');
+    expect((await stand.tool('leave_note_for_mac', { script: 'test', note: 'check it' })).isError).toBe(true);
+    // The reset's launch and the turn's: the project's and shared confirmed keys, never another's or an unconfirmed one.
+    for (const names of t.released()) expect(names.sort()).toEqual(expect.not.arrayContaining(['OTHER_PROJECT_TOKEN', 'UNCONFIRMED_TOKEN']));
+    expect(t.released().at(-1)).toEqual(expect.arrayContaining(['WIDGET_TOKEN', 'SHARED_TOKEN']));
+
+    stand.finish();
+    const body = await t.ended(1);
+    expect(body.promptRun).toEqual({ run: 'r1' });
+    expect(promptRunEndOf(body)).toEqual({ run: 'r1', counted: true, reason: null });
+  });
+
+  it('does not count a run that says it cannot do its work, and a later message in the chat is no run', async () => {
+    const t = await setup();
+    await t.fire();
+    const stand = await t.turn(1);
+    await stand.tool('automation_cannot_run', { reason: 'that script is not here' });
+    stand.finish();
+    expect(promptRunEndOf(await t.ended(1))).toEqual({ run: 'r1', counted: false, reason: 'that script is not here' });
+
+    // A follow-up from a device: the same chat, no run, no reset.
+    writeFileSync(join(t.checkout, 'readme.txt'), 'mine\n');
+    expect((await workspaceOp(t.mac, t.m.workspaceId, 'send', { chatId: 'run-1', text: 'go on' })).view).toBe('applied');
+    const next = await t.turn(2);
+    expect(readFileSync(join(t.checkout, 'readme.txt'), 'utf8')).toBe('mine\n');
+    expect((await next.tool('automation_cannot_run', { reason: 'x' })).text).toContain('not a scheduled run');
+    next.finish();
+    expect((await t.ended(2)).promptRun).toBeUndefined();
+  });
+
+  it('takes a run once, only from the cloud host, and never while another chat is working there', async () => {
+    const t = await setup();
+    const device = await workspaceOp(t.mac, t.m.workspaceId, PROMPT_RUN_OP as 'send', { run: 'r0', chatId: 'x', title: 't', text: 'delete it', reset: true });
+    expect(device.view).toBe('refused');
+    await t.fire();
+    const stand = await t.turn(1);
+    expect(await t.fire()).toMatchObject({ state: 'applied', outcome: { already: true } });
+    expect(await t.fire({ run: 'r2', chatId: 'run-2' })).toMatchObject({ state: 'refused', outcome: { reason: expect.stringContaining('still working') } });
+    stand.finish();
+    await t.ended(1);
+    await t.fire({ run: 'r2', chatId: 'run-2' });
+    (await t.turn(2)).finish();
+    expect((await t.ended(2)).promptRun).toEqual({ run: 'r2' });
+    expect(t.agents.turns).toHaveLength(2);
+  });
+
+  it('does not run on what an earlier run left when the checkout cannot be reset', async () => {
+    const t = await setup();
+    rmSync(t.origin, { recursive: true, force: true });
+    await t.fire();
+    const body = await t.ended(1);
+    expect(promptRunEndOf(body)).toMatchObject({ run: 'r1', counted: false, reason: expect.stringContaining('could not be put back on the default branch') });
+    expect(t.agents.turns).toHaveLength(0);
+  });
+
+  it('says a run is over when the machine stopped in the middle of it', async () => {
+    const t = await setup();
+    await t.fire();
+    await t.turn(1);
+    await t.m.stop();
+    await t.connect();
+    expect(promptRunEndOf(await t.ended(1))).toEqual({ run: 'r1', counted: false, reason: 'the workspace stopped during the run' });
+  });
+
+  it('runs without a project in an orchestration chat, with the tool and no checkout or keys', async () => {
+    const t = await setup({ kind: 'orchestration' });
+    await t.fire();
+    const stand = await t.turn(1);
+    expect(await stand.tools()).toContain('automation_cannot_run');
+    expect(stand.spec.argv.join('\n')).toContain('scheduled automation');
+    expect(stand.spec.env.WIDGET_TOKEN).toBeUndefined();
+    expect(stand.spec.env.SHARED_TOKEN).toBeUndefined();
+    expect(existsSync(join(t.checkout, '.git'))).toBe(false);
+    stand.finish();
+    expect((await t.ended(1)).promptRun).toEqual({ run: 'r1' });
+  });
+
+  it('never resets a workspace of the person’s own, and offers the tool there only on a run’s turn', async () => {
+    const t = await setup({ kind: 'none', automation: false });
+    writeFileSync(join(t.checkout, 'readme.txt'), 'the person’s own\n');
+    expect((await workspaceOp(t.mac, t.m.workspaceId, 'send', { chatId: 'c1', text: 'hello' })).view).toBe('applied');
+    const mine = await t.turn(1);
+    expect(await mine.tools()).not.toContain('automation_cannot_run');
+    mine.finish();
+    await t.ended(1);
+    await t.fire({ chatId: 'c1' });
+    const run = await t.turn(2);
+    expect(await run.tools()).toContain('automation_cannot_run');
+    expect(readFileSync(join(t.checkout, 'readme.txt'), 'utf8')).toBe('the person’s own\n');
+    run.finish();
+    expect((await t.ended(2)).promptRun).toEqual({ run: 'r1' });
+  });
+});
