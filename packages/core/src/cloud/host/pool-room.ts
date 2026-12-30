@@ -2,6 +2,7 @@ import { ledgerFind } from '../host-ledger.js';
 import { isWorkspaceSize } from '../fly/fly-workspaces.js';
 import { monthStart, type WorkspacePoolManager } from './host-pool.js';
 import { overWorkspaceLimit } from './pool-cost.js';
+import { isRunMachine, isRunRow, placesTaken, runRefusal } from './pool-runs.js';
 import type { WorkspaceRow } from './machine-registry.js';
 
 /**
@@ -32,8 +33,8 @@ function held(pool: WorkspacePoolManager): Refusal | null {
 const overBudget = (pool: WorkspacePoolManager) => pool.budgetStopped === monthStart(pool.now());
 
 function full(pool: WorkspacePoolManager, key: string | null, ahead: number): Refusal | null {
-  const running = pool.runningIds();
-  if (key !== null && running.has(key)) return null;
+  if (key !== null && pool.runningIds().has(key)) return null;
+  const running = placesTaken(pool);
   const max = pool.limits.maxRunning;
   if (running.size + ahead < max) return null;
   return cap('max_running', ahead ? queueTitle(running.size, ahead) : `${max} cloud workspaces are already running`, { running: running.size, max });
@@ -58,26 +59,32 @@ function createsTitle(recent: number, ahead: number, max: number): string {
 export function startRefusal(pool: WorkspacePoolManager, machineId: string, ahead = 0): Refusal | null {
   const wait = held(pool);
   if (wait) return wait;
+  if (isRunMachine(pool, machineId)) {
+    const why = runRefusal(pool, machineId);
+    return why ? no(why) : null;
+  }
   if (overBudget(pool)) return cap('max_machine_hours', 'Monthly machine-hour budget reached');
   const spent = overWorkspaceLimit(pool, machineId, monthStart(pool.now()));
   if (spent) return no(spent);
   return full(pool, machineId, ahead);
 }
 
-/** Creating one. `spare`: workspaces that do not count, because they make way (or are the one being made). */
-export function createRefusal(pool: WorkspacePoolManager, size: string, key: string | null, spare: (row: WorkspaceRow) => boolean, ahead = 0, adds = { creates: ahead, machines: ahead }): Refusal | null {
+/** Creating one. `spare`: workspaces that do not count, because they make way (or are the one being made). `run`: a prompt run's, which is held to the automations' budget instead. */
+export function createRefusal(pool: WorkspacePoolManager, size: string, key: string | null, spare: (row: WorkspaceRow) => boolean, ahead = 0, adds = { creates: ahead, machines: ahead }, run = false): Refusal | null {
   const wait = held(pool);
   if (wait) return wait;
   if (!pool.limits.sizes.includes(size) || !isWorkspaceSize(size)) return cap('sizes', `Size ${size} is not allowed (performance and GPU sizes never are)`, { size: size.slice(0, 40) });
   const { maxMachines, maxCreatesPerHour } = pool.limits;
-  const live = pool.host.machines.all().filter((r) => r.state !== 'archived' && r.state !== 'failed' && !spare(r)).length;
-  if (live + adds.machines >= maxMachines) return cap('max_machines', `${maxMachines} cloud workspaces exist already`, { machines: live, max: maxMachines });
-  if (overBudget(pool)) return cap('max_machine_hours', 'Monthly machine-hour budget reached');
+  const live = pool.host.machines.all().filter((r) => r.state !== 'archived' && r.state !== 'failed' && !isRunRow(r) && !spare(r)).length;
+  const spent = run ? runRefusal(pool, null) : null;
+  if (spent) return no(spent);
+  if (!run && live + adds.machines >= maxMachines) return cap('max_machines', `${maxMachines} cloud workspaces exist already`, { machines: live, max: maxMachines });
+  if (!run && overBudget(pool)) return cap('max_machine_hours', 'Monthly machine-hour budget reached');
   const hourAgo = pool.now() - HOUR;
   const recent = ledgerFind(pool.host.ledger, 'machine').filter((e) => e.data.op === 'create' && e.time > hourAgo).length;
   if (recent + adds.creates >= maxCreatesPerHour) {
     const title = adds.creates ? createsTitle(recent, adds.creates, maxCreatesPerHour) : `${maxCreatesPerHour} cloud workspaces were created in the last hour`;
     return cap('max_creates_per_hour', title, { creates: recent, max: maxCreatesPerHour });
   }
-  return full(pool, key, ahead);
+  return run ? null : full(pool, key, ahead);
 }

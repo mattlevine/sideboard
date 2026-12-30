@@ -157,7 +157,7 @@ export function historyContinuous(events: MachineEvent[], cp: UsageCheckpoint | 
   return events.some((e) => e.status === 'created');
 }
 
-export type PersistedReservation = { key: string; machineId: string | null; workspaceId: string; opId: string | null; at: number; unknown: boolean };
+export type PersistedReservation = { key: string; machineId: string | null; workspaceId: string; opId: string | null; at: number; unknown: boolean; /** A prompt run's machine (pool-runs.ts). */ run?: boolean };
 
 export type PoolState = { v: 1; reservations: PersistedReservation[]; budgetStopped: number | null; warned80: number | null };
 

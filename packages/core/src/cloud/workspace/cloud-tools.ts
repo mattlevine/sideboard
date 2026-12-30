@@ -177,10 +177,13 @@ const AUTOMATION_CHECKOUT = 'Files changed here do not go back to their Mac: pus
 /** For a message the person sends in an automation's chat themselves. */
 export const automationWorkspaceDirective = `This workspace belongs to one of your person’s scheduled automations. ${AUTOMATION_CHECKOUT}`;
 
-export function runDirective(input: { checkout: boolean; macPath: string | null }): string {
+/** For a turn nobody is watching. `own`: the run's turn, which can still say it did not run. */
+export function runDirective(input: { checkout: boolean; macPath: string | null; own: boolean }): string {
   return [
     'This chat is a scheduled automation of your person’s, run in their cloud because their Mac could not run it. Nobody may be watching: ask_user waits for them, so ask only when the work cannot go on without an answer.',
-    `If you cannot do the work because something is missing here (a script, file, key or tool that only their Mac has), call ${CANNOT_RUN_TOOL} with one sentence, then end your turn. That marks the run as not done and tells them why.`,
+    ...(input.own
+      ? [`If you cannot do the work because something is missing here (a script, file, key or tool that only their Mac has), call ${CANNOT_RUN_TOOL} with one sentence, then end your turn. That marks the run as not done and tells them why.`]
+      : []),
     'Their other chats are not reachable from here, so put the report in your reply, including what the prompt asked to send elsewhere.',
     ...(input.checkout
       ? [

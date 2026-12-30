@@ -218,7 +218,8 @@ export class CloudChats {
   async send(chatId: string, title: string, text: string, extras?: SendExtras): Promise<void> {
     await this.scope(async () => {
       this.ensure(chatId, title, extras?.settings);
-      await this.orchestrator.send(chatId, text, { followUp: 'queue', ...(extras?.attachments.length ? { attachments: extras.attachments } : {}) });
+      // Always a list: with none, `send` takes the composer's, here files attached on the Mac and never sent.
+      await this.orchestrator.send(chatId, text, { followUp: 'queue', attachments: extras?.attachments ?? [] });
     });
   }
 

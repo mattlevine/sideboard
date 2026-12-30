@@ -1,6 +1,6 @@
 # Prompt automations in the person's cloud
 
-**The contract, the workspace side and the Mac's firing are built. Nothing is switched on:** no host lists `prompt-automations` (`PROMPT_AUTOMATIONS_FEATURE`), so no Mac sends anything about a prompt automation and no screen shows the switch. The Mac can fire and record one that is switched on (below); nothing can switch one on yet.
+**Nothing is switched on:** no shipped host lists `prompt-automations` (`PROMPT_AUTOMATIONS_FEATURE`), so no Mac sends anything about a prompt automation and no screen shows the switch; the feature stays off until its last slice. The cloud host's side and the workspace's are built ([The cloud host](#the-cloud-host), [In the workspace](#in-the-workspace)). The Mac can fire and record one that is switched on (below); nothing can switch one on yet.
 
 Command automations can already run in the person's cloud ([cloud-automations-sandbox.md](cloud-automations-sandbox.md)). This is the same choice for prompt automations: the switch **Continue in cloud when the Mac is closed** (`cloud/automation/cloud-switch.ts`), off by default, on both kinds. The cloud is the backup: the Mac runs an automation while it can.
 
@@ -28,6 +28,10 @@ An app from before this, or one downgraded to it, runs a switched-on schedule an
 
 A command's run ends with the host process, so its claim ends as not counted. A prompt's turn goes on in its workspace, so the claim is kept: the claim layer calls `resume(occurrence, run)` with the claim's run id, and the run ends when that promise settles (or at the run limit). Nothing else of that automation fires meanwhile.
 
+While the host cannot tell yet (locked, not serving, or its workspaces not ready), `resume` **throws**: the claim stays pending and it is asked again. A returned promise that rejects ends the run as failed and frees the claim, so `resume` is not an `async` function. If the claim runs out before the host could follow the run, `ended` stops its machine, and the next firing waits for that, so `reset` does not stash under a turn still going.
+
+Before the claim layer counts the time limit against a run it is not following, it asks `finished(occurrence, run)` whether the journal already says how the turn ended. A host that restarted and waited past the limit for a device records the run as it went, not as timed out.
+
 ## What is where
 
 | File (`packages/core/src/`) | Holds |
@@ -39,6 +43,10 @@ A command's run ends with the host process, so its claim ends as not counted. A 
 | `cloud/workspace/wire.ts` | `WorkspaceKind`, `hasNoCheckout`, `PromptAutomationRef` on the boot |
 | `cloud/workspace/prompt-run-wire.ts` | The `prompt-run` operation and `promptRunEndOf` |
 | `cloud/host/host-automation-wiring.ts` | `HostPromptAutomations`, the host's side of the claims |
+| `cloud/host/host-prompt-automation-store.ts` | The host's approvals, encrypted beside the command automations; uploads, pauses, what is missing |
+| `cloud/host/host-prompt-automation-run.ts` | One firing: the workspace, the `prompt-run`, how it ends, what stops it |
+| `cloud/host/host-prompt-automation-workspace.ts` | The one workspace per automation: found, made, retired |
+| `cloud/host/pool-runs.ts` | What the workspace pool does differently for a run's machine |
 
 Ask `hasNoCheckout(kind)`, never whether there is a kind: an `automation` workspace has a repository, keys and GitHub.
 
@@ -70,7 +78,8 @@ Built (`cloud/workspace/`): the image says it runs the `automation` kind, and ta
 | `reset-checkout.ts` | Back to the default branch before a run |
 | `mac-path.ts` | The link from the Mac's checkout path, made by root at boot (both supervisors) |
 
-- **One run is one turn.** A follow-up in the same chat is no run. If the runner continues a crashed turn by itself, the run has already failed: a crashed turn does not count. That follow-up is still unwatched, so what holds for the run's environment and checkout holds for it.
+- **One run is one turn.** A follow-up in the same chat is no run. If the runner continues a crashed turn by itself, the run has already failed: a crashed turn does not count. That follow-up is still unwatched: it is told so, and what holds for the run's environment and checkout holds for it.
+- **A file never sent is not sent here.** A carried chat brings the files in the Mac's composer. A turn takes only what its message was sent with; those stay in the composer and go home with the chat.
 - **A run id runs once**, whatever operation carries it. The same operation id sent again, also after either side restarts, is answered from its receipt on the volume (a refusal included); another operation id for a run already taken answers `applied` with `already`.
 - **The reset happens inside the run's turn**, in setup's queue, not while the operation is handled: a first run waits for the clone and setup, and Stop still works. A reset that fails ends the run with the reason, and the agent is not started. The host's own follow-up to that turn (the runner's retry or crash-continue, which answers no message) resets first too, so it cannot start on an earlier run's files. A message the person sends afterwards is theirs and runs on the files as they are.
 - **Nothing is thrown away.** Uncommitted and untracked files are stashed, a commit that only that checkout holds gets a `sideboard/kept-…` branch, and ignored files stay.
@@ -82,24 +91,26 @@ Built (`cloud/workspace/`): the image says it runs the `automation` kind, and ta
 - **No Vercel or Supabase token in a run's environment.** The host releases neither `VERCEL_TOKEN` nor `SUPABASE_ACCESS_TOKEN` to an automation's workspace; for a run sent into a person's workspace, which gets that workspace's keys, the workspace takes them out (`cloud-spawn.ts`).
 - **No env files in an automation's workspace** (`host-workspaces.ts`): a mirrored `.env` would pass none of those rules.
 
-## Seams
+## The cloud host
 
-### Cloud host
+Built, and reached where the host lists both features (`CloudHostOptions.lists`; tests set it).
 
-- Give `HostAutomations.prompts` a `HostPromptAutomations`: `holds`, `list`, `run`, `resume`, `ended`. No change to the claim layer is needed.
-  - `holds(id)`: every prompt automation the host has, ready or not. It routes `run`, `resume` and `ended`, so it must go on answering true for one that was switched off during a run.
-  - `list()`: `claimedPrompt` of each spec that can run. If it throws, command automations carry on, prompt claims are kept, and no prompt claim is answered.
-  - `run(occurrence, run)`: resolves when the run counts, throws the reason when it does not. `run` is the claim's run id, for `PromptRunPayload.run`.
-  - `resume(occurrence, run)`: the same promise for a claim an earlier process made. Keep what finds the run's `turn` event by that id. A run id that never reached a workspace is yours to start or to reject. It must settle: reject if nothing is left to wait for.
-  - `ended(outcome)`: every end, on either side. At the run limit the turn may still be going: stop it before the next firing, which `reset` would otherwise stash under.
-- Create with `pool.create(opId, { promptAutomation, kind, … })`: `kind: 'automation'` with a project, `'orchestration'` without. One workspace per automation, kept.
-- Forward a `prompt-run` operation to it and read its end with `promptRunEndOf` from the journaled events. A budget stop, a lost machine and the run limit end a run with no such event. A `refused` receipt is a run that did not start; a retry uses a new operation id and the same run id.
-- The harness, autonomy, project and Mac path are the workspace's, from its create. A change to one in a new approval needs a new workspace.
-- An image from before this kind refuses `prompt-run` in an orchestration chat (which it would otherwise start), and gets no launch for an `automation` row.
-- Upload commands arrive in `automation-part` messages beside the command ones: branch on `isPromptCommand` before the command store, and add `prompts: HostPromptRow[]` to `automation-rows`.
-- Still to do there: alerts read `automationStore(host).watched()`, which knows command automations only; the automations' budget and names go by the machine's name; a question from a cloud turn does not push.
+- **Not listed yet.** `shippedHostLists()` leaves `prompt-automations` out, so no shipped host takes an upload or fires one. The last slice adds it.
+- **A command automation under the same id.** A prompt approval, paused or not, gives way to a command grant the host holds under its id (the Mac removes a grant once its schedule is no longer a command). The row says `it is a command automation now`.
+- **Switched off during a run.** `holds` stays true until the run's end has been told, so it goes to the prompt side.
+- **Workspace shape.** `workspaceShape` (`host-prompt-automation-workspace.ts`) is the one place a run's kind and repository are chosen. Every prompt automation is to get a shell later: a run with no project is then of kind `automation`, not an orchestration machine.
+- **Ready.** A spec can run when this Mac signed it for this host, the host has a workspace pool, its agent has shipped, it starts a new chat each time and it has a clock trigger. A chat it continues and the ticket trigger are reported in `missing` and never fire. A missing sign-in does not make it unready: the firing fails and says to sign in.
+- **One firing.** The run takes one of the four places command runs share, reads the automations' budget, finds or makes the workspace, wakes it, and forwards `prompt-run`. The operation's id comes from the claim's run id, so a resend after a lost answer is one run. The chat is `auto_<run id>`.
+- **A restart.** What a firing needs to be followed is written down, encrypted: its run id, the time it ends, the workspace it was sent to and the approval it was sent under. `resume` wakes the workspace, sends the same operation again (its receipt runs it once) and waits for the turn's event. A refusal ends the run with its reason: the workspace keeps it against the operation id, so asking again gets the same answer. A run that never reached a workspace is started. One whose automation was paused since, or whose approval changed, is stopped and nothing is sent.
+- **No overlap.** A kept workspace that still has a turn going is left alone, and the firing fails. A machine being stopped after an abandoned run is waited for first.
+- **Time limit.** The host ends a run a minute before its claim would. With a question open in **this run's chat** it records `it is still waiting for your answer`, leaves the machine to be answered, and raises no failure alert. Otherwise it stops the machine. An earlier run's unanswered question says nothing of a later one.
+- **Questions** asked in a run workspace push.
+- **A run that did not count** raises an alert at once, with the reason: its chat on the Mac has no alert of its own. One alert for each automation and reason, raised again daily while it goes on, so a short schedule does not fill the queue. A reason in the model's words (`promptRun.cannot`) is one reason however it is put, and never changes the kind of alert. A budget refusal from the host raises the `stopped` alert instead, once a day. A run nobody can account for is told as a command's is.
+- **One workspace per automation**, named `<stack>-ws-w-autoruns-<id>` on Sprites. It is replaced when the project, agent, permissions or release change. Deleting the automation, or replacing its workspace, archives one that has chats (a Mac keeps the copy first) and deletes one that never did.
+- **Its own money and room** (`pool-runs.ts`). A run workspace is paid from the automations' monthly budget. It does not count against the workspaces' `max_running`, `max_machines`, machine-hours or spend limits, and their budget stops pass it by. The automations' budget stop ends every run and stops its machines, and no other. Lock stops both kinds.
+- **Held turn events.** `promptRun.cannot` is a model's words, so the journal keeps only `promptRun.run` and, when the run could not do its work, fixed words that say so; the host reads the reason from the event before it is journaled.
 
 ### Later
 
-- **Approval and the way home** (Mac): `PromptCloudRecord` in a file of its own, the upload, and what the Mac does with a row that has `promptAutomation`. Until then, such a row is a cloud workspace like any other to the Mac, and its return carries files: a chat-only return needs `noCheckout` for the kind in `cloud/workspace/handover.ts`. A host without `prompt-automations` lists no rows, so the Mac claims none. The upload turns `scheduleProjectPath` into `PromptProject`.
+- **Approval and the way home** (Mac): `PromptCloudRecord` in a file of its own, the upload, and what the Mac does with a row that has `promptAutomation`. Until then, such a row is a cloud workspace like any other to the Mac, and its return carries files: a chat-only return needs `noCheckout` for the kind in `cloud/workspace/handover.ts`. A host without `prompt-automations` lists no rows, so the Mac claims none. The upload turns `scheduleProjectPath` into `PromptProject`. `prompt-remove` archives the workspace, so chats that should stay reachable there go home first.
 - **A run already going on the Mac** continuing in the cloud, chat-bound automations, data files, orchestration tools and the ticket trigger.

@@ -184,6 +184,20 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     expect((await t.ended(2)).promptRun).toBeUndefined();
   });
 
+  it('tells the host’s own follow-up to a crashed run that nobody is watching, without offering to mark it', async () => {
+    const t = await setup();
+    await t.fire();
+    (await t.turn(1)).crash('Working on it.', 'Fatal error: the runner died');
+    expect(promptRunEndOf(await t.ended(1))).toMatchObject({ run: 'r1', counted: false });
+    const next = await t.turn(2);
+    const told = next.spec.argv.join('\n');
+    expect(told).toContain('Nobody may be watching');
+    expect(told).toContain('for this run');
+    expect(told).not.toContain('automation_cannot_run');
+    next.finish();
+    expect((await t.ended(2)).promptRun).toBeUndefined();
+  });
+
   it('takes a run once, only from the cloud host, and never while another chat is working there', async () => {
     const t = await setup();
     const device = await workspaceOp(t.mac, t.m.workspaceId, PROMPT_RUN_OP as 'send', { run: 'r0', chatId: 'x', title: 't', text: 'delete it', reset: true });

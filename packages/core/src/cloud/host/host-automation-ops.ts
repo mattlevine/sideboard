@@ -4,7 +4,9 @@
  * only a host that lists `automations` (`CloudHostOptions.lists`) answers.
  */
 import type { AppMessage } from '../channel.js';
-import { automationsListed } from '../automation/sandbox.js';
+import { isPromptCommand, parsePromptCommand, promptSpecHash } from '../automation/prompt-spec.js';
+import type { HostPromptRow } from '../automation/prompt-types.js';
+import { automationsListed, promptAutomationsListed } from '../automation/sandbox.js';
 import { grantHash } from '../automation/grant.js';
 import type { AutomationGrant } from '../automation/types.js';
 import { MIRROR_PART_CHARS } from '../mirror-wire.js';
@@ -15,6 +17,8 @@ import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { stopResponding } from './host-automation-respond.js';
 import { automationsOf } from './host-automation-run.js';
 import { AutomationRefusal, automationStore } from './host-automation-store.js';
+import { promptRunsOf } from './host-prompt-automation-run.js';
+import { promptStore } from './host-prompt-automation-store.js';
 import { applyResponderCommand, removeResponder, responderNewest, responderRows } from './host-responder-setup.js';
 
 /** One command's text: the source and state caps as base64, with room for the rest. */
@@ -44,6 +48,23 @@ function stopForCommand(host: CloudHost, command: AutomationCommand, before: Aut
   else if (command.cmd === 'put' && row && (row.paused || (before && grantHash(before) !== row.grantHash))) void runner.stop(row.id, row.paused ? 'paused' : 'its approval changed').catch(failed);
 }
 
+/** A pause, a delete and a changed approval reach a prompt run that is going, and a delete its workspace. */
+function applyPromptCommand(host: CloudHost, raw: unknown): HostPromptRow | null {
+  if (!promptAutomationsListed(hostListsOf(host.opts))) throw new AutomationRefusal('your cloud host does not run prompt automations');
+  const store = promptStore(host);
+  const command = parsePromptCommand(raw);
+  const id = command?.cmd === 'prompt-put' ? command.approval.spec.id : (command?.id ?? '');
+  const before = store.spec(id);
+  const row = store.apply(raw);
+  const runs = promptRunsOf(host);
+  if (!runs) return row;
+  const failed = (err: unknown) => host.say(`automation stop failed: ${err instanceof Error ? err.name : 'error'}`);
+  if (command?.cmd === 'prompt-remove') void runs.remove(id).catch(failed);
+  else if (row?.paused) void runs.stop(id, 'paused').catch(failed);
+  else if (before && row && promptSpecHash(before) !== row.specHash) void runs.stop(id, 'its approval changed').catch(failed);
+  return row;
+}
+
 export function handleCloudRunsOp(host: CloudHost, channel: string, row: HostSessionRow, message: AppMessage): void {
   const fail = (reason: string) => {
     pendings.delete(row);
@@ -63,7 +84,9 @@ export function handleCloudRunsOp(host: CloudHost, channel: string, row: HostSes
   if (message.type === 'automation-list') {
     try {
       const store = automationStore(host);
-      host.reply(channel, { type: 'automation-rows', rows: store.rows(), newest: Math.max(store.newest(), responderNewest(host)), responders: responderRows(host) });
+      const prompts = promptAutomationsListed(hostListsOf(host.opts)) ? promptStore(host) : null;
+      const newest = Math.max(store.newest(), responderNewest(host), prompts?.newest() ?? 0);
+      host.reply(channel, { type: 'automation-rows', rows: store.rows(), newest, responders: responderRows(host), ...(prompts ? { prompts: prompts.rows() } : {}) });
     } catch (err) {
       broke(err);
     }
@@ -105,7 +128,8 @@ export function handleCloudRunsOp(host: CloudHost, channel: string, row: HostSes
     const command = JSON.parse(pending.parts.join('')) as AutomationCommand;
     const before = command.cmd === 'put' ? automationStore(host).grant(String(command.approval?.grant?.id)) : null;
     let result;
-    if (isResponderCommand(command)) {
+    if (isPromptCommand(command)) result = applyPromptCommand(host, command);
+    else if (isResponderCommand(command)) {
       result = applyResponderCommand(host, command);
       // No row after it: the responder was turned off.
       if (!result) stopResponding(host, String((command as { id?: unknown }).id));
