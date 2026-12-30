@@ -78,6 +78,23 @@ describe('a taken-over workspace’s git pushes', () => {
   }, 120_000);
 });
 
+describe('a prompt automation’s workspace', () => {
+  it('is held on GitHub as a taken-over one is', async () => {
+    const { env, m, call, sh, sha } = await setup();
+    const pr = env.fake.openPr({ head: 'armed' });
+    env.stack.host.machines.update(m.workspaceId, { promptAutomation: { id: 'p1', macPath: null } });
+    const merge = await call('PUT', `/repos/owner/repo/pulls/${pr.number}/merge`, { sha: sha('armed') });
+    expect(merge.status).toBe(403);
+    expect(merge.body.message).toContain(WAITS);
+    const tip = sha('main');
+    const push = await sh('git commit -q --allow-empty -m x && git push origin HEAD:main');
+    expect(push.code).not.toBe(0);
+    expect(push.out).toContain('default branch');
+    expect(sha('main')).toBe(tip);
+    expect(env.fake.merges).toEqual([]);
+  }, 120_000);
+});
+
 describe('a taken-over workspace’s API calls', () => {
   it('reads and opens pull requests; every other write waits for the Mac', async () => {
     const { env, takeOver, call, gql, sha } = await setup();

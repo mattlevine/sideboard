@@ -64,6 +64,17 @@ describe('the MCP broker after a takeover', { timeout: 30_000 }, () => {
     expect((await call('close_issue', { id: 5 })).body?.result).toBeTruthy();
   });
 
+  it('holds a prompt automation’s workspace the same way', async () => {
+    const { stack, origin, upA } = await setup();
+    const a = await launchIn('a');
+    await agentRpc(origin, 'srv-a', a.bearer, 'tools/list');
+    stack.host.machines.update('ws_alpha001', { promptAutomation: { id: 'p1', macPath: null } });
+    stack.host.mcpBroker.gate.askMs = 600;
+    const out = await agentRpc(origin, 'srv-a', a.bearer, 'tools/call', { name: 'close_issue', arguments: { id: 1 } });
+    expect(rpcError(out.body)?.message).toMatch(/No one answered/);
+    expect(upA.calls).toEqual([]);
+  });
+
   it('carries nothing that was not judged: no other method, no body but a POST’s, and only what was read', async () => {
     const { stack, origin, upA } = await setup();
     const a = await launchIn('a');

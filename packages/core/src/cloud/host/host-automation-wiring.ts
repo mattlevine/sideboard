@@ -7,6 +7,7 @@ import type { AppMessage } from '../channel.js';
 import { automationsListed, promptAutomationsListed } from '../automation/sandbox.js';
 import { writeAtomic } from './audit-files.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
+import { ownerMacOnline } from './host-mirror-ops.js';
 import type { ResponderModel } from '../automation/responder-model.js';
 import type { ResponderSend } from '../automation/responder-request.js';
 import { tickAlerts, type AlertTimes } from './host-automation-alerts.js';
@@ -31,11 +32,33 @@ export type HostPromptAutomations = {
   holds: (id: string) => boolean;
   /** The ones ready to run here, as `claimedPrompt` gives them. */
   list: () => ClaimedAutomation[];
-  /** One firing, to the end of its turn. Resolves when it counts; throws with why when it does not. */
-  run: (occurrence: AutomationOccurrence) => Promise<void>;
-  /** Each firing's end, on either side, for history and alerts. */
+  /**
+   * One firing, to the end of its turn. `run` is the claim's run id, the one a
+   * `prompt-run` operation carries. Resolves when it counts; throws with why
+   * when it does not.
+   */
+  run: (occurrence: AutomationOccurrence, run: string) => Promise<void>;
+  /**
+   * A claim this process did not start: the host restarted, and the turn may
+   * still be going in its workspace. Settles as `run` does, when that run ends.
+   * A run id it never got as far as starting is its to start, or to reject.
+   */
+  resume: (occurrence: AutomationOccurrence, run: string) => Promise<void>;
+  /**
+   * Each firing's end, on either side, for history and alerts. One that ended at
+   * the run limit may still have its turn going: stop it before the next firing.
+   */
   ended?: (outcome: AutomationOutcome) => void;
 };
+
+/** The sessions whose Mac has said it claims prompt automations. */
+const claiming = new WeakSet<HostSessionRow>();
+
+/** An owner Mac is here and has not said so: an older app, or one that has not spoken yet. */
+function unprovenMac(host: CloudHost): boolean {
+  const mine = [...host.sessions.values()].filter((s) => s.client === host.state.owner && !s.session.closed);
+  return mine.length > 0 && !mine.some((s) => claiming.has(s)) && ownerMacOnline(host);
+}
 
 /** What the claim layer is told of a prompt run that counted: it prints nothing and keeps no state. */
 const PROMPT_COUNTED: AutomationRunResult = { attempts: [], notifications: [], quiet: true, counted: true, refused: [], state: null };
@@ -73,14 +96,31 @@ export function automationLeadOf(host: CloudHost): HostAutomationLead | null {
   if (!lead) {
     const path = join(host.store.dir, 'automation-claims.json');
     const prompts = promptAutomationsListed(hostListsOf(host.opts)) ? automations.prompts : undefined;
+    // A list that cannot be read must not stop command automations.
+    let unlisted = false;
+    const listPrompts = (): ClaimedAutomation[] => {
+      try {
+        const rows = prompts?.list() ?? [];
+        unlisted = false;
+        return rows;
+      } catch (err) {
+        if (!unlisted) host.say(`prompt automations cannot be listed: ${err instanceof Error ? err.name : 'error'}`);
+        unlisted = true;
+        return [];
+      }
+    };
     lead = new HostAutomationLead({
-      grants: () => [...automations.store.list(), ...(prompts?.list() ?? [])],
+      grants: () => [...automations.store.list(), ...listPrompts()],
+      partial: () => unlisted,
+      ...(prompts ? { unprovenMac: () => unprovenMac(host) } : {}),
       load: () => (existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as AutomationClaimsFile) : null),
       // A stopped host writes nothing: its successor may already have read the file.
       save: (file) => {
         if (!host.store.stopped) writeAtomic(path, `${JSON.stringify(file)}\n`);
       },
-      run: (occurrence) => (prompts?.holds(occurrence.id) ? prompts.run(occurrence).then(() => PROMPT_COUNTED) : automations.run(occurrence)),
+      run: (occurrence, run) => (prompts?.holds(occurrence.id) ? prompts.run(occurrence, run).then(() => PROMPT_COUNTED) : automations.run(occurrence)),
+      // A command's run ends with the host process; a prompt's turn goes on in its workspace.
+      resume: (occurrence, run) => (prompts?.holds(occurrence.id) ? prompts.resume(occurrence, run).then(() => PROMPT_COUNTED) : null),
       // The alerts hear every end first: their watch, and a lost run that may not be repeated.
       ended: (outcome) => {
         if (prompts?.holds(outcome.id)) return prompts.ended?.(outcome);
@@ -129,5 +169,6 @@ export function handleAutomationOp(host: CloudHost, channel: string, row: HostSe
   if (!lead) return refuse('your cloud host does not run automations');
   const reply = message.type === 'automation-claim' ? lead.claim(message) : lead.hear(message);
   if (!reply) return refuse('bad automation message');
+  if (message.prompts === true) claiming.add(row);
   host.reply(channel, { type: automationReplyType(String(message.boot), Number(message.seq)), ...reply });
 }

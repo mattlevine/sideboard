@@ -60,6 +60,8 @@ type FromMac = {
   /** This run of the Mac's app, and a number that rises with each message. */
   boot: string;
   seq: number;
+  /** This app claims prompt automations before it fires them. Absent from one that does not know to. */
+  prompts?: true;
 };
 
 /** Before firing. `due` is the occurrence; null for Run now. */
@@ -101,11 +103,13 @@ const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.is
 const isDue = (v: unknown): v is number | null => v === null || isNumber(v);
 const isFromMac = (m: Record<string, unknown>): boolean => isId(m.boot) && Number.isSafeInteger(m.seq);
 
+const fromMac = (m: Record<string, unknown>): FromMac => ({ boot: m.boot as string, seq: m.seq as number, ...(m.prompts === true ? { prompts: true as const } : {}) });
+
 /** The host's check of a claim: anything malformed is refused, never guessed at. */
 export function parseAutomationClaim(value: unknown): AutomationClaim | null {
   const m = value as Record<string, unknown>;
   if (!m || !isFromMac(m) || !isId(m.run) || !isId(m.id) || !isDue(m.due)) return null;
-  return { type: 'automation-claim', boot: m.boot as string, seq: m.seq as number, run: m.run, id: m.id, due: m.due };
+  return { type: 'automation-claim', ...fromMac(m), run: m.run, id: m.id, due: m.due };
 }
 
 export function parseAutomationBeat(value: unknown): AutomationBeat | null {
@@ -117,7 +121,7 @@ export function parseAutomationBeat(value: unknown): AutomationBeat | null {
     const end = ENDS.has(row.end as AutomationRunEnd) ? (row.end as AutomationRunEnd) : undefined;
     runs.push({ run: row.run, id: row.id, due: row.due, ago: Math.max(0, row.ago), ...(row.manual === true ? { manual: true } : {}), ...(end ? { end } : {}) });
   }
-  const from = { boot: m.boot as string, seq: m.seq as number, runs };
+  const from = { ...fromMac(m), runs };
   if (m.type === 'automation-beat') return { type: 'automation-beat', ...from };
   const reason = m.reason;
   if (m.type !== 'automation-stopped' || (reason !== 'sleep' && reason !== 'restart' && reason !== 'quit')) return null;

@@ -6,7 +6,7 @@ import { newMachineToken } from '../host/launch-bearers.js';
 import type { Autonomy } from '../../types/thread.js';
 import { ADOPT_ENV, parseAdoptEnv, type AdoptEntry, type AdoptList, type RecoveryResult } from '../host/pool-adopt.js';
 import { readMacCloudState } from '../mac-state.js';
-import { WORKSPACE_PATHS } from '../workspace/wire.js';
+import { isWorkspaceKind, WORKSPACE_PATHS, type WorkspaceKind } from '../workspace/wire.js';
 import { requireConfig, waitHostStarted, type CloudCliDeps } from './deploy.js';
 import { readVerifiedBundle } from './recover-evidence.js';
 import { saveProgress, type RecoveryProgress } from './recover-progress.js';
@@ -74,7 +74,7 @@ export async function entryFor(fly: WorkspaceFlyApi, app: string, m: { id: strin
       project: m.metadata[LABELS.project] ?? '',
       repo: m.metadata[LABELS.repo] ?? '',
       branch: m.metadata[LABELS.branch] ?? '',
-      ...(m.metadata[LABELS.kind] === 'orchestration' ? { kind: 'orchestration' as const } : {}),
+      ...(isWorkspaceKind(m.metadata[LABELS.kind]) ? { kind: m.metadata[LABELS.kind] as WorkspaceKind } : {}),
       ...(isCloudHarnessId(m.metadata[LABELS.harness]) ? { harness: m.metadata[LABELS.harness] as CloudHarnessId } : {}),
       ...(m.metadata[LABELS.autonomy] === 'full' || m.metadata[LABELS.autonomy] === 'default' ? { autonomy: m.metadata[LABELS.autonomy] as Autonomy } : {}),
       volumeId,
