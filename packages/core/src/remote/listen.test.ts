@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -206,6 +206,24 @@ describe('handleRemoteInbound interrupt', () => {
     expect(stop).not.toHaveBeenCalled();
     expect(replies[0]).toContain('"op":"sidebar"');
     release();
+  });
+
+  it('echoes the path an open-file asked for beside the one it resolved', async () => {
+    const thread = ensureRemoteCoordinator('phone-open', 'claude');
+    writeFileSync(join(thread.worktreePath, 'README.md'), 'hello');
+    // The link wrote the absolute path without its leading slash.
+    const requested = `${thread.worktreePath.slice(1)}/README.md`;
+    const replies: string[] = [];
+    handleRemoteInbound(encodePhoneControl({ op: 'open-file', chatId: thread.id, path: requested }), {
+      deviceId: 'phone-open',
+      agent: 'claude',
+      onOutbound: (msg) => {
+        if (msg.type === 'assistant') replies.push(msg.text);
+      },
+    });
+    await vi.waitFor(() => expect(replies.join()).toContain('"op":"file"'));
+    const reply = JSON.parse(replies[0]!.slice(replies[0]!.indexOf('{'))) as Record<string, unknown>;
+    expect(reply).toMatchObject({ path: 'README.md', requested, content: 'hello' });
   });
 
   it('stops treating a chat as open when the phone returns to the list', () => {

@@ -228,6 +228,8 @@ export type PhoneFileReply = {
   op: 'file';
   chatId: string;
   path: string;
+  /** The `path` of the `open-file` this answers, which `path` may not resemble. */
+  requested?: string;
   content: string;
   encoding: 'utf8' | 'base64';
   binary?: boolean;

@@ -11,7 +11,7 @@ import { readTurnLiveParts } from '../store/turn-live.js';
 import {
   phoneFilePreview,
   phoneMediaReply,
-  phoneWorktreeRelative,
+  PHONE_FILE_UNAVAILABLE, phoneOpenFileTarget,
   type PhoneOpenFileRequest,
 } from './phone-media.js';
 import {
@@ -335,9 +335,9 @@ function handlePhoneControl(
   if (dispatchPhoneMcpUi(cmd, opts, refreshApps)) return;
   if (cmd.op === 'open-file') {
     const thread = readPhoneThread(cmd.chatId);
-    const relative = thread ? phoneWorktreeRelative(thread.worktreePath, cmd.path) : null;
+    const relative = thread ? phoneOpenFileTarget(thread.worktreePath, cmd.path) : null;
     if (!thread || !relative) {
-      emitControl(opts, { op: 'error', chatId: cmd.chatId, message: 'That file is not in this worktree.' });
+      emitControl(opts, { op: 'error', chatId: cmd.chatId, message: PHONE_FILE_UNAVAILABLE });
       return;
     }
     if (cmd.view === 'diff') {
@@ -350,7 +350,7 @@ function handlePhoneControl(
           emitControl(opts, {
             op: 'file',
             chatId: cmd.chatId,
-            path: relative,
+            path: relative, requested: cmd.path,
             content: body.content,
             encoding: 'utf8',
             view: 'diff',
@@ -370,7 +370,7 @@ function handlePhoneControl(
       .statPath(thread.id, relative)
       .then(async (kind) => {
         if (kind === 'missing') {
-          emitControl(opts, { op: 'error', chatId: cmd.chatId, message: 'That file is not in this worktree.' });
+          emitControl(opts, { op: 'error', chatId: cmd.chatId, message: PHONE_FILE_UNAVAILABLE });
           return;
         }
         const preview = await phoneFilePreview(thread.worktreePath, relative, kind === 'dir' ? 'dir' : 'file');
@@ -385,7 +385,7 @@ function handlePhoneControl(
         emitControl(opts, {
           op: 'file',
           chatId: cmd.chatId,
-          path: relative,
+          path: relative, requested: cmd.path,
           content: preview.content,
           encoding: preview.encoding,
           ...(preview.binary ? { binary: true } : {}),
@@ -397,7 +397,7 @@ function handlePhoneControl(
         });
       })
       .catch(() => {
-        emitControl(opts, { op: 'error', chatId: cmd.chatId, message: 'That file is not in this worktree.' });
+        emitControl(opts, { op: 'error', chatId: cmd.chatId, message: PHONE_FILE_UNAVAILABLE });
       });
     return;
   }

@@ -33,14 +33,17 @@ function safeDecode(value: string): string {
 const SIDEBOARD_FILE_RE = /^sideboard:\/\/file\/([^?#]*?)\/?(?:#([^?#]*))?$/i;
 const SIDEBOARD_ARTIFACT_RE = /^sideboard:\/\/artifact\/([^#?]+?)\/?(?:#.*)?$/i;
 
-/** `sideboard://file/<repo-relative-path>#L12-L40`. */
+/**
+ * `sideboard://file/<path>#L12-L40`. `<path>` is repo-relative, or absolute when
+ * it keeps its leading slash (`file//Users/…`); the Mac opens only the chat's folder.
+ */
 export function parseSideboardFileLink(href: string): FilePathLink | null {
   const match = SIDEBOARD_FILE_RE.exec(href.trim());
   if (!match) return null;
   const path = safeDecode(match[1] ?? '')
     .replace(/^\.\//, '')
     .replace(/\/+$/, '');
-  if (!path || path.startsWith('/') || path.split('/').includes('..')) return null;
+  if (!path || path.startsWith('//') || path.split('/').includes('..')) return null;
   return { path, ...(match[2] ? lineRange(`#${match[2]}`) : {}) };
 }
 

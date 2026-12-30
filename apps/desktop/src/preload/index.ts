@@ -244,6 +244,8 @@ const api: IpcApi = {
     ipcRenderer.invoke('readFile', threadRef, relativePath, tail),
   readFileForUpload: (threadRef, relativePath) =>
     ipcRenderer.invoke('readFileForUpload', threadRef, relativePath),
+  statOutsideFile: (absolutePath) => ipcRenderer.invoke('statOutsideFile', absolutePath),
+  readOutsideFile: (absolutePath) => ipcRenderer.invoke('readOutsideFile', absolutePath),
   writeFile: (threadRef, relativePath, content) =>
     ipcRenderer.invoke('writeFile', threadRef, relativePath, content),
   watchOpenFile: (threadRef, relativePath) =>

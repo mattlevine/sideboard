@@ -210,7 +210,9 @@ export function App() {
       endLine?: number;
     },
   ) {
-    if (opts?.view === 'diff') {
+    // The orchestrator panel has no Changes view (its folder is not a git repo).
+    const changes = !(selected?.sourceType === 'orchestration' || (selected && isGlobalThread(selected)));
+    if (opts?.view === 'diff' && changes) {
       setChangesOpen(true);
       setChangesPath(path);
       setChangesDiffScope(opts.scope ?? 'uncommitted');
@@ -1363,6 +1365,7 @@ export function App() {
               onSelectPrPage: openPrPage,
               onClosePrPage: closePrPage,
             };
+            const filePaneProps = { openFilePath, openFileReveal, openFiles, openFileView, onSelectFile: openFile, onCloseFile: closeFile };
             return selected.sourceType === 'orchestration' || isGlobalThread(selected) ? (
             <OrchestratorPanel
               key={selected.id}
@@ -1389,24 +1392,20 @@ export function App() {
               rightSidebarToggle={rightToggle}
               onOpenThreadLink={openThreadByRef} onScheduleThis={scheduleThis.openScheduleThis}
               {...urlPreviewProps}
+              {...filePaneProps}
             />
           ) : (
             <ThreadPanel
               key={selected.id}
               onRightColumnChange={setArtifactColumnOpen} artifactSplit={rightSidebarVisible}
               thread={selected}
-              openFilePath={openFilePath}
-              openFileReveal={openFileReveal}
-              openFiles={openFiles}
-              openFileView={openFileView}
+              {...filePaneProps}
               changesOpen={changesOpen}
               changesPath={changesPath}
               changesDiffScope={changesDiffScope}
               changesCommitSha={changesCommitSha}
               changesDiffBase={changesDiffBase}
-              onSelectFile={openFile}
               onRevealDirectory={revealDirectoryInFiles}
-              onCloseFile={closeFile}
               onSelectChanges={selectChangesTab}
               onCloseChanges={closeChanges}
               fileChanges={fileChanges}

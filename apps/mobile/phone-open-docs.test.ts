@@ -9,9 +9,10 @@ import {
   openDocLabel,
   selectOpenDoc,
   writeOpenDoc,
+  placeOpenReply,
   type PhoneOpenDoc,
 } from './phone-open-docs';
-import type { PhoneViewerModel } from './phone-viewer';
+import { viewerFromPhoneReply, type PhoneViewerModel } from './phone-viewer-reply';
 
 function file(path: string): PhoneViewerModel {
   return { status: 'file', title: path, path, content: path, encoding: 'utf8' };
@@ -77,5 +78,34 @@ describe('phone open docs', () => {
     const error: PhoneViewerModel = { status: 'error', title: 'Plan', message: 'missing' };
     expect(docIdForViewer(error, state.requestedId)).toBe(artifactDocId('Plan'));
     expect(docIdForViewer(file('a.ts'), null)).toBe(fileDocId('a.ts'));
+  });
+
+  it('puts a reply on the tab that asked, whatever path the Mac resolved it to', () => {
+    // The link wrote an absolute path without its slash, so the tab is named by it.
+    const requested = 'Users/alex/project/README.md';
+    let state = beginOpenDoc(emptyOpenDocs(), fileDocId(requested), requested);
+    const decision = viewerFromPhoneReply(
+      { op: 'file', chatId: 'c1', path: 'README.md', requested, content: 'hello', encoding: 'utf8' },
+      state.docs[0]!.viewer,
+      true,
+      'c1',
+    );
+    if (!decision.handled || !decision.viewer) throw new Error('reply was not handled');
+    const placed = placeOpenReply(state, decision.viewer);
+    expect(placed).toMatchObject({ id: fileDocId('README.md'), replacedId: fileDocId(requested) });
+    state = placed!.state;
+    expect(state.docs.map((doc) => [doc.id, doc.viewer.status])).toEqual([[fileDocId('README.md'), 'file']]);
+    expect(state.activeId).toBe(fileDocId('README.md'));
+    expect(state.requestedId).toBeNull();
+  });
+
+  it('drops a late reply that names a closed tab, so the pending tab gets its own', () => {
+    const pending = '/Users/alex/project/other/src/a.ts';
+    let state = beginOpenDoc(emptyOpenDocs(), fileDocId('src/a.ts'), 'src/a.ts');
+    state = beginOpenDoc(state, fileDocId(pending), pending);
+    state = closeOpenDoc(state, fileDocId('src/a.ts'));
+    expect(placeOpenReply(state, { ...file('src/a.ts'), requestedPath: 'src/a.ts' })).toBeNull();
+    const placed = placeOpenReply(state, { ...file('other/src/a.ts'), requestedPath: pending });
+    expect(placed).toMatchObject({ id: fileDocId('other/src/a.ts'), replacedId: fileDocId(pending) });
   });
 });

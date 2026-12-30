@@ -10135,6 +10135,7 @@ button.linkish:hover {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   max-width: calc(100% - 40px);
   padding: 5px 12px;
   border-radius: var(--radius-pill);
@@ -10148,6 +10149,18 @@ button.linkish:hover {
 .file-path-pill:hover {
   border-color: var(--accent);
   background: var(--bg-hover);
+}
+
+/* A file outside the chat's folder shows its whole path: link text can hide where it points. */
+.file-path-pill:disabled .file-path-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.file-path-pill:disabled:hover {
+  border-color: var(--border);
+  background: var(--bg);
 }
 
 .file-path-cube {

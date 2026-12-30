@@ -1,4 +1,4 @@
-import type { PhoneViewerModel } from './phone-viewer';
+import type { PhoneViewerModel } from './phone-viewer-reply';
 
 /** A file or artifact the phone has opened, shown on the row under Chat / Files / Changes. */
 export type PhoneOpenDoc = {
@@ -198,7 +198,15 @@ export function placeOpenReply(state: OpenDocsState, viewer: PhoneViewerModel): 
     if (next === state) return null;
     return { state: next, id, replacedId: null };
   }
-  const match = matchingFileDocId(state, viewer.path);
+  // The Mac may resolve the request to a path that looks nothing like it, so a
+  // reply that names its request goes to that tab or, once it is closed, nowhere.
+  // Older Macs name none, and only those replies are matched by suffix.
+  const asked = viewer.requestedPath ? fileDocId(viewer.requestedPath) : null;
+  const match = !asked
+    ? matchingFileDocId(state, viewer.path)
+    : state.requestedId === asked || state.docs.some((doc) => doc.id === asked)
+      ? asked
+      : null;
   if (!match) return null;
   const canonical = fileDocId(viewer.path);
   const base = retargetOpenDoc(state, match, canonical);

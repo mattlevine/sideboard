@@ -4,7 +4,9 @@ import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import {
   isKnownDirectoryPath,
+  lineRangeFromHash,
   parseFilePathLink,
+  toWorktreeRelativePath,
   type FilePathLink,
 } from '../lib/file-path-link';
 import { parseArtifactLink, parseSideboardFileLink } from '../lib/chat-open-link';
@@ -70,6 +72,26 @@ function decodeHref(url: string): string {
   } catch {
     return url;
   }
+}
+
+/** The file a markdown link points at, or null when it is not a file link. */
+function parseHrefFileLink(
+  url: string,
+  knownFilePaths?: string[],
+  worktreePath?: string,
+): FilePathLink | null {
+  const deepLink = parseSideboardFileLink(url);
+  // An explicit `./` says the path is relative, so it never falls back to an absolute one.
+  if (deepLink) return { ...deepLink, orAbsolute: !/^sideboard:\/\/file\/(?:\.|%2e)(?:\/|%2f)/i.test(url) };
+  if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return null;
+  // Split the fragment off before decoding: an escaped `#` (%23) is part of the name.
+  const hash = url.indexOf('#');
+  const path = decodeHref(hash < 0 ? url : url.slice(0, hash)).replace(/\/+$/, '');
+  if (!path.startsWith('/') || path.startsWith('//')) {
+    return parseFilePathLink(decodeHref(url), knownFilePaths, worktreePath);
+  }
+  // An absolute path outside the chat's folder is still a file link.
+  return { path: toWorktreeRelativePath(path, worktreePath) ?? path, ...lineRangeFromHash(url) };
 }
 
 function isSafeExternalUrl(href: string): boolean {
@@ -220,12 +242,7 @@ function MarkdownMessageInner({
             </a>
           );
         }
-        const sideboardFile = parseSideboardFileLink(url);
-        const fileLink =
-          sideboardFile ??
-          (!/^[a-z][a-z0-9+.-]*:/i.test(url)
-            ? parseFilePathLink(decodeHref(url), handlers.knownFilePaths, handlers.worktreePath)
-            : null);
+        const fileLink = parseHrefFileLink(url, handlers.knownFilePaths, handlers.worktreePath);
         if (fileLink && handlers.onFileReferenceClick) {
           const dirHint = isKnownDirectoryPath(fileLink.path, handlers.knownFilePaths);
           return (

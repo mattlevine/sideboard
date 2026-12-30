@@ -38,9 +38,15 @@ describe('parseSideboardFileLink', () => {
     });
   });
 
-  it('rejects escapes and absolute paths', () => {
+  it('reads an absolute path that keeps its leading slash', () => {
+    expect(parseSideboardFileLink('sideboard://file//Users/alex/some-folder/notes.txt')).toEqual({
+      path: '/Users/alex/some-folder/notes.txt',
+    });
+  });
+
+  it('rejects escapes', () => {
     expect(parseSideboardFileLink('sideboard://file/../etc/passwd')).toBeNull();
-    expect(parseSideboardFileLink('sideboard://file//etc/passwd')).toBeNull();
+    expect(parseSideboardFileLink('sideboard://file///etc/passwd')).toBeNull();
     expect(parseSideboardFileLink('sideboard://chat/abc')).toBeNull();
   });
 });

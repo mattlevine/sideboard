@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Image, Linking, Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { Alert, Image, Linking, Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import Markdown, { hasParents, type RenderRules } from 'react-native-markdown-display';
 import { parseChatLink } from './chat-link';
 import { markdownBlockRules } from './markdown-blocks';
@@ -425,6 +425,11 @@ export function MarkdownText({
   onChatLinkRef.current = onChatLink;
   const onFileLinkRef = useRef(onFileLink);
   onFileLinkRef.current = onFileLink;
+  // Some screens (a cloud copy of a chat, a document) have no file viewer: say so.
+  const openFile = useCallback((link: FilePathLink) => {
+    if (onFileLinkRef.current) onFileLinkRef.current(link);
+    else Alert.alert('Can’t open this file here', 'Open it on your Mac.');
+  }, []);
   const onLocalImageRef = useRef(onLocalImage);
   onLocalImageRef.current = onLocalImage;
   const onArtifactRef = useRef(onArtifact);
@@ -449,23 +454,23 @@ export function MarkdownText({
     }
     const sideboardFile = parseSideboardFileLink(url);
     if (sideboardFile) {
-      onFileLinkRef.current?.(sideboardFile);
+      openFile(sideboardFile);
       return false;
     }
     if (isWebUrl(url)) return true;
     const file = parseFilePathLink(url);
     if (file) {
-      onFileLinkRef.current?.(file);
+      openFile(file);
       return false;
     }
     return false;
-  }, []);
+  }, [openFile]);
   const rules = useMemo(
     () =>
       markdownRules(
         streaming,
         chatId,
-        (link) => onFileLinkRef.current?.(link),
+        openFile,
         (src) => onLocalImageRef.current?.(src),
         (artifact) => onArtifactRef.current?.(artifact),
         longPress,
@@ -473,7 +478,7 @@ export function MarkdownText({
         remoteImages,
         diagrams,
       ),
-    [streaming, chatId, remoteImages, diagrams, findQuery, findLocal, longPress],
+    [streaming, chatId, remoteImages, diagrams, findQuery, findLocal, longPress, openFile],
   );
   const body = preparePhoneMarkdown(source);
   if (!body.trim()) return null;

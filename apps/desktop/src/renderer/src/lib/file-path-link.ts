@@ -2,6 +2,8 @@ export interface FilePathLink {
   path: string;
   startLine?: number;
   endLine?: number;
+  /** A deep link whose `path` may be an absolute path written without its `/`. */
+  orAbsolute?: boolean;
 }
 
 const CITATION_RE = /^(\d+):(\d+):(.+)$/;

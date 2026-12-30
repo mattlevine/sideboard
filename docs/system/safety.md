@@ -110,6 +110,12 @@ Every cloud behavior hangs off this Mac having a host (`packages/core/src/cloud/
 - Mermaid runs with `securityLevel: 'strict'` on the desktop and the phone, at the same version (`apps/mobile/mermaid-view.tsx` names it). The phone diagram view refuses navigation itself.
 - Markdown documents (file and artifact previews) do not fetch remote images. Images in diagram labels still load, as do images in chat and PR descriptions.
 
+## Files a link can open
+
+- A file link in a desktop chat opens any file on this Mac that it names by absolute path, read only. Outside the chat's folder that goes through `statOutsideFile` / `readOutsideFile` (`apps/desktop/src/main/outside-file.ts`), which only the window's IPC reaches. They are not orchestrator methods, on purpose: the phone, the relay, and agent tools read through the orchestrator or `phoneWorktreeRelative`, and those stay inside the chat's folder. Do not add an outside read to them.
+- A link's text is agent-written and can hide where it points, so the viewer shows the whole path and says the file is outside the folder. It has no Save, diff, watch, or external editor.
+- The phone answers a link to any other file with a message saying to open it on the Mac (`PHONE_FILE_UNAVAILABLE`), and does not check whether that file exists.
+
 ## Tests never touch the real store
 
 A test run must not read or write the person's store, settings, or anything else under their home that the app reads. A run started at the repo root once skipped test setup and wrote junk projects, workspaces, and chats into the live store (2026-12-28). Two layers:
