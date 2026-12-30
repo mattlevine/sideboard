@@ -9,9 +9,24 @@ Command automations can already run in the person's cloud ([cloud-automations-sa
 - **One claim layer for both kinds.** Who fires an occurrence is decided as in [cloud-automations-claims.md](cloud-automations-claims.md). The layer sees a `ClaimedAutomation` (`id`, `when`, `safeToRunTwice`, `runLimitMs`). A command grant is one as it stands. `claimedPrompt` makes one from a prompt spec: never safe to run twice, and 60 minutes instead of 25.
 - **A prompt run is an ordinary cloud chat**, not a sandbox run. It gets its own messages, store and history; only the claims are shared.
 - **The switch is the approval.** The Mac signs a `PromptAutomationSpec` for one host with its device key, as for a command grant. A change to anything in it waits for the person. No agent tool or CLI command can sign.
+- **What the switch shows proves nothing.** `isCloudSwitchOn` is for display only: it does not check the record's `seal` or its signature, so an edited record reads as on. Sending takes `cloudApprovalSealMatches` on the `seal`, then `verifyGrant` or `verifyPromptSpec`.
+- **A spec fits one frame.** Its prompt and attachments travel whole in the `prompt-run` operation, and a workspace drops a frame over 1 MiB. `parsePromptSpec` refuses more than `PROMPT_CONTENT_BYTES_MAX` (768 KiB) of them, measured as they are encoded (`promptContentBytes`), not in characters.
 - **With a project** the run is a workspace of kind `automation`: a checkout, a shell and that project's cloud keys. **Without one** it is an `orchestration` chat: no checkout, no shell, Claude only.
 - **Every run is held to the takeover limits** (`takeoverLimits`, `cloud/host/machine-registry.ts`), as a workspace taken over from a silent Mac is.
 - **No device can make one.** `promptAutomation` on a create and the `automation` kind are dropped or refused from a device; only the host's own claim sets them.
+
+## A Mac that does not claim them
+
+An app from before this, or one downgraded to it, runs a switched-on schedule and claims nothing, so the host must not run it too.
+
+- A Mac that claims prompt automations says `prompts: true` on every claim, beat and stop. `MacAutomationBeat` does that when its claim source has `claimsPrompts`.
+- The host fires a prompt automation only if the last message it took from a Mac said so, and no connected owner Mac has yet to say it (an older app with no command automations never speaks).
+- What it does not fire waits. An occurrence more than 2 minutes late moves to the next once the Mac is known to be old: its message did not say so, or one has been connected and silent about it for 2 minutes. So nothing is repeated when the Mac is updated, and a Mac that has only just connected costs nothing.
+- A Mac that said so and then closed is the case the switch is for: the cloud fires.
+
+## A host restart during a run
+
+A command's run ends with the host process, so its claim ends as not counted. A prompt's turn goes on in its workspace, so the claim is kept: the claim layer calls `resume(occurrence, run)` with the claim's run id, and the run ends when that promise settles (or at the run limit). Nothing else of that automation fires meanwhile.
 
 ## What is where
 
@@ -34,6 +49,7 @@ Ask `hasNoCheckout(kind)`, never whether there is a kind: an `automation` worksp
 - Ask `scheduleGate(id)` (`orchestrator/schedule-gate.ts`) as the command runner does: the timer uses `dueAt`; before firing, `claim(id, { manual })`. `run`: fire. `skip`: move past the occurrence, it was the cloud's. Neither: not now, ask again. `waiting`: the cloud did not answer.
 - Call `run.done(counted)` when the **turn** ends, not when the prompt is queued.
 - Do **not** stop a Mac turn on `run.ended`. It ends the claim, and a turn is never killed for it.
+- Set `claimsPrompts: true` on the composed claim source (`CloudAutomationSource`) once prompt schedules ask the gate, and not before. Without it the host fires none.
 - A claim that moves a firing time calls `changed` in `cloud/automation/mac-wiring.ts`, which arms command automations only. It must arm prompt timers too.
 - Store the project as `ScheduledTask.projectPath: string | null`, a registered repository's path. The upload turns it into `PromptProject`.
 - A switched-off automation has no gate and fires as before.
@@ -47,7 +63,12 @@ Ask `hasNoCheckout(kind)`, never whether there is a kind: an `automation` worksp
 
 ### Cloud host
 
-- Give `HostAutomations.prompts` a `HostPromptAutomations`: `holds`, `list` (`claimedPrompt` of each spec that can run), `run`, `ended`. `run` resolves when the run counts and throws the reason when it does not.
+- Give `HostAutomations.prompts` a `HostPromptAutomations`: `holds`, `list`, `run`, `resume`, `ended`. No change to the claim layer is needed.
+  - `holds(id)`: every prompt automation the host has, ready or not. It routes `run`, `resume` and `ended`, so it must go on answering true for one that was switched off during a run.
+  - `list()`: `claimedPrompt` of each spec that can run. If it throws, command automations carry on, prompt claims are kept, and no prompt claim is answered.
+  - `run(occurrence, run)`: resolves when the run counts, throws the reason when it does not. `run` is the claim's run id, for `PromptRunPayload.run`.
+  - `resume(occurrence, run)`: the same promise for a claim an earlier process made. Keep what finds the run's `turn` event by that id. A run id that never reached a workspace is yours to start or to reject. It must settle: reject if nothing is left to wait for.
+  - `ended(outcome)`: every end, on either side. At the run limit the turn may still be going: stop it before the next firing, which `reset` would otherwise stash under.
 - Create with `pool.create(opId, { promptAutomation, kind, … })`: `kind: 'automation'` with a project, `'orchestration'` without. One workspace per automation, kept.
 - Forward a `prompt-run` operation to it and read its end with `promptRunEndOf` from the journaled events. A budget stop, a lost machine and the run limit end a run with no such event.
 - Upload commands arrive in `automation-part` messages beside the command ones: branch on `isPromptCommand` before the command store, and add `prompts: HostPromptRow[]` to `automation-rows`.

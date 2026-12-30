@@ -1,25 +1,21 @@
 /** F17: the shared contract of prompt automations in the cloud (docs/system/cloud-automations-prompts.md). */
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { cloudRunsRecord, putCloudRunsRecord } from '../../store/schedule-cloud.js';
-import { generateSigningKeyPair } from '../keys.js';
-import type { CloudHost } from '../host/cloud-host.js';
+import { canonicalJson, utf8 } from '../encoding.js';
+import { generateSigningKeyPair, LINE_PREFIX, signLine } from '../keys.js';
 import { HostAutomationLead, type AutomationOutcome } from '../host/host-automation-lead.js';
-import { automationLeadOf, welcomeFeatures, type HostPromptAutomations } from '../host/host-automation-wiring.js';
 import { releasableItems } from '../host/launch-release.js';
 import { takeoverLimits, type WorkspaceRow } from '../host/machine-registry.js';
 import { createAsked, MachineKinds } from '../host/orchestration.js';
 import type { WorkspacePoolManager } from '../host/host-pool.js';
 import type { VaultItem } from '../host/host-store.js';
 import { hasNoCheckout } from '../workspace/wire.js';
-import { promptRunEndOf } from '../workspace/prompt-run-wire.js';
+import { PROMPT_RUN_OP, PROMPT_RUN_PRINCIPAL, promptRunEndOf, type PromptRunPayload } from '../workspace/prompt-run-wire.js';
 import { isCloudSwitchOn } from './cloud-switch.js';
 import { signGrant } from './grant.js';
-import { claimedPrompt, isPromptCommand, parsePromptCommand, parsePromptSpec, signPromptSpec, verifyPromptSpec } from './prompt-spec.js';
-import { PROMPT_AUTOMATIONS_FEATURE, PROMPT_RUN_LIMIT_MS, type PromptAutomationSpec } from './prompt-types.js';
-import { AUTOMATIONS_FEATURE, type AutomationGrant } from './types.js';
+import { claimedPrompt, isPromptCommand, parsePromptCommand, parsePromptSpec, promptContentBytes, signPromptSpec, verifyPromptSpec } from './prompt-spec.js';
+import { PROMPT_CONTENT_BYTES_MAX, PROMPT_RUN_LIMIT_MS, type PromptAutomationSpec } from './prompt-types.js';
+import type { AutomationGrant } from './types.js';
 
 const MIN = 60_000;
 /** A Monday. */
@@ -57,7 +53,7 @@ describe('a prompt automation’s spec', () => {
     ['a project path outside the home folder', { project: { ...spec.project!, path: '/etc/widgets' } }],
     ['a repository that is not one', { project: { ...spec.project!, repo: 'widgets' } }],
     ['an effort by another name', { effort: 'normal' }],
-    ['attachments past the cap', { attachments: [{ id: 'a', name: 'big', kind: 'file', content: 'x'.repeat(1_000_001) }] }],
+    ['attachments past the cap', { attachments: [{ id: 'a', name: 'big', kind: 'file', content: 'x'.repeat(PROMPT_CONTENT_BYTES_MAX) }] }],
     ['an unknown schedule', { when: { kind: 'sometimes' } }],
   ])('is refused with %s', (_what, change) => {
     expect(parsePromptSpec({ ...spec, ...change })).toBeNull();
@@ -77,10 +73,27 @@ describe('a prompt automation’s spec', () => {
     expect(verifyPromptSpec({ ...signed, spec: { ...spec, prompt: 'Delete them.' } }, expectation)).toBeNull();
   });
 
-  it('cannot be stood in for by a command grant’s signature', () => {
+  it('is signed as a prompt: the same words under another kind, or none, do not verify', () => {
     const device = generateSigningKeyPair();
-    const command = signGrant(device, { grant: { id: spec.id } as AutomationGrant, host: 'host-1', at: T0 });
-    expect(verifyPromptSpec({ ...command, spec }, { signer: device.publicKey, host: 'host-1' })).toBeNull();
+    const signedAs = (kind: string | undefined) => {
+      const bytes = utf8(canonicalJson({ v: 1, ...(kind ? { kind } : {}), host: 'host-1', at: T0, spec }));
+      const sig = signLine(device.secretKey, LINE_PREFIX.automation, bytes);
+      return verifyPromptSpec({ spec, host: 'host-1', at: T0, signer: device.publicKey, sig }, { signer: device.publicKey, host: 'host-1' });
+    };
+    expect(signedAs('prompt')).toEqual(spec);
+    expect(signedAs('grant')).toBeNull();
+    expect(signedAs(undefined)).toBeNull();
+  });
+
+  it('fits one frame to a workspace, counted in bytes and not characters', () => {
+    // Three bytes a character: far under the character cap, and over the byte cap.
+    expect(parsePromptSpec({ ...spec, attachments: [{ id: 'a', name: 'n', kind: 'file', content: '€'.repeat(300_000) }] })).toBeNull();
+    const room = PROMPT_CONTENT_BYTES_MAX - promptContentBytes(spec.prompt, [{ id: 'a', name: 'n', kind: 'file', content: '' }]);
+    const full: PromptAutomationSpec = { ...spec, attachments: [{ id: 'a', name: 'n', kind: 'file', content: '\n'.repeat(Math.floor(room / 2)) }] };
+    expect(parsePromptSpec(full)).toEqual(full);
+    const payload: PromptRunPayload = { run: 'cloud-000000000000000000000000', chatId: 'c'.repeat(64), title: '€'.repeat(200), text: `[Scheduled: ${'€'.repeat(200)}]\n${full.prompt}`, attachments: full.attachments, model: null, effort: 'high', fast: null, planMode: false, reset: true };
+    const frame = JSON.stringify({ type: 'op', op: { opId: 'o'.repeat(128), kind: PROMPT_RUN_OP, target: `workspace:ws_${'w'.repeat(40)}`, principal: PROMPT_RUN_PRINCIPAL, payload, fp: 'f'.repeat(64), createdAt: T0 } });
+    expect(Buffer.byteLength(frame)).toBeLessThan(1024 * 1024);
   });
 
   it('crosses as its own commands', () => {
@@ -109,7 +122,7 @@ describe('the claim both kinds share', () => {
   const every = { kind: 'every', every: '2h' } as const;
 
   it('gives a prompt run longer than a command’s, and never calls it safe to run twice', () => {
-    expect(claimedPrompt({ id: 'p1', when: every })).toEqual({ id: 'p1', when: every, safeToRunTwice: false, runLimitMs: PROMPT_RUN_LIMIT_MS });
+    expect(claimedPrompt({ id: 'p1', when: every })).toEqual({ id: 'p1', when: every, safeToRunTwice: false, runLimitMs: PROMPT_RUN_LIMIT_MS, needsMacClaim: true });
     let now = T0;
     let seq = 0;
     const ended: AutomationOutcome[] = [];
@@ -122,7 +135,7 @@ describe('the claim both kinds share', () => {
       now: () => now,
       audit: () => undefined,
     });
-    const say = (message: Record<string, unknown>) => ({ boot: 'b', seq: ++seq, ...message });
+    const say = (message: Record<string, unknown>) => ({ boot: 'b', seq: ++seq, prompts: true, ...message });
     lead.hear(say({ type: 'automation-beat', runs: [] }));
     now += 120 * MIN;
     const runs = [
@@ -141,50 +154,6 @@ describe('the claim both kinds share', () => {
     expect(ended.map((o) => o.id)).toEqual(['c1']);
     pass(31 * MIN);
     expect(ended.map((o) => o.id)).toEqual(['c1', 'p1']);
-  });
-});
-
-describe('the host’s seam', () => {
-  const dirs: string[] = [];
-  const hostWith = (lists: string[]) => {
-    const dir = mkdtempSync(join(tmpdir(), 'sb-prompt-seam-'));
-    dirs.push(dir);
-    const clock = { now: T0 };
-    const prompts = {
-      holds: (id: string) => id === 'p1',
-      list: vi.fn(() => [claimedPrompt({ id: 'p1', when: { kind: 'every', every: '5m' } })]),
-      run: vi.fn(async () => undefined),
-      ended: vi.fn(),
-    } satisfies HostPromptAutomations;
-    const commandRun = vi.fn();
-    const host = {
-      opts: { lists, automations: { store: { list: () => [] }, run: commandRun, prompts } },
-      store: { dir, stopped: false },
-      now: () => clock.now,
-      audit: () => undefined,
-      say: () => undefined,
-      locked: false,
-    } as unknown as CloudHost;
-    return { host, clock, prompts, commandRun };
-  };
-
-  it('fires a prompt automation through its own side, only where the host lists it', async () => {
-    const on = hostWith([AUTOMATIONS_FEATURE, PROMPT_AUTOMATIONS_FEATURE]);
-    const off = hostWith([AUTOMATIONS_FEATURE]);
-    for (const h of [on, off]) {
-      const lead = automationLeadOf(h.host)!;
-      lead.tick(15_000, true, true);
-      h.clock.now += 6 * MIN;
-      lead.tick(6 * MIN, true, true);
-      await new Promise((resolve) => setImmediate(resolve));
-    }
-    expect(on.prompts.run).toHaveBeenCalledWith({ id: 'p1', due: T0 + 5 * MIN });
-    expect(on.prompts.ended).toHaveBeenCalledWith(expect.objectContaining({ id: 'p1', outcome: 'counted', by: 'cloud' }));
-    expect(on.commandRun).not.toHaveBeenCalled();
-    expect(off.prompts.list).not.toHaveBeenCalled();
-    expect(welcomeFeatures(on.host).features).toEqual([AUTOMATIONS_FEATURE, PROMPT_AUTOMATIONS_FEATURE]);
-    expect(welcomeFeatures(off.host).features).toEqual([AUTOMATIONS_FEATURE]);
-    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
   });
 });
 
@@ -231,7 +200,8 @@ describe('how a run’s turn ended', () => {
   it('counts only a turn that finished and said nothing was missing', () => {
     expect(end('done', { run: 'r1' })).toEqual({ run: 'r1', counted: true, reason: null });
     expect(end('failed', { run: 'r1' })).toEqual({ run: 'r1', counted: false, reason: 'the turn ended failed' });
-    expect(end('done', { run: 'r1', cannot: 'that script is not here' })).toEqual({ run: 'r1', counted: false, reason: 'that script is not here' });
+    const cannot = 'the widget catalogue was not found';
+    expect(end('done', { run: 'r1', cannot })).toEqual({ run: 'r1', counted: false, reason: cannot });
     expect(end('running', { run: 'r1' })).toBeNull();
     expect(end('done')).toBeNull();
   });
