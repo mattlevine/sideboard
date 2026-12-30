@@ -133,7 +133,7 @@ export function cloudToolServer(ctx: CloudToolsContext): McpServer {
       CANNOT_RUN_TOOL,
       {
         description:
-          'Say that this scheduled run cannot do its work here, because something it needs is missing (a script, file, key or tool). The run is then not counted and the person is alerted with your reason. It does not end the turn.',
+          'For a scheduled run only: say that it cannot do its work here, because something it needs is missing (a script, file, key or tool). The run is then not counted and the person is alerted with your reason. It does not end the turn.',
         inputSchema: { reason: z.string().min(1).max(CANNOT_RUN_MAX_CHARS).describe('One sentence for the person: what is missing') },
       },
       async ({ reason }) =>
@@ -171,6 +171,12 @@ export const ORCHESTRATION_DIRECTIVE = [
 ].join('\n');
 
 /** Added where a prompt automation runs, after the directive for the kind of chat. */
+/** What holds in an automation's workspace whoever's turn it is (its takeover limits). */
+const AUTOMATION_CHECKOUT = 'Files changed here do not go back to their Mac: push a branch to keep work. GitHub refuses merges, comments, closes, reviews and forced pushes.';
+
+/** For a message the person sends in an automation's chat themselves. */
+export const automationWorkspaceDirective = `This workspace belongs to one of your person’s scheduled automations. ${AUTOMATION_CHECKOUT}`;
+
 export function runDirective(input: { checkout: boolean; macPath: string | null }): string {
   return [
     'This chat is a scheduled automation of your person’s, run in their cloud because their Mac could not run it. Nobody may be watching: ask_user waits for them, so ask only when the work cannot go on without an answer.',
@@ -178,7 +184,7 @@ export function runDirective(input: { checkout: boolean; macPath: string | null 
     'Their other chats are not reachable from here, so put the report in your reply, including what the prompt asked to send elsewhere.',
     ...(input.checkout
       ? [
-          `The checkout was put on the default branch for this run${input.macPath ? `, and is also at ${input.macPath}, where their Mac has it` : ''}. Files changed here do not go back to their Mac: push a branch to keep work. GitHub refuses merges, comments, closes, reviews and forced pushes.`,
+          `The checkout was put on the default branch for this run${input.macPath ? `, and is also at ${input.macPath}, where their Mac has it` : ''}. ${AUTOMATION_CHECKOUT}`,
         ]
       : []),
   ].join('\n');

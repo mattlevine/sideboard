@@ -134,6 +134,14 @@ describe('the reset before a run', () => {
     const second = await reset();
     expect(second).toMatchObject({ ok: true, kept: [expect.stringContaining('sideboard/kept-')] });
     expect(git(checkout, 'branch', '--list', 'sideboard/kept-*', '--format=%(subject)')).toContain('loose');
+
+    // And with files to stash at the same time: the stash is no place to keep a commit.
+    git(checkout, 'checkout', '-q', '--detach');
+    commit(checkout, 'adrift');
+    writeFileSync(join(checkout, 'scratch.txt'), 'untracked\n');
+    const third = await reset();
+    expect(third).toMatchObject({ ok: true, stashed: true, kept: [expect.stringContaining('sideboard/kept-')] });
+    expect(git(checkout, 'log', '-1', '--format=%s', (third as { kept: string[] }).kept[0]!)).toBe('adrift');
   });
 
   it('says why it could not', async () => {

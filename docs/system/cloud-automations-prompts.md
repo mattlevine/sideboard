@@ -69,12 +69,12 @@ Built (`cloud/workspace/`): the image says it runs the `automation` kind, and ta
 - **The reset happens inside the run's turn**, in setup's queue, not while the operation is handled: a first run waits for the clone and setup, and Stop still works. A reset that fails ends the run with the reason, and the agent is not started. The host's own follow-up to that turn (the runner's retry or crash-continue, which answers no message) resets first too, so it cannot start on an earlier run's files. A message the person sends afterwards is theirs and runs on the files as they are.
 - **Nothing is thrown away.** Uncommitted and untracked files are stashed, a commit that only that checkout holds gets a `sideboard/kept-…` branch, and ignored files stay.
 - **Only an automation's own workspace is reset**, only when asked, and only when it has a repository. A `prompt-run` into a person's workspace runs on the files as they are.
-- **A workspace need not have a repository.** Every automation is to have a shell, with or without a project. An `automation` workspace with no `repo` clones nothing, resets nothing and tells the agent of no checkout.
 - **Refused while another chat there is working**, when it would reset: the files would move under it.
 - **A new run chat is `startedBy: person`**: they signed its words. An existing chat keeps its settings.
 - **A machine that stops mid-run** says so when it starts again (`workspace-store.ts`), with the run's end.
 - **A run gets only keys confirmed cloud-only**, in an automation's own workspace on any host (`launch-release.ts`), and none of the account's claude.ai connectors. `leave_note_for_mac` refuses in an automation workspace.
-- **No Vercel or Supabase token in a run's environment.** `VERCEL_TOKEN` and `SUPABASE_ACCESS_TOKEN` are to reach a run through the host's proxy (not built). The host releases neither to an automation's workspace; for a run sent into a person's workspace, which gets that workspace's keys, the workspace takes them out (`cloud-spawn.ts`).
+- **No Vercel or Supabase token in a run's environment.** The host releases neither `VERCEL_TOKEN` nor `SUPABASE_ACCESS_TOKEN` to an automation's workspace; for a run sent into a person's workspace, which gets that workspace's keys, the workspace takes them out (`cloud-spawn.ts`).
+- **No env files in an automation's workspace** (`host-workspaces.ts`): a mirrored `.env` would pass none of those rules.
 
 ### Cloud host
 

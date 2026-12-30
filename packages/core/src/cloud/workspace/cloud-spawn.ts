@@ -105,8 +105,8 @@ export async function spawnCloudTurn(
     if (stopped()) return nothing(null);
     if (failed) card = setupCard(failed, onEvent);
     const launch = await deps.launchEnv(thread.id);
-    // These reach a run through the host's proxy. The host holds them back from an automation's own workspace;
-    // a run sent into one of the person's gets that workspace's keys, so they are taken out here.
+    // A run gets no Vercel or Supabase token. The host holds them back from an automation's own workspace; a run
+    // sent into one of the person's gets that workspace's keys, so they are taken out here.
     if (deps.unattended?.(thread.id)) for (const name of Object.values(CLOUD_KEY_FOR)) delete launch.env[name];
     launchId = launch.launchId;
     deps.launched(thread.id, launch.launchId);

@@ -9,7 +9,7 @@ import type { AgentProcess } from './agent-spawner.js';
 import type { AskDesk } from './ask-desk.js';
 import { ASK_HOLD_MS } from './ask-desk.js';
 import { withClaudeControl } from './claude-control.js';
-import { cloudDirective, cloudToolServer, ORCHESTRATION_DIRECTIVE, runDirective, type CloudToolsContext } from './cloud-tools.js';
+import { cloudDirective, cloudToolServer, ORCHESTRATION_DIRECTIVE, automationWorkspaceDirective, runDirective, type CloudToolsContext } from './cloud-tools.js';
 import type { PromptRunTurns } from './prompt-run.js';
 import type { PromptAutomationRef } from './wire.js';
 import type { CloudScripts } from './script-sides.js';
@@ -148,12 +148,15 @@ export class CloudTurnTools implements TurnTools {
       leaveNote: (script, reason) => this.deps.leaveNote(chatId, script, reason),
     };
     const { automation, orchestration } = this.deps;
-    const scheduled = Boolean(automation) || this.deps.runs.isRun(chatId);
-    if (scheduled) ctx.cannotRun = (reason) => this.deps.runs.cannot(chatId, reason);
+    const run = this.deps.runs.isRun(chatId);
+    // Kept in an automation's workspace on every turn; it answers that a person's turn is no run.
+    if (automation || run) ctx.cannotRun = (reason) => this.deps.runs.cannot(chatId, reason);
     ctx.automationWorkspace = Boolean(automation);
     this.launches.set(bearer, ctx);
     const base = orchestration ? ORCHESTRATION_DIRECTIVE : [cloudDirective(thread.agent), await this.deps.briefing({ notes: !automation })].filter(Boolean).join('\n');
-    const directive = scheduled ? `${base}\n${runDirective({ checkout: Boolean(automation && this.deps.checkout), macPath: automation?.macPath ?? null })}` : base;
+    const checkout = Boolean(automation && this.deps.checkout);
+    const about = run ? runDirective({ checkout, macPath: automation?.macPath ?? null }) : checkout ? automationWorkspaceDirective : '';
+    const directive = about ? `${base}\n${about}` : base;
     const shared = { directive, close: () => void this.launches.delete(bearer) };
     if (codex) {
       const at = 'mcp_servers.sideboard';

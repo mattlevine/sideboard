@@ -28,7 +28,7 @@ export function slotOwnerOf(row: WorkspaceRow, req: LaunchEnvRequest): { owner: 
  * `owner`'s harness (and no other's, nor any when the owner is unknown), not revoked, never a GitHub
  * credential (S4), and in preview only those confirmed as cloud-only on S2b's approval sheet (§2.5 condition 1). A prompt
  * automation's run, which nobody watches, gets only confirmed ones on any host, and never the Vercel or
- * Supabase token: those are to reach it through this host's proxy (cloud-automations-prompts.md).
+ * Supabase token (cloud-automations-prompts.md).
  * A Claude or Codex launch also gets the person's subscription sign-in (§22.3), which is the only thing released
  * under its name: a key of that name from anywhere else reaches no launch.
  */

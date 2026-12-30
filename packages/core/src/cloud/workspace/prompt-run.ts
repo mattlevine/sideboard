@@ -165,6 +165,8 @@ export class PromptRunTurns {
       this.store.commit(() => {
         const chat = this.store.chat(chatId)!;
         for (const t of chat.turns) if (t.run?.id === run.id) delete t.run.reset;
+        // An earlier try in this same turn may have failed: the agent has not started, so `cannot` can only be that.
+        delete running(chat)?.run?.cannot;
         this.store.upsertChat(chat);
         return { events: [] };
       });

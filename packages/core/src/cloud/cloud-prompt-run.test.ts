@@ -44,7 +44,7 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     stack = undefined;
   });
 
-  /** `repo: false`: an automation workspace with no repository, as every automation may have one day. */
+  /** `repo: false`: an automation workspace with no repository. */
   async function setup(opts: { kind?: 'automation' | 'orchestration' | 'none'; automation?: boolean; repo?: boolean } = {}) {
     const kind = opts.kind ?? 'automation';
     const repo = opts.repo ?? kind !== 'orchestration';
@@ -123,7 +123,7 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     writeFileSync(join(t.checkout, 'readme.txt'), 'half done\n');
     writeFileSync(join(t.checkout, 'scratch.txt'), 'untracked\n');
 
-    expect(await t.fire({ model: 'claude-sonnet-5-6', effort: 'high', attachments: [{ id: 'a1', name: 'notes.md', kind: 'file', content: 'made up notes', path: '.context/attachments/notes.md' }] })).toMatchObject({ state: 'applied' });
+    expect(await t.fire({ model: 'claude-sonnet-5-6', effort: 'low', attachments: [{ id: 'a1', name: 'notes.md', kind: 'file', content: 'made up notes', path: '.context/attachments/notes.md' }] })).toMatchObject({ state: 'applied' });
     const stand = await t.turn(1);
 
     expect(git(t.checkout, 'symbolic-ref', '--short', 'HEAD')).toBe('main');
@@ -140,6 +140,7 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     expect(prompt).toContain('are stashed');
     const argv = stand.spec.argv.join('\n');
     expect(argv).toContain('claude-sonnet-5-6');
+    expect(argv).toContain('--effort\nlow');
     expect(argv).toContain(MAC_PATH);
     expect(argv).toContain('scheduled automation');
     expect(stand.spec.env.ENABLE_CLAUDEAI_MCP_SERVERS).toBe('false');
@@ -147,7 +148,7 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     expect(await stand.tools()).toContain('automation_cannot_run');
     expect((await stand.tool('leave_note_for_mac', { script: 'test', note: 'check it' })).isError).toBe(true);
     // The reset's launch and the turn's: the project's and shared confirmed keys, never another's or an unconfirmed one.
-    // Nor the Vercel or Supabase token, confirmed or not: those come through the host's proxy.
+    // Nor the Vercel or Supabase token, confirmed or not.
     for (const names of t.released()) for (const held of ['OTHER_PROJECT_TOKEN', 'UNCONFIRMED_TOKEN', 'VERCEL_TOKEN', 'SUPABASE_ACCESS_TOKEN']) expect(names).not.toContain(held);
     expect(stand.spec.env.VERCEL_TOKEN).toBeUndefined();
     expect(stand.spec.env.SUPABASE_ACCESS_TOKEN).toBeUndefined();
@@ -163,6 +164,7 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     const t = await setup();
     await t.fire();
     const stand = await t.turn(1);
+    expect(stand.spec.argv.join('\n')).toContain('because their Mac could not run it');
     await stand.tool('automation_cannot_run', { reason: 'that script is not here' });
     stand.finish();
     expect(promptRunEndOf(await t.ended(1))).toEqual({ run: 'r1', counted: false, reason: 'that script is not here' });
@@ -172,6 +174,11 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     expect((await workspaceOp(t.mac, t.m.workspaceId, 'send', { chatId: 'run-1', text: 'go on' })).view).toBe('applied');
     const next = await t.turn(2);
     expect(readFileSync(join(t.checkout, 'readme.txt'), 'utf8')).toBe('mine\n');
+    // Theirs, so not told it is a scheduled run on a checkout just reset; what holds there anyway, it is told.
+    const theirs = next.spec.argv.join('\n');
+    expect(theirs).not.toContain('because their Mac could not run it');
+    expect(theirs).not.toContain('for this run');
+    expect(theirs).toContain('do not go back to their Mac');
     expect((await next.tool('automation_cannot_run', { reason: 'x' })).text).toContain('not a scheduled run');
     next.finish();
     expect((await t.ended(2)).promptRun).toBeUndefined();
@@ -200,6 +207,18 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     const body = await t.ended(1);
     expect(promptRunEndOf(body)).toMatchObject({ run: 'r1', counted: false, reason: expect.stringContaining('could not be put back on the default branch') });
     expect(t.agents.turns).toHaveLength(0);
+  });
+
+  it('counts a run whose reset failed once and worked on the retry, in the same turn', async () => {
+    const t = await setup();
+    // Git fails the first fetch in words the runner takes for a crash, so it tries the turn again.
+    const flag = join(t.m.dir, 'failed-once');
+    git(t.checkout, 'config', 'remote.origin.uploadpack', `f() { if [ -e '${flag}' ]; then git-upload-pack "$@"; else : > '${flag}'; printf '%s\\n' '0023ERR fatal error in commit_refs'; fi; }; f`);
+    await t.fire();
+    const stand = await t.turn(1);
+    expect(existsSync(flag)).toBe(true);
+    stand.finish();
+    expect(promptRunEndOf(await t.ended(1))).toEqual({ run: 'r1', counted: true, reason: null });
   });
 
   it('does not let the host’s own follow-up to a failed reset start on what an earlier run left', async () => {

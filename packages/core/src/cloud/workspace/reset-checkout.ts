@@ -49,8 +49,8 @@ const keep = (from) => {
   need('a commit left there could not be kept', ['branch', '-f', name, from]);
   kept.push(name);
 };
-// A detached commit that nothing else holds.
-if (!ok(['symbolic-ref', '-q', 'HEAD']) && !git(['for-each-ref', '--count=1', '--contains', 'HEAD']).stdout.trim()) keep('HEAD');
+// A detached commit that no branch or tag holds. Only those: the stash just made holds HEAD too, and it can be dropped.
+if (!ok(['symbolic-ref', '-q', 'HEAD']) && !git(['for-each-ref', '--count=1', '--contains', 'HEAD', 'refs/heads', 'refs/remotes', 'refs/tags']).stdout.trim()) keep('HEAD');
 // Commits on the default branch that GitHub does not have.
 const local = 'refs/heads/' + branch, theirs = 'refs/remotes/origin/' + branch;
 if (ok(['rev-parse', '-q', '--verify', local]) && !ok(['merge-base', '--is-ancestor', local, theirs])) keep(local);
