@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { claudeProjectDirName } from '../mirror/session-files.js';
-import { resumeSession } from './client/client-flows.js';
+import { resumeSession, workspaceOp } from './client/client-flows.js';
 import { MemoryClientStore } from './client/client-state.js';
 import { mirrorState } from './host/host-mirror-ops.js';
 import { CONTINUE_PROMPT, hostTakeover } from './host/host-takeover.js';
@@ -19,6 +19,7 @@ import { approveAsOwner } from './testing/flows.js';
 import { agentMessage, mirrorMac, userMessage } from './testing/mirror-mac.js';
 import { startPool } from './testing/pool-stack.js';
 import { applyWorkspaceEntry, type CloudRow } from './workspace-rows.js';
+import type { CloudChats } from './workspace/cloud-chats.js';
 
 /**
  * F11, a takeover end to end (docs/system/self-hosted-cloud.md §25.3): the
@@ -125,6 +126,10 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
 
   it('gives a new cloud workspace the unpushed commit, the files and the session, and goes on once', async () => {
     const t = await setup();
+    // A file in the Mac's composer that was never sent.
+    const unsent = { id: 'a1', name: 'draft-notes.md', kind: 'file' as const, content: 'made up draft', path: '.context/attachments/draft-notes.md' };
+    t.chat.attachments = [unsent];
+    t.env.touch(t.chat);
     await t.env.pass();
     expect(t.env.mirror.status().error).toBeNull();
     expect(t.takeover.blocker(t.workspaceId(), [t.chat.id], 0)).toBeNull();
@@ -147,13 +152,19 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
     await until(() => host.store.chat(t.chat.id)?.turns.some((turn) => turn.state === 'done') === true, 20_000, 'the cloud turn');
     const said = () => stack.host.machines.all().length === 1 && host.store.messages(t.chat.id).filter((m) => m.role === 'user').map((m) => m.text);
     expect(said()).toEqual(['fix the thing', CONTINUE_PROMPT]);
+    // Neither the takeover's message nor one from a device takes the unsent file; it stays in the composer, to go home with the chat.
+    expect((await workspaceOp(t.mac, row!.workspaceId, 'send', { chatId: t.chat.id, text: 'and then?' })).view).toBe('applied');
+    await until(() => host.store.chat(t.chat.id)?.turns.filter((turn) => turn.state === 'done').length === 2, 20_000, 'the device’s turn');
+    expect(host.store.messages(t.chat.id).filter((m) => m.role === 'user').map((m) => [m.text, m.attachments])).toEqual([['fix the thing', undefined], [CONTINUE_PROMPT, undefined], ['and then?', undefined]]);
+    const cloudChats = (host as unknown as { chats: CloudChats }).chats;
+    expect(cloudChats.exportChat(t.chat.id)!.record.fields.attachments).toEqual([expect.objectContaining({ id: 'a1', content: 'made up draft' })]);
     // The workspace's env files came with its launch: a linked worktree's, which is what most workspaces are.
     expect(readFileSync(join(cloud, '.env'), 'utf8')).toBe('LOCAL_URL=http://example.test\n');
 
     // Again, as after a lost answer or a restart of the cloud host: nothing is repeated.
     writeFileSync(join(cloud, 'kept.txt'), 'the cloud’s own work\n');
     await t.takeover.take(t.workspaceId(), t.record(), progress());
-    expect(said()).toEqual(['fix the thing', CONTINUE_PROMPT]);
+    expect(said()).toEqual(['fix the thing', CONTINUE_PROMPT, 'and then?']);
     expect(readFileSync(join(cloud, 'kept.txt'), 'utf8')).toBe('the cloud’s own work\n');
   });
 

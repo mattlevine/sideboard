@@ -1,6 +1,6 @@
 # Prompt automations in the person's cloud
 
-**Nothing is switched on:** no shipped host lists `prompt-automations` (`PROMPT_AUTOMATIONS_FEATURE`), so no Mac sends anything about a prompt automation and no screen shows the switch; the feature stays off until its last slice. The cloud host's side is built ([The cloud host](#the-cloud-host)). The Mac can fire and record one that is switched on (below); nothing can switch one on yet. The workspace's side is the contract below.
+**Nothing is switched on:** no shipped host lists `prompt-automations` (`PROMPT_AUTOMATIONS_FEATURE`), so no Mac sends anything about a prompt automation and no screen shows the switch; the feature stays off until its last slice. The cloud host's side and the workspace's are built ([The cloud host](#the-cloud-host), [In the workspace](#in-the-workspace)). The Mac can fire and record one that is switched on (below); nothing can switch one on yet.
 
 Command automations can already run in the person's cloud ([cloud-automations-sandbox.md](cloud-automations-sandbox.md)). This is the same choice for prompt automations: the switch **Continue in cloud when the Mac is closed** (`cloud/automation/cloud-switch.ts`), off by default, on both kinds. The cloud is the backup: the Mac runs an automation while it can.
 
@@ -66,14 +66,28 @@ Ask `hasNoCheckout(kind)`, never whether there is a kind: an `automation` worksp
 
 A claim on the Mac exists only in the desktop app. `run_schedule` from an agent's MCP process, `sideboard schedule run` and the timers of `sideboard serve` fire with no gate, so whoever adds the approval must hold or route those for a switched-on one. `sideboard serve` runs command automations with no gate too.
 
-## Seams
+## In the workspace
 
-### Workspace side
+Built (`cloud/workspace/`): the image says it runs the `automation` kind, and takes a `prompt-run` operation only from `PROMPT_RUN_PRINCIPAL`.
 
-- Add `automation` to `WORKSPACE_SPEAKS.features` once the image handles it. Until then the host releases nothing to it.
-- Take the `prompt-run` operation (`PromptRunPayload`), only from `PROMPT_RUN_PRINCIPAL`, with a receipt like any operation. `reset`: stash and return to the default branch first. Then the new chat takes the model, effort, fast and plan settings, and the text is sent.
-- When that chat's turn ends, add `promptRun: { run, cannot? }` to the body of its `turn` event. `cannot` is what the `automation_cannot_run(reason)` tool was given.
-- `boot.promptAutomation` says to offer that tool (also in an orchestration chat), and `macPath` says what to link to the checkout.
+| File | Does |
+|---|---|
+| `prompt-run.ts` | The operation; the run on its queued message, then on its turn; `promptRun` on the event that ends it; `automation_cannot_run` |
+| `reset-checkout.ts` | Back to the default branch before a run |
+| `mac-path.ts` | The link from the Mac's checkout path, made by root at boot (both supervisors) |
+
+- **One run is one turn.** A follow-up in the same chat is no run. If the runner continues a crashed turn by itself, the run has already failed: a crashed turn does not count. That follow-up is still unwatched: it is told so, and what holds for the run's environment and checkout holds for it.
+- **A file never sent is not sent here.** A carried chat brings the files in the Mac's composer. A turn takes only what its message was sent with; those stay in the composer and go home with the chat.
+- **A run id runs once**, whatever operation carries it. The same operation id sent again, also after either side restarts, is answered from its receipt on the volume (a refusal included); another operation id for a run already taken answers `applied` with `already`.
+- **The reset happens inside the run's turn**, in setup's queue, not while the operation is handled: a first run waits for the clone and setup, and Stop still works. A reset that fails ends the run with the reason, and the agent is not started. The host's own follow-up to that turn (the runner's retry or crash-continue, which answers no message) resets first too, so it cannot start on an earlier run's files. A message the person sends afterwards is theirs and runs on the files as they are.
+- **Nothing is thrown away.** Uncommitted and untracked files are stashed, a commit that only that checkout holds gets a `sideboard/kept-…` branch, and ignored files stay.
+- **Only an automation's own workspace is reset**, only when asked, and only when it has a repository. A `prompt-run` into a person's workspace runs on the files as they are.
+- **Refused while another chat there is working**, when it would reset: the files would move under it.
+- **A new run chat is `startedBy: person`**: they signed its words. An existing chat keeps its settings.
+- **A machine that stops mid-run** says so when it starts again (`workspace-store.ts`), with the run's end.
+- **A run gets only keys confirmed cloud-only**, in an automation's own workspace on any host (`launch-release.ts`), and none of the account's claude.ai connectors. `leave_note_for_mac` refuses in an automation workspace.
+- **No Vercel or Supabase token in a run's environment.** The host releases neither `VERCEL_TOKEN` nor `SUPABASE_ACCESS_TOKEN` to an automation's workspace; for a run sent into a person's workspace, which gets that workspace's keys, the workspace takes them out (`cloud-spawn.ts`).
+- **No env files in an automation's workspace** (`host-workspaces.ts`): a mirrored `.env` would pass none of those rules.
 
 ## The cloud host
 
@@ -96,5 +110,5 @@ Built, and reached where the host lists both features (`CloudHostOptions.lists`;
 
 ### Later
 
-- **Approval and the way home** (Mac): `PromptCloudRecord` in a file of its own, the upload, and what the Mac does with a row that has `promptAutomation`. Until then, such a row is a cloud workspace like any other to the Mac. A host without `prompt-automations` lists no rows, so the Mac claims none. The upload turns `scheduleProjectPath` into `PromptProject`. `prompt-remove` archives the workspace, so chats that should stay reachable there go home first.
+- **Approval and the way home** (Mac): `PromptCloudRecord` in a file of its own, the upload, and what the Mac does with a row that has `promptAutomation`. Until then, such a row is a cloud workspace like any other to the Mac, and its return carries files: a chat-only return needs `noCheckout` for the kind in `cloud/workspace/handover.ts`. A host without `prompt-automations` lists no rows, so the Mac claims none. The upload turns `scheduleProjectPath` into `PromptProject`. `prompt-remove` archives the workspace, so chats that should stay reachable there go home first.
 - **A run already going on the Mac** continuing in the cloud, chat-bound automations, data files, orchestration tools and the ticket trigger.

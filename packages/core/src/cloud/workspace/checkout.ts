@@ -22,16 +22,21 @@ export function needsClone(checkoutDir: string): boolean {
   return !existsSync(join(checkoutDir, '.git')) && (!existsSync(checkoutDir) || readdirSync(checkoutDir).length === 0);
 }
 
-export function cloneArgv(input: { repo: string; branch: string; checkoutDir: string; gitBase?: string; identity?: GitIdentity }): string[] {
+/** The `-c` value that lets one git command answer the git host's origin, and no other, from the launch env. */
+export function gitHelperConfig(base: string): string {
   const helper = '!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=${GH_TOKEN:-$GITHUB_TOKEN}"; }; f';
-  const base = input.gitBase ?? DEFAULT_GIT_BASE;
   const scope = /^https?:\/\/[^/]+/.exec(base)?.[0];
+  return `credential.${scope ? `${scope}.` : ''}helper=${helper}`;
+}
+
+export function cloneArgv(input: { repo: string; branch: string; checkoutDir: string; gitBase?: string; identity?: GitIdentity }): string[] {
+  const base = input.gitBase ?? DEFAULT_GIT_BASE;
   return [
     'git',
     '-c',
     'credential.helper=',
     '-c',
-    `credential.${scope ? `${scope}.` : ''}helper=${helper}`,
+    gitHelperConfig(base),
     'clone',
     // Into the new checkout's own config (git-identity.ts).
     ...identityConfig(input.identity ?? {}).flatMap(([key, held]) => (held === undefined ? [] : ['--config', `${key}=${held}`])),

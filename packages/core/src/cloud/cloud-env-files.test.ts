@@ -122,6 +122,20 @@ describe('C4: env files to the cloud copy', { timeout: 90_000 }, () => {
     expect(released.data.envFiles).toBe(2);
   });
 
+  it('writes none in a prompt automation’s workspace, even where the Mac mirrors the same branch', async () => {
+    const { mac, env, app, local } = await setup();
+    put(local, '.env', `API_URL=${VALUE}\nVERCEL_TOKEN=made-up\n`);
+    await env.pass();
+    const m = await ws!.machine({ project: app, kind: 'automation', promptAutomation: { id: 'p1', macPath: null } });
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: join(m.dir, 'checkout') });
+    m.start();
+    await until(() => m.host.connected, 5000, 'workspace connected');
+    await workspaceOp(mac, m.workspaceId, 'send', { chatId: 'c1', text: 'go' });
+    await until(() => argv(m, 'c1').length > 0, 15_000, 'the turn ran');
+    expect(existsSync(cloudFile(m, '.env'))).toBe(false);
+    expect(stack.host.store.audit().find((e) => e.event === 'launch-released')!.data.envFiles).toBe(0);
+  });
+
   it('delivers none before the taint is written: not without the marker, the ledger or the metadata', async () => {
     let metadata = false;
     const { mac, env, app, local } = await setup({ recordTaintMetadata: async () => metadata });

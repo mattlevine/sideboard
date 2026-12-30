@@ -16,6 +16,8 @@ export type Stand = {
   call(name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }>;
   tools(): Promise<string[]>;
   finish(): void;
+  /** Say `text`, then die as a runner does: a non-zero exit with `error` on stderr. */
+  crash(text: string, error: string): void;
 };
 
 export function standInSpawner() {
@@ -74,6 +76,12 @@ export function standInSpawner() {
         finish: () => {
           say({ type: 'result', subtype: 'success', result: 'ok', session_id: 's1' });
           end(0);
+        },
+        crash: (text, error) => {
+          say({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
+          stderr.write(`${error}\n`);
+          // After the reader has the line: a turn that said nothing is retried in place, not followed up.
+          setTimeout(() => end(1), 50);
         },
       });
       return {

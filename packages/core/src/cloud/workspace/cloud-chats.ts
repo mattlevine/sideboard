@@ -10,6 +10,7 @@ import type { AgentEvent, MessagePart, OrchestratorEvent, Thread, ThreadMessage 
 import { envPlacer } from '../env-files/place.js';
 import type { AskDesk } from './ask-desk.js';
 import { spawnCloudTurn, type CloudSpawnDeps } from './cloud-spawn.js';
+import type { ChatSettings, SendExtras } from './prompt-run.js';
 import { cloudAutonomy } from './harness-launch.js';
 import { CLOUD_HARNESSES, isCloudHarnessId } from '../harnesses.js';
 import { ReplyLog } from './reply-log.js';
@@ -34,6 +35,8 @@ export type CloudChatsOptions = {
   spawn: CloudSpawnDeps;
   /** F2: the asks a turn may raise (ask-desk.ts). */
   desk: AskDesk;
+  /** A prompt automation's run, for the turn's tools (prompt-run.ts). */
+  runs: TurnToolsDeps['runs'];
   /** C5: the run scripts by side and notes for the Mac (workspace-host.ts). */
   repo: Pick<TurnToolsDeps, 'scripts' | 'briefing' | 'leaveNote'>;
   onTurnStarted(chatId: string, prompt: string): void;
@@ -69,6 +72,9 @@ export class CloudChats {
     this.tools = new CloudTurnTools({
       desk: opts.desk,
       orchestration: opts.spawn.boot.kind === 'orchestration',
+      automation: opts.spawn.boot.promptAutomation,
+      checkout: Boolean(opts.spawn.boot.repo),
+      runs: opts.runs,
       thread: (chatId) => this.scope(() => readThread(chatId)),
       leavePlanMode: (chatId) => this.setPlanMode(chatId, false),
       show: (chatId, shown) => opts.show(chatId, shown),
@@ -110,8 +116,8 @@ export class CloudChats {
     if (event.type === 'turn_finished') this.opts.onTurnFinished(event.threadId, event.exitCode, readThread(event.threadId)?.status === 'stopped');
   }
 
-  /** This chat's record, made on its first message. */
-  private ensure(chatId: string, title: string): Thread {
+  /** This chat's record, made on its first message. `settings`: a prompt run's, for a new one only. */
+  private ensure(chatId: string, title: string, settings?: ChatSettings): Thread {
     const prior = readThread(chatId);
     if (prior) return prior;
     const { boot, checkoutDir } = this.opts.spawn;
@@ -129,6 +135,7 @@ export class CloudChats {
         autonomy: cloudAutonomy(boot),
       }),
       id: chatId,
+      ...(settings ? { model: settings.model, ...(settings.effort ? { effort: settings.effort } : {}), fast: settings.fast ?? false, planMode: settings.planMode ?? false } : {}),
     };
     writeThread(thread);
     return thread;
@@ -208,10 +215,11 @@ export class CloudChats {
   }
 
   /** Queue a message behind the running turn, or start one. */
-  async send(chatId: string, title: string, text: string): Promise<void> {
+  async send(chatId: string, title: string, text: string, extras?: SendExtras): Promise<void> {
     await this.scope(async () => {
-      this.ensure(chatId, title);
-      await this.orchestrator.send(chatId, text, { followUp: 'queue' });
+      this.ensure(chatId, title, extras?.settings);
+      // Always a list: with none, `send` takes the composer's, here files attached on the Mac and never sent.
+      await this.orchestrator.send(chatId, text, { followUp: 'queue', attachments: extras?.attachments ?? [] });
     });
   }
 

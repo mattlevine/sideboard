@@ -3,6 +3,7 @@ import type { AgentSpawner } from './agent-spawner.js';
 import type { PlaceEnvFiles } from '../env-files/place.js';
 import { waitForGithubTrust } from './github-ca.js';
 import { leaveNote } from './leave-note.js';
+import { resetCheckout, resetNote } from './reset-checkout.js';
 import { cloudBriefing, cloudScripts, type CloudScripts } from './script-sides.js';
 import { CloudSetup, type SetupState } from './setup.js';
 import type { WorkspaceBoot, WorkspaceEvent } from './wire.js';
@@ -70,7 +71,29 @@ export class WorkspaceRepo {
 
   scripts = async (): Promise<CloudScripts> => cloudScripts(await this.setup.settings());
 
-  briefing = async (): Promise<string> => cloudBriefing(await this.scripts(), this.setup.lastRun());
+  briefing = async (opts?: { notes: boolean }): Promise<string> => cloudBriefing(await this.scripts(), this.setup.lastRun(), opts?.notes);
+
+  /**
+   * A prompt run's reset (reset-checkout.ts), in setup's queue so neither works
+   * under the other, with a setup launch's GitHub placeholder and no other key.
+   * Resolves with what to tell the agent; throws when the checkout could not be reset.
+   */
+  reset(gitBase?: string): Promise<string | null> {
+    const { deps } = this;
+    return this.setup.exclusive(async () => {
+      if (deps.archiving()) throw new Error('archiving');
+      const launch = await fetchLaunchEnv(deps.target, deps.machineToken, { workspaceId: deps.boot.workspaceId, chatId: 'setup', harness: 'setup' });
+      try {
+        const github = Object.fromEntries(Object.entries(launch.env).filter(([name]) => name === 'GH_TOKEN' || name === 'GITHUB_TOKEN'));
+        const env = { ...deps.baseEnv, ...github, ...(await waitForGithubTrust(deps.githubTrustDir, deps.say)) };
+        const answer = await resetCheckout({ spawner: deps.spawner, checkoutDir: deps.checkoutDir, env, gitBase, now: deps.now() });
+        if (!answer.ok) throw new Error(answer.error);
+        return resetNote(answer);
+      } finally {
+        deps.launchEnded(launch.launchId);
+      }
+    });
+  }
 
   leaveNote = (chatId: string, script: string, reason: string): Promise<string> =>
     leaveNote({ store: this.deps.store, as: this.as, branch: this.deps.boot.branch, scripts: this.scripts, forward: this.deps.forward, now: this.deps.now }, chatId, script, reason);

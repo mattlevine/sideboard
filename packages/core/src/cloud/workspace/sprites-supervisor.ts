@@ -1,7 +1,8 @@
 import { verifyLease } from '../host/launch-bearers.js';
 import { BOOT_KEY_PATH, SPRITE_BOOT_DIR } from '../sprites/boot-key.js';
 import { dnatPort, isServiceProxyAddress, parseLoopbackListeners, spritesRuleset } from './sprites-firewall.js';
-import { LEASE_MS, WORKSPACE_PATHS } from './wire.js';
+import { linkMacPath } from './mac-path.js';
+import { LEASE_MS, WORKSPACE_PATHS, type WorkspaceBoot } from './wire.js';
 
 /**
  * The workspace supervisor inside a Sprite, as root (docs/system/self-hosted-cloud.md
@@ -108,7 +109,7 @@ export async function runSpritesSupervisor(sys: Sys, o: SpritesSupervisorOptions
   const bootRaw = sys.read(`${SPRITE_BOOT_DIR}/workspace.json`);
   const pin = sys.read(`${SPRITE_BOOT_DIR}/host.pub`)?.trim();
   if (!bootRaw || !pin) throw new Error('missing boot files');
-  const boot = JSON.parse(bootRaw) as { hostAddress?: string; hostPort?: number };
+  const boot = JSON.parse(bootRaw) as Partial<Pick<WorkspaceBoot, 'hostAddress' | 'hostPort' | 'promptAutomation'>>;
   if (!boot.hostAddress?.endsWith('.sprite.internal') || !boot.hostPort) throw new Error('workspace.json names no host link (…sprite.internal)');
 
   // 1–2. No swap, then the firewall, before anything else runs.
@@ -124,6 +125,7 @@ export async function runSpritesSupervisor(sys: Sys, o: SpritesSupervisorOptions
   sys.run('nft', ['-f', '-'], spritesRuleset({ uids: SPRITES_UIDS, platformLoopback, dialPort: dial, link: { addr: hostAddr, port: boot.hostPort } }));
   sys.log(`firewall installed (dial ${dial}, ${platformLoopback.length} platform listeners closed)`);
   sys.run('sh', ['-c', spritesLayoutScript(SPRITES_UIDS, sys.now())]);
+  linkMacPath(boot.promptAutomation?.macPath, (script) => sys.run('sh', ['-c', script]), sys.log);
 
   // 3–4. The control socket, then the agent's resolver.
   sys.run('chmod', ['0600', CONTROL_SOCKET]);

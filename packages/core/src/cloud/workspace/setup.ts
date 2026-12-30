@@ -133,6 +133,13 @@ export class CloudSetup {
     return this.chain as Promise<void>;
   }
 
+  /** Run `work` with no setup running under it, and hold later ones until it ends. */
+  exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.chain.then(work);
+    this.chain = next.catch(() => undefined);
+    return next;
+  }
+
   /** The person's Run setup again. False when one of theirs is already queued or running. */
   runAgain(): boolean {
     if (this.forcing) return false;

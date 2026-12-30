@@ -158,8 +158,8 @@ export class HostWorkspaces {
     const slotOwner = slot.owner;
     const epoch = this.revokeEpoch;
     const planned = this.releasable(row, slotOwner, req.harness);
-    // C4: the env files are raw credentials too (§25.5), and go only once the taint is written.
-    const files = () => (hasNoCheckout(row.kind) ? null : mirrorState(host).mirror.envFor(row));
+    // C4: env files are raw credentials too (§25.5): after the taint only, and none for an automation, whose key rules they skip.
+    const files = () => (hasNoCheckout(row.kind) || row.promptAutomation ? null : mirrorState(host).mirror.envFor(row));
     const plannedFiles = files()?.files.length ?? 0;
     if (Object.keys(planned.env).length > 0 || plannedFiles > 0) {
       // §7 write before deliver: root's marker (reported at this boot), the Fly metadata, and the ledger, all before the first raw value.

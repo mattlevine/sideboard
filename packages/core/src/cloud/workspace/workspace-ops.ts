@@ -5,7 +5,10 @@ import type { AskDesk } from './ask-desk.js';
 import type { CloudChats } from './cloud-chats.js';
 import type { Chat, WorkspaceStore, WsReceipt } from './workspace-store.js';
 import type { WorkspaceEvent, WorkspaceToHost } from './wire.js';
+import { applyPromptRun, type SendExtras } from './prompt-run.js';
+import { PROMPT_RUN_OP } from './prompt-run-wire.js';
 import { applyStop } from './stop-op.js';
+import type { WorkspaceBoot } from './wire.js';
 
 /** A send through the cloud connector is the assistant's, whatever it says (§26.8). */
 const askedByOf = (principal: unknown, said: unknown): AskedBy => (String(principal ?? '').startsWith('connector:') ? 'assistant' : readAskedBy(said));
@@ -17,6 +20,7 @@ const askedByOf = (principal: unknown, said: unknown): AskedBy => (String(princi
 
 export type OpContext = {
   workspaceId: string;
+  boot: Pick<WorkspaceBoot, 'kind' | 'promptAutomation' | 'repo'>;
   store: WorkspaceStore;
   chats: CloudChats;
   asks: AskDesk;
@@ -29,7 +33,7 @@ export type OpContext = {
   forward(events: WorkspaceEvent[]): void;
   row(chat: Chat): Record<string, unknown>;
   answerDeps: AnsweredDeps;
-  sendAndStart(chatId: string, title: string, text: string): Promise<void>;
+  sendAndStart(chatId: string, title: string, text: string, extras?: SendExtras): Promise<void>;
   /** C5: the person's Run setup again. */
   runSetupAgain(): void;
 };
@@ -86,6 +90,11 @@ export async function applyOp(ctx: OpContext, op: Record<string, unknown>): Prom
           events: [...(created ? ([['row', ctx.row(chat)]] as [WorkspaceEvent['kind'], Record<string, unknown>][]) : []), ['send', { chatId, opId, queued: busy, askedBy: askedByOf(op.principal, p.askedBy), ...(typeof p.planMode === 'boolean' ? { planMode: p.planMode } : {}) }]],
           receipt: receipt('applied', { queued: busy }),
         };
+      }
+      case PROMPT_RUN_OP: {
+        const run = applyPromptRun(ctx, { opId, principal: op.principal, payload: p }, chatId, receipt);
+        after = run.after ?? null;
+        return { events: run.events, receipt: run.receipt };
       }
       case 'stop': {
         const stop = applyStop(ctx, chat, chatId, p, receipt);

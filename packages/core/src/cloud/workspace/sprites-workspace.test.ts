@@ -226,6 +226,25 @@ function bootFiles(pin: string): Map<string, string> {
 }
 
 describe('the supervisor inside a Sprite (§21.3, §21.9)', () => {
+  it('links an automation’s checkout at its Mac path before any service starts, and starts without one that is not a Mac folder', async () => {
+    const host = generateSigningKeyPair();
+    const boot = (macPath: string) => {
+      const files = bootFiles(host.publicKey);
+      const at = `${SPRITE_BOOT_DIR}/workspace.json`;
+      files.set(at, JSON.stringify({ ...JSON.parse(files.get(at)!), promptAutomation: { id: 'p1', macPath } }));
+      return fakeSys({ files });
+    };
+    const f = boot('/Users/alex/code/widgets');
+    await runSpritesSupervisor(f.sys, { firstLeaseMs: 60_000 });
+    const linked = f.runs.findIndex((r) => r.includes("ln -s '/work/checkout'"));
+    expect(linked).toBeGreaterThan(-1);
+    expect(linked).toBeLessThan(f.runs.indexOf('spawn host'));
+    const off = boot('/etc/cron.d/x');
+    await runSpritesSupervisor(off.sys, { firstLeaseMs: 60_000 });
+    expect(off.runs.some((r) => r.includes('ln -s'))).toBe(false);
+    expect(off.spawned.map((s) => s.service)).toContain('host');
+  });
+
   it('lets sideboard and egress reach exactly the address the host’s link name resolved to, hands that address to the services, and refuses a link outside the service proxy (§21.24)', async () => {
     const host = generateSigningKeyPair();
     const f = fakeSys({ files: bootFiles(host.publicKey) });

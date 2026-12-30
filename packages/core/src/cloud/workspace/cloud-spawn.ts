@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Readable } from 'node:stream';
+import { CLOUD_KEY_FOR } from '../automation/grant.js';
 import { getAdapter } from '../../agents/index.js';
 import { applyPromptCacheTtlEnv } from '../../agents/spawn.js';
 import { collectAgentTurn, type AgentTurnOutcome, type SpawnTurnHandle } from '../../agents/stream-turn.js';
@@ -45,6 +46,10 @@ export type CloudSpawnDeps = {
   launched(chatId: string, launchId: string): void;
   /** C4: writes the launch's env files before the harness starts (env-files/place.ts). */
   placeEnvFiles?: PlaceEnvFiles | undefined;
+  /** A prompt run's reset, before setup: resolves with what to tell the agent; throws when the run cannot start. */
+  prepare?: ((chatId: string) => Promise<string | null>) | undefined;
+  /** This turn is a prompt run's (or the host's follow-up to one): nobody is watching it. */
+  unattended?: ((chatId: string) => boolean) | undefined;
   /** C5: waits for the repo's setup; resolves with a failure this chat has not been shown (setup.ts). */
   setup?: ((chatId: string, stopped: () => boolean) => Promise<SetupRun | null>) | undefined;
   launchEnded(launchId: string): void;
@@ -92,12 +97,17 @@ export async function spawnCloudTurn(
   try {
     // The first turn on a new volume waits for its clone.
     await deps.checkoutReady();
+    const prepared = await deps.prepare?.(thread.id);
+    if (prepared) input = { ...input, prompt: `${prepared}\n\n${input.prompt}` };
     // C5: before the first turn, and again after a lockfile changed. A failure shows, and the turn runs anyway.
     const failed = await deps.setup?.(thread.id, stopped);
     if (deps.dead()) return settled(NEVER);
     if (stopped()) return nothing(null);
     if (failed) card = setupCard(failed, onEvent);
     const launch = await deps.launchEnv(thread.id);
+    // A run gets no Vercel or Supabase token. The host holds them back from an automation's own workspace; a run
+    // sent into one of the person's gets that workspace's keys, so they are taken out here.
+    if (deps.unattended?.(thread.id)) for (const name of Object.values(CLOUD_KEY_FOR)) delete launch.env[name];
     launchId = launch.launchId;
     deps.launched(thread.id, launch.launchId);
     const trust = await deps.githubTrust();
@@ -140,6 +150,8 @@ export async function spawnCloudTurn(
       const refusal = cloudHarnessRefusal(boot.harness, deps.enabled);
       if (refusal) throw new Error(refusal);
       const orchestration = boot.kind === 'orchestration';
+      // A scheduled run uses what was shared with the cloud, and none of the account's own claude.ai connectors.
+      const noConnectors = orchestration || Boolean(boot.promptAutomation);
       if (orchestration && thread.agent !== 'claude') throw new Error('In your cloud an orchestration chat runs on Claude only.');
       const adapter = getAdapter(thread.agent);
       tools = (await turnTools?.open(thread)) ?? null;
@@ -160,7 +172,7 @@ export async function spawnCloudTurn(
             ...(orchestration ? { builtinTools: ORCHESTRATION_BUILTIN_TOOLS } : {}),
           },
         });
-        const full = { ...env, ...tools?.env, ...turn.env, ...(orchestration ? ORCHESTRATION_ENV : {}) };
+        const full = { ...env, ...tools?.env, ...turn.env, ...(noConnectors ? ORCHESTRATION_ENV : {}) };
         applyPromptCacheTtlEnv(thread.agent, full);
         // Over the permission channel the prompt is a message on stdin, which then stays open.
         const spawned = start({ argv: [turn.file, ...turn.args], env: full, ...(control ? { duplex: true } : turn.stdin ? { stdin: turn.stdin } : {}) });

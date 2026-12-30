@@ -29,11 +29,11 @@ export function scriptList(scripts: CloudScripts): string {
   return lines.join('\n');
 }
 
-/** Added to the directive of each cloud turn. */
-export function cloudBriefing(scripts: CloudScripts, setup: SetupRun | null): string {
+/** Added to the directive of each cloud turn. `notes: false`: leave_note_for_mac is not offered here. */
+export function cloudBriefing(scripts: CloudScripts, setup: SetupRun | null, notes = true): string {
   const lines: string[] = [];
   if (scripts.here.length || scripts.macOnly.length) lines.push(scriptList(scripts));
-  if (scripts.macOnly.length) {
+  if (scripts.macOnly.length && notes) {
     lines.push('When something needs one of those (running and testing the app, say), commit and push your work, then call leave_note_for_mac with the script’s name and one short line saying what to check. It waits for your person, who taps Run; their Mac runs its own script of that name.');
   }
   if (scripts.hosts.length) {
