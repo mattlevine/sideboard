@@ -1,6 +1,6 @@
 /**
  * The paths a prompt names, against the registered projects: which project to
- * suggest, and what a run in the person's cloud would not have.
+ * suggest.
  */
 export type AutomationProjectChoice = { path: string; name: string };
 
@@ -26,9 +26,4 @@ export function projectNamedIn(prompt: string, projects: readonly AutomationProj
     if (holding[0]) return holding[0].path;
   }
   return '';
-}
-
-/** The first named path the cloud's checkout of `project` would not hold. */
-export function pathOutsideProject(prompt: string, project: string): string | null {
-  return pathsNamedIn(prompt).find((path) => !isInside(path, project)) ?? null;
 }

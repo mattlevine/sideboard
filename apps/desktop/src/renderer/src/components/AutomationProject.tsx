@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Thread } from '@sideboard-ai/core';
-import { pathOutsideProject, projectNamedIn, type AutomationProjectChoice } from '../lib/automation-project';
+import { projectNamedIn, type AutomationProjectChoice } from '../lib/automation-project';
 import type { FormState } from './automation-form';
 
 /**
@@ -47,7 +47,6 @@ export function AutomationProject({
 
   const chatRepo = threads.find((t) => t.id === form.threadId)?.repoPath ?? '';
   const chosen = form.threadId ? (projects.some((p) => p.path === chatRepo) ? chatRepo : '') : form.projectPath;
-  const outside = chosen ? pathOutsideProject(form.prompt, chosen) : null;
 
   return (
     <label className="settings-field">
@@ -73,7 +72,6 @@ export function AutomationProject({
         {form.threadId ? 'The chat’s project. ' : ''}What your cloud checks out if it runs this. The run on this Mac
         does not change.
       </span>
-      {outside ? <span className="settings-hint">Your cloud won’t have this: {outside}</span> : null}
     </label>
   );
 }

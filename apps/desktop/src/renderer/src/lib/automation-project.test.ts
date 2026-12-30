@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pathOutsideProject, pathsNamedIn, projectNamedIn } from './automation-project';
+import { pathsNamedIn, projectNamedIn } from './automation-project';
 
 const projects = [
   { path: '/Users/sam/Projects/garden', name: 'garden' },
@@ -20,11 +20,5 @@ describe('paths a prompt names', () => {
     expect(projectNamedIn('cd ~/Projects/garden && git log', projects)).toBe('/Users/sam/Projects/garden');
     // A sibling that only starts the same way is not inside.
     expect(projectNamedIn('look in ~/Projects/garden-old', projects)).toBe('');
-  });
-
-  it('finds what a checkout of the project would not have', () => {
-    const garden = projects[0]!.path;
-    expect(pathOutsideProject('read ~/Projects/garden/README.md', garden)).toBeNull();
-    expect(pathOutsideProject('read ~/Projects/garden/a then ~/list.txt', garden)).toBe('~/list.txt');
   });
 });
