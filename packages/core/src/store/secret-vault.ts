@@ -21,7 +21,7 @@ export interface SettingsSecretVault {
   abletimeRefreshToken?: string;
   vercelToken?: string;
   supabaseAccessToken?: string;
-  /** Vercel and Supabase tokens since replaced or disconnected: a copied chat still stars them. */
+  /** With a cloud host: Vercel and Supabase tokens since replaced or disconnected, which a copied chat still stars. */
   retiredConnectionTokens?: string[];
   environment?: Record<string, string>;
 }
@@ -69,6 +69,16 @@ export function secretVaultIssue(): string | null {
 
 export function saveSecretVault(vault: SettingsSecretVault): void {
   writeSecureJson(secretVaultPath(), normalizeVault(vault));
+}
+
+/** The cloud host is gone: no old connected token is kept for it. */
+export function forgetRetiredConnectionTokens(): void {
+  try {
+    const { retiredConnectionTokens, ...vault } = loadSecretVault();
+    if (retiredConnectionTokens) saveSecretVault(vault);
+  } catch {
+    // Unreadable: the next settings save with no host drops them.
+  }
 }
 
 function normalizeVault(raw: SettingsSecretVault): SettingsSecretVault {

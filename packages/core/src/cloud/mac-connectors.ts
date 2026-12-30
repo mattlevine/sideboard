@@ -44,10 +44,10 @@ export type ConnectionShareView = { listed: boolean; rows: Partial<Record<Option
 const noticeTitle = (ids: OptionalServiceId[]): string =>
   `Your ${ids.map((id) => optionalServiceSpec(id).label).join(' and ')} ${ids.length === 1 ? 'connection' : 'connections'} will be shared with your cloud`;
 
-export const CONNECTION_HELD = 'Waiting for Got it in Needs you.';
-export const CONNECTION_REMOVED = 'You removed it from your cloud.';
-export const CONNECTION_CHOICES_UNREADABLE = 'Sideboard cannot read your sharing choices, so nothing is sent.';
-export const CONNECTION_WITHHELD = 'It is a GitHub, Fly or Sprites token, which never goes to the cloud.';
+export const CONNECTION_HELD = 'Waiting for Got it.';
+export const CONNECTION_REMOVED = 'You removed it.';
+export const CONNECTION_CHOICES_UNREADABLE = 'Your sharing choices can’t be read.';
+export const CONNECTION_WITHHELD = 'It is a GitHub, Fly or Sprites token.';
 
 /** The reference for one connection, or null when it does not go or nothing changed since `pushedRevision`. */
 export function connectionRef(itemId: string, dir: string, pushedRevision: string | undefined): SecretRef | null {

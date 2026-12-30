@@ -131,7 +131,7 @@ function CloudApproval({ status }: { status: MacCloudStatus | null }) {
               ) : null}
               {candidates.some((c) => c.connection) ? (
                 <div className="settings-hint">
-                  Left out, because a connected token goes only from Settings → Connectors: {candidates.filter((c) => c.connection).map((c) => c.key).join(', ')}
+                  Left out (connected token): {candidates.filter((c) => c.connection).map((c) => c.key).join(', ')}
                 </div>
               ) : null}
             </div>

@@ -88,7 +88,7 @@ function start(getWindow: () => BrowserWindow | null): void {
       }
       // §28: the same, for the connected Vercel and Supabase tokens.
       if (status.connections.notice && Notification.isSupported() && agent?.connections.claimNotification()) {
-        new Notification({ title: status.connections.title, body: 'Nothing is sent until you press Got it in Needs you, where you can keep one on this Mac only.' }).show();
+        new Notification({ title: status.connections.title, body: 'Nothing is sent until you press Got it in Needs you.' }).show();
       }
       // F11: an approved host takes nothing over until chats are copied to it.
       if (status.askToCopy && !askedToCopy && Notification.isSupported()) {

@@ -19,7 +19,7 @@ import { unstar } from './lead/handback-chats.js';
 import { dropEnv, releaseEnv, stageEnv } from './lead/handback-env.js';
 import { MacCloudAgent } from './mac-agent.js';
 import { setConnectionMacOnly } from './mac-connectors.js';
-import { MacMirrorEnv } from './mac-mirror-env.js';
+import { MacMirrorEnv, sentWithout } from './mac-mirror-env.js';
 import { updateMacCloudState } from './mac-state.js';
 import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { addPhone, approveAsOwner } from './testing/flows.js';
@@ -68,6 +68,7 @@ beforeEach(async () => {
   macDir = join(store.dataDir, 'cloud');
   mkdirSync(macDir, { recursive: true });
   process.env.SIDEBOARD_APP_DATA = store.dataDir;
+  process.env.SIDEBOARD_CLOUD_DIR = macDir;
   process.env.SIDEBOARD_SECRET_VAULT = 'plain';
   vercel = `made-up-vercel-${canary()}`;
   supabase = `sbp_${randomBytes(20).toString('hex')}`;
@@ -79,7 +80,7 @@ afterEach(async () => {
   agent = null;
   for (const close of closers.splice(0)) await close();
   await stack.close();
-  for (const key of ['SIDEBOARD_APP_DATA', 'SIDEBOARD_SECRET_VAULT']) {
+  for (const key of ['SIDEBOARD_APP_DATA', 'SIDEBOARD_CLOUD_DIR', 'SIDEBOARD_SECRET_VAULT']) {
     if (prevEnv[key] === undefined) delete process.env[key];
     else process.env[key] = prevEnv[key];
   }
@@ -97,6 +98,9 @@ async function startAgent(): Promise<MacCloudAgent> {
   await agent.start();
   return agent;
 }
+
+/** What `cloud deploy` leaves: this Mac has a cloud host. */
+const hostHere = () => void updateMacCloudState((s) => ({ ...s, relay: { deviceId: stack.deviceId, relayUrl: stack.relayUrl, origin: stack.origin } }), macDir);
 
 /** A deployed host and the desktop's agent, waiting for Approve. */
 async function deployed(): Promise<MacCloudAgent> {
@@ -144,16 +148,25 @@ const sentEnv = async (dir: string) => {
 
 const WORKSPACE = 'a'.repeat(32);
 
-/** One pass of the mirror's env half over `dir`, as a host that takes every file answers it. */
-async function mirrorEnv(dir: string, held = false): Promise<{ sent: unknown[]; error: string | null }> {
-  const sent: unknown[] = [];
-  const error = await new MacMirrorEnv(() => macDir, Date.now).send(
-    [{ workspaceId: WORKSPACE, project: 'alpha', title: 'w', checkout: dir, signature: 's', held }],
-    async (command) => void sent.push(command),
-    () => false,
-  );
-  return { sent, error };
+/**
+ * The mirror's env half over `dir`, as a host that takes every file answers it.
+ * One object, as the running desktop keeps: each pass is past the scan interval.
+ */
+function envMirror(dir: string): (held?: boolean) => Promise<{ sent: unknown[]; error: string | null }> {
+  let now = 0;
+  const mirror = new MacMirrorEnv(() => macDir, () => (now += 60_000));
+  return async (held = false) => {
+    const sent: unknown[] = [];
+    const error = await mirror.send(
+      [{ workspaceId: WORKSPACE, project: 'alpha', title: 'w', checkout: dir, signature: 's', held }],
+      async (command) => void sent.push(command),
+      () => false,
+    );
+    return { sent, error };
+  };
 }
+
+const mirrorEnv = (dir: string) => envMirror(dir)();
 
 /** The cloud's copy of a file comes back, and the person says to write it. What is here then. */
 async function handedBack(dir: string, path: string, cloud: string): Promise<string> {
@@ -196,18 +209,46 @@ describe('S1: connected tokens are shared with a cloud that takes them', { timeo
     noteConnectionsListed(true, macDir);
     const dir = checkout();
     writeFileSync(join(dir, '.env.json'), JSON.stringify({ token: vercel }));
-    await mirrorEnv(dir);
-    // While the cloud leads, what goes is not what it runs on: the note stands.
+    const pass = envMirror(dir);
+    await pass();
+    // While the cloud leads, what goes is not what it runs on: nothing is taken off the note.
     writeFileSync(join(dir, '.env'), 'KEEP=1\nVERCEL_TOKEN=new-here\nDB_URL=local\nALSO=2\n');
-    await mirrorEnv(dir, true);
+    await pass(true);
     expect(await handedBack(dir, '.env', 'KEEP=3\nALSO=2\n')).toBe('KEEP=3\nALSO=2\nVERCEL_TOKEN=new-here\nDB_URL=local\n');
     // A file that never went up is not the cloud's to replace.
     stageEnv(macDir, dir, WORKSPACE, [{ path: '.env.json', data: Buffer.from('{}').toString('base64'), created: false }]);
     expect((await releaseEnv(macDir, dir, WORKSPACE)).refused).toEqual([{ path: '.env.json', why: 'yours could not be read, so it was kept' }]);
     dropEnv(macDir, WORKSPACE);
-    // Sent whole (no token in it any more): then the cloud's copy is the file.
-    await mirrorEnv(dir);
+    // The hold ends and it goes whole (no token in it any more): then the cloud's copy is the file.
+    await pass();
     expect(await handedBack(dir, '.env', 'ONLY=1\n')).toBe('ONLY=1\n');
+  });
+
+  it('records what it left out while the checkout is held, so approving keeps the line', async () => {
+    connected();
+    noteConnectionsListed(true, macDir);
+    const dir = checkout();
+    writeFileSync(join(dir, '.env'), `A=1\nVERCEL_TOKEN=${vercel}\nB=2\n`);
+    const pass = envMirror(dir);
+    await pass(true);
+    // Released and unchanged: the same mirror has nothing new to send.
+    await pass();
+    expect(await handedBack(dir, '.env', 'A=1\nB=3\n')).toBe(`A=1\nB=3\nVERCEL_TOKEN=${vercel}\n`);
+  });
+
+  it('adds a name left out for the first time during a hold, and keeps the others', async () => {
+    connected();
+    noteConnectionsListed(true, macDir);
+    const dir = checkout();
+    writeFileSync(join(dir, '.env'), `A=1\nVERCEL_TOKEN=${vercel}\n`);
+    const pass = envMirror(dir);
+    await pass();
+    writeFileSync(join(dir, '.env'), `A=1\nDB=${supabase}\n`);
+    await pass(true);
+    expect(sentWithout(macDir, WORKSPACE, '.env')).toEqual(['VERCEL_TOKEN', 'DB']);
+    // The hold ends: one more send, and the note says what the file is now.
+    expect((await pass()).sent).toHaveLength(1);
+    expect(sentWithout(macDir, WORKSPACE, '.env')).toEqual(['DB']);
   });
 
   it('sends each as a connector item named for its CLI, which no launch is given', async () => {
@@ -257,7 +298,7 @@ describe('S1: connected tokens are shared with a cloud that takes them', { timeo
     await mac.syncSecrets();
     expect(items()).toEqual([]);
     expect(inOutbox(mac)).toEqual([]);
-    expect(row(mac, 'vercel')).toEqual({ state: 'pending', reason: 'Waiting for Got it in Needs you.' });
+    expect(row(mac, 'vercel')).toEqual({ state: 'pending', reason: 'Waiting for Got it.' });
     expect(mac.status().connections.notice).toBe(true);
     expect([mac.connections.claimNotification(), mac.connections.claimNotification()]).toEqual([true, false]);
     // Held is still a connection: no copy of it goes another way meanwhile.
@@ -305,7 +346,7 @@ describe('S1: connected tokens are shared with a cloud that takes them', { timeo
     await until(() => !onHost('connector:vercel'), 5000, 'removed');
     await mac.syncSecrets();
     expect(onHost('connector:vercel')).toBeUndefined();
-    expect(row(mac, 'vercel')).toEqual({ state: 'not-shared', reason: 'You removed it from your cloud.' });
+    expect(row(mac, 'vercel')).toEqual({ state: 'not-shared', reason: 'You removed it.' });
 
     await mac.connections.share('vercel');
     await until(() => onHost('connector:vercel')?.value === vercel, 5000, 'shared again');
@@ -345,7 +386,7 @@ describe('S1: connected tokens are shared with a cloud that takes them', { timeo
     setEnvVar({ key: 'OTHER', value: 'plain', scope: 'account' });
     const { mac, message } = await approved(['env::VERCEL_COPY', 'env::OTHER']);
     expect(items().map((i) => i.id).sort()).toEqual(['connector:supabase', 'connector:vercel', 'env::OTHER']);
-    expect(message).toContain('Left out, because a connected token goes only from Settings → Connectors: VERCEL_COPY.');
+    expect(message).toContain('Left out (connected token): VERCEL_COPY.');
     expect(mac.candidates().find((c) => c.key === 'VERCEL_COPY')).toMatchObject({ leftOut: true, connection: true });
     expect((await mac.addToCloud(['env::VERCEL_COPY'])).refused).toMatchObject([{ id: 'env::VERCEL_COPY' }]);
 
@@ -381,6 +422,7 @@ describe('S1: connected tokens are shared with a cloud that takes them', { timeo
 
   // 3
   it('still stars a replaced or disconnected token after a restart', async () => {
+    hostHere();
     connected();
     noteConnectionsListed(true, macDir);
     const next = `made-up-vercel-${canary()}`;
@@ -391,6 +433,20 @@ describe('S1: connected tokens are shared with a cloud that takes them', { timeo
     vi.resetModules();
     const restartedTokens = await import('./connection-tokens.js');
     expect(restartedTokens.withheldConnectionTokens(macDir)!.sort()).toEqual([next, supabase, vercel].sort());
+  });
+
+  it('keeps no replaced token with no cloud host, and drops those it kept when the host goes', async () => {
+    connected();
+    disconnectOptionalService('supabase');
+    expect(loadSecretVault().retiredConnectionTokens).toBeUndefined();
+
+    hostHere();
+    disconnectOptionalService('vercel');
+    expect(loadSecretVault().retiredConnectionTokens).toEqual([vercel]);
+    updateMacCloudState((s) => ({ ...s, relay: undefined }), macDir);
+    // Any later save drops them, whatever removed the host.
+    saveAppSettings(loadAppSettings());
+    expect(loadSecretVault().retiredConnectionTokens).toBeUndefined();
   });
 
   // 4

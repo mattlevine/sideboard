@@ -13,6 +13,16 @@ Desktop Settings splits connections by job. The phone app is remote control. Lin
 
 Connections are owned by Sideboard, not per-agent MCP. Vercel and Supabase tokens inject env into worktree agents; prefer official CLIs (`vercel`, `supabase`). PostHog, Sentry, and other services are registered MCP servers ([Agents → Connectors](/docs/agents/#connectors-mcp-servers)). Write CLI dumps to `.context/cli/` (not `.context/attachments/`) and read a slice. Do not add vendor MCPs.
 
+## Connected accounts in your cloud
+
+For the optional cloud preview in your own Fly account. Once your cloud host supports it, the Vercel and Supabase tokens you connect are shared with it, like your MCP servers. Nothing is sent before you approve the host or press **Got it**.
+
+- **What leaves the Mac:** the token. Your cloud host keeps it and does not give it to a workspace. Cloud agents can use your account without seeing the token.
+- **Main risk:** whoever controls the host or your Fly account can read it.
+- **No other copy:** it is left out of env files and Settings → Environment, and starred out of copied chats.
+- **This Mac only,** on Settings → Connectors, keeps one here and takes it back from your cloud. Disconnect does the same.
+- **Not covered:** a token you write into an MCP server’s settings goes with that server. A token you replaced before you had a cloud host is not starred in old chats.
+
 ## Phone
 
 Your lead agent is first in the phone’s Orchestration list, with its role under it. Tap **+** (Ask the Lead) to send it a goal; the first goal creates the lead if you don’t have one yet. The lead keeps its role and memory on the Mac.

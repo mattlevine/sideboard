@@ -111,7 +111,7 @@ export function sharedConnectionToken(service: OptionalServiceId, dir: string, t
 }
 
 /** What Settings and the mirror say while {@link withheldConnectionTokens} cannot answer. */
-export const CONNECTIONS_UNREADABLE = 'Sideboard cannot read your connections, so no chats, env files or Settings → Environment keys are sent';
+export const CONNECTIONS_UNREADABLE = 'Your connections can’t be read, so nothing is copied';
 
 /**
  * The token values no copy may carry, in an env file, a Settings → Environment

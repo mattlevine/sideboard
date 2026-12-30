@@ -3,20 +3,18 @@ import type { CloudMirrorView } from '@sideboard-ai/core';
 import { useCloudStatus } from '../lib/cloud-status';
 import '../styles/cloud-assistants.css';
 
-/**
- * What goes up, said before anything does (docs/system/self-hosted-cloud.md §25.7, T14).
- * `connections`: the host takes connected tokens, so those are starred and left out too (§28).
- */
-export const mirrorNotice = (connections: boolean): string =>
+/** What goes up, said before anything does (docs/system/self-hosted-cloud.md §25.7, T14). */
+export const MIRROR_NOTICE =
   'Your open chats are copied to your cloud host, so your phone can read them while this Mac is off and your cloud can continue a turn when this Mac sleeps: messages, tool output and agent session files. ' +
   'While a turn runs, that workspace’s changed files and unpushed commits are copied too. ' +
-  `They can quote your code and anything a command printed, including secrets; only GitHub, Fly and Sprites tokens${connections ? ', and Vercel and Supabase tokens you have connected,' : ''} are starred out. ` +
-  `The env files of those workspaces are copied too (.env files and what the workspace copies), with their secrets; GitHub, Fly and Sprites tokens, ${connections ? 'connected Vercel and Supabase tokens, ' : ''}VPN configs and private keys are left out. ` +
+  'They can quote your code and anything a command printed, including secrets; only GitHub, Fly and Sprites tokens are starred out. ' +
+  'The env files of those workspaces are copied too (.env files and what the workspace copies), with their secrets; GitHub, Fly and Sprites tokens, VPN configs and private keys are left out. ' +
   'For every copied project, even one with no chats, the git name and email you commit with there are copied, so commits made in your cloud are yours. ' +
   'The copy is encrypted on the host’s disk, but whoever controls your Fly account or the host can read it. ' +
   'Archiving a chat, keeping its project on this Mac, or Lock my cloud deletes it.';
 
-export const MIRROR_NOTICE = mirrorNotice(false);
+/** With a host that takes connected tokens, those are starred and left out as well (§28). */
+export const CONNECTIONS_NOT_COPIED = 'Connected Vercel and Supabase tokens are also starred out of chats and left out of env files.';
 
 /** Said before anything of an idle workspace's changes goes: nothing does until a yes (§25.3, T14). */
 export const idleNotice = (copying: boolean): string =>
@@ -60,7 +58,8 @@ export function CloudMirror() {
   return (
     <div className="settings-section settings-section-card">
       <div className="settings-section-title">Your chats in your cloud</div>
-      <p className="settings-hint">{mirrorNotice(status?.connections?.listed === true)}</p>
+      <p className="settings-hint">{MIRROR_NOTICE}</p>
+      {status?.connections?.listed ? <p className="settings-hint">{CONNECTIONS_NOT_COPIED}</p> : null}
       <p className="settings-hint">{idleNotice(view.on)}</p>
       {view.on && !view.idle ? (
         <div className="settings-mac-row">

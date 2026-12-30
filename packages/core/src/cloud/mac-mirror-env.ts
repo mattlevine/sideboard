@@ -68,14 +68,18 @@ function readWithout(dir: string): Without {
 
 export const sentWithout = (dir: string, workspaceId: string, path: string): WentWithout => readWithout(dir)[workspaceId]?.[path] ?? [];
 
-/** After a send the host took. A file it `refused` keeps what it had: the host kept its older copy. */
-function noteWithout(dir: string, workspaceId: string, left: LeftOut[], refused: Set<string>): void {
+/**
+ * After a send the host took. A file it `refused` keeps what it had: the host
+ * kept its older copy. While the checkout is `held`, names are only added: what
+ * comes back was made from an earlier send.
+ */
+function noteWithout(dir: string, workspaceId: string, left: LeftOut[], refused: Set<string>, held: boolean): void {
   const all = readWithout(dir);
-  const next: Record<string, WentWithout> = Object.fromEntries(Object.entries(all[workspaceId] ?? {}).filter(([path]) => refused.has(path)));
+  const next: Record<string, WentWithout> = Object.fromEntries(Object.entries(all[workspaceId] ?? {}).filter(([path]) => held || refused.has(path)));
   for (const { file, key, why } of left) {
     if (why !== 'connection' || refused.has(file)) continue;
     const had = next[file];
-    next[file] = key === undefined || had === 'file' ? 'file' : [...(had ?? []), key];
+    next[file] = key === undefined || had === 'file' ? 'file' : [...new Set([...(had ?? []), key])];
   }
   if (Object.keys(next).length === 0 && !all[workspaceId]) return;
   if (Object.keys(next).length) all[workspaceId] = next;
@@ -85,7 +89,7 @@ function noteWithout(dir: string, workspaceId: string, left: LeftOut[], refused:
 }
 
 export class MacMirrorEnv {
-  private readonly scanned = new Map<string, { at: number; signature: string; hash: string }>();
+  private readonly scanned = new Map<string, { at: number; signature: string; hash: string; held: boolean }>();
 
   constructor(
     private readonly dir: () => string,
@@ -112,11 +116,12 @@ export class MacMirrorEnv {
       try {
         const found = await collectEnvFiles(target.checkout, tokens);
         const hash = createHash('sha256').update(JSON.stringify(found)).digest('hex');
-        if (before?.hash !== hash) {
+        // A hold that ended sends once more, so what was only added to is replaced.
+        if (before?.hash !== hash || (before.held && !target.held)) {
           const result = (await send({ cmd: 'env', workspaceId: target.workspaceId, ...found })) as { refused?: LeftOut[] } | undefined;
           const refused = result?.refused ?? [];
           const no = new Set(refused.map((r) => r.file));
-          if (!target.held) noteWithout(this.dir(), target.workspaceId, found.left, no);
+          noteWithout(this.dir(), target.workspaceId, found.left, no, target.held === true);
           held.set(target.workspaceId, {
             workspaceId: target.workspaceId,
             project: target.project,
@@ -125,7 +130,7 @@ export class MacMirrorEnv {
             left: [...found.left, ...refused],
           });
         }
-        this.scanned.set(target.workspaceId, { at: this.now(), signature: target.signature, hash });
+        this.scanned.set(target.workspaceId, { at: this.now(), signature: target.signature, hash, held: target.held === true });
       } catch (err) {
         if (rethrow(err)) throw err;
         failed = err instanceof Error ? err.message : String(err);

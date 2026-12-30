@@ -11,10 +11,23 @@ import '../styles/connectors.css';
  * takes connections.
  */
 
+/** What leaves the Mac and the main risk, in short; the rest is on the website. */
 export const CONNECTIONS_SHARED =
-  'Connections are shared with your cloud, including ones you connect later. Your cloud host holds the token and does not give it to a workspace. No other copy of it is sent: it is left out of env files and Settings → Environment, and starred out of copied chats. Check This Mac only to keep one here.';
+  'Vercel and Supabase tokens you connect, now or later, are sent to your cloud host. Cloud agents can use them without seeing them. Whoever controls the host or your Fly account can read them.';
+export const CONNECTIONS_DOCS = 'https://www.sideboard.build/docs/remote/#connected-accounts-in-your-cloud';
 
-const HELD_UNTIL_GOT_IT = 'Connections waiting here are not sent until you press Got it.';
+const HELD_UNTIL_GOT_IT = 'Nothing is sent until you press Got it.';
+
+function Consent({ held }: { held?: boolean }) {
+  return (
+    <div className="settings-hint">
+      {held ? `${CONNECTIONS_SHARED} ${HELD_UNTIL_GOT_IT}` : CONNECTIONS_SHARED}{' '}
+      <button type="button" className="settings-link" onClick={() => void window.sideboard.openExternal(CONNECTIONS_DOCS)}>
+        How sharing works
+      </button>
+    </div>
+  );
+}
 
 /** `sheet`: before approval there is nothing to report yet, only the switch and why one cannot move. */
 export function CloudConnectionLine({ service, share, sheet }: { service: OptionalServiceId; share: McpShare | undefined; sheet?: boolean }) {
@@ -65,7 +78,7 @@ export function CloudConnectionApprovalList({ status }: { status: MacCloudStatus
   if (connections(status).length === 0) return null;
   return (
     <div className="cloud-approve-items">
-      <div className="settings-hint">{CONNECTIONS_SHARED}</div>
+      <Consent />
       <List status={status} sheet />
     </div>
   );
@@ -81,9 +94,7 @@ export function NeedsYouCloudConnections({ status }: { status: MacCloudStatus | 
           <div>
             <strong>{status.connections.title}</strong>
           </div>
-          <div className="settings-hint">
-            {CONNECTIONS_SHARED} {HELD_UNTIL_GOT_IT}
-          </div>
+          <Consent held />
           <List status={status} />
         </div>
         <div className="connector-request-actions">
