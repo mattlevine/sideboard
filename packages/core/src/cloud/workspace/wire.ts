@@ -141,6 +141,8 @@ export const ROUTES = {
   control: '/v1/control',
   launchEnv: '/v1/launch-env',
   audit: '/v1/audit',
+  /** §28: the vendor hosts this machine's proxy is to carry to `inject`, for the connected accounts. */
+  connections: '/v1/connections',
   mcp: '/mcp/',
   inject: '/inject/',
 } as const;
@@ -150,6 +152,7 @@ export const FIXED_SURFACE = [
   { method: 'GET', path: ROUTES.control, credential: 'machine', upgrade: 'websocket' },
   { method: 'POST', path: ROUTES.launchEnv, credential: 'machine' },
   { method: 'POST', path: ROUTES.audit, credential: 'machine' },
+  { method: 'GET', path: ROUTES.connections, credential: 'machine' },
   { method: '*', path: `${ROUTES.mcp}*`, credential: 'machine; the broker checks its bearer', mountedBy: 'S3' },
   { method: '*', path: `${ROUTES.inject}*`, credential: 'machine+bearer', mountedBy: 'S4' },
 ] as const;
@@ -292,7 +295,7 @@ export const LEASE_RENEW_MS = 60_000;
 
 // ── Launch env (POST /v1/launch-env) ────────────────────────────────────────
 
-export type LaunchEnvRequest = { workspaceId: string; chatId: string; harness: string; /** The `setup` launch that clones: the only one handed `gitIdentity`. */ clone?: true };
+export type LaunchEnvRequest = { workspaceId: string; chatId: string; harness: string; /** The `setup` launch that clones: the only one handed `gitIdentity`. */ clone?: true; /** §28: this image carries the connected accounts' hosts, so its launches may hold placeholders. */ connections?: true };
 export type LaunchEnvResponse = {
   launchId: string;
   env: Record<string, string>;
@@ -317,6 +320,8 @@ export type LaunchEnvResponse = {
   envFiles?: EnvDelivery;
   /** A `clone` request: what the Mac commits with in this project (git-identity.ts), written by the clone. */
   gitIdentity?: GitIdentity;
+  /** §28: the names in `env` that hold a connected account's placeholder, good at the host's route only. */
+  connections?: string[];
 };
 
 /** What a launch bearer resolves to. S3's broker reads this; it never reads the token itself. */

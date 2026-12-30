@@ -81,7 +81,7 @@ export type VaultMcp = { grants?: Record<string, HostMcpGrant>; policy?: CloudMc
  * one sealed write. `mcp` is the broker's state (S3), and `githubApps` the person's
  * GitHub App with its private key (S4), sealed with the rest.
  */
-export type Vault = { v: 1; items: VaultItem[]; receipts?: Record<string, Receipt>; mcp?: VaultMcp; githubApps?: GithubApp[] };
+export type Vault = { v: 1; items: VaultItem[]; receipts?: Record<string, Receipt>; mcp?: VaultMcp; githubApps?: GithubApp[]; /** Hashes of connected tokens no longer held (connection-release.ts). */ retiredConnections?: string[] };
 
 export const IDENTITY_PUB = 'identity.pub';
 

@@ -19,9 +19,9 @@ For the optional cloud preview in your own Fly account. Once your cloud host sup
 
 - **What leaves the Mac:** the token. Your cloud host keeps it and does not give it to a workspace. Cloud agents can use your account without seeing the token.
 - **Main risk:** whoever controls the host or your Fly account can read it.
-- **No other copy:** it is left out of env files and Settings → Environment, and starred out of copied chats.
+- **Other copies:** it is left out of env files and Settings → Environment, and starred out of copied chats.
 - **This Mac only,** on Settings → Connectors, keeps one here and takes it back from your cloud. Disconnect does the same.
-- **Not covered:** a token you write into an MCP server’s settings goes with that server. A token you replaced before you had a cloud host is not starred in old chats.
+- **Not covered:** a token you write into an MCP server’s settings goes with that server. A copy in any other file of your checkout, or in the files copied with a workspace, is not looked for. A token you replaced or disconnected before you had a cloud host, or before you destroyed one, is not starred in old chats.
 
 ## Phone
 

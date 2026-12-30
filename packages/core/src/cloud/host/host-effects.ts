@@ -8,6 +8,8 @@ import { isSignInService, signInAskId } from '../sign-in.js';
 import { codexSignIns } from './codex-sign-in.js';
 import { stopResponding } from './host-automation-respond.js';
 import { automationsOf } from './host-automation-run.js';
+import { connectionServiceOf } from '../connection-item.js';
+import { retireConnections } from './connection-release.js';
 
 /**
  * What the merged revocation log means for the host, applied at once and again
@@ -48,11 +50,12 @@ export function applyEffects(host: CloudHost, prior: LogState, opts: { boot?: bo
       for (const item of gone) if (item.kind === 'sign-in' && item.harness === 'codex' && !host.locked) codexSignIns(host).drop(item);
       // Receipts and the broker's state stay; a revoked MCP server's own grant goes with it (S3).
       const { next, dropped } = pruneMcpGrants(vault, keep);
-      host.store.saveVault(next);
+      host.store.saveVault(retireConnections(next, gone));
       host.mcpBroker?.grantsDropped(dropped);
       // §6.3: revoke reaches running machines; their launches end and the next launch lacks the key.
       // An MCP server never reaches a machine: the broker refuses it on the next request and aborts its streams (S3).
-      const onMachines = gone.filter((i) => i.kind !== 'mcp');
+      // Nor does a connected token: the host adds it per request, so it stops at the next one (§28.3).
+      const onMachines = gone.filter((i) => i.kind !== 'mcp' && !(i.kind === 'connector' && connectionServiceOf(i.id)));
       // A sign-in ends only its own harness's launches.
       if (onMachines.length > 0) host.workspaceHooks?.revoked(onMachines.map((i) => ({ project: i.project, name: i.name, secret: `${i.id}@${i.version}`, ...(i.kind === 'sign-in' && i.harness ? { harness: i.harness } : {}) })));
     }

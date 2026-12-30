@@ -16,6 +16,7 @@ import { respondDue, setResponderSeams } from './host-automation-respond.js';
 import { hostListsOf } from './host-options.js';
 import { keepRunEnd, tellRunEnds } from './host-automation-results.js';
 import { HostAutomationLead, type AutomationClaimsFile, type AutomationOutcome } from './host-automation-lead.js';
+import { CONNECTIONS_FEATURE } from '../connection-item.js';
 
 /**
  * The automation claims' place in the cloud host: its store, its clock and its
@@ -153,8 +154,12 @@ export function automationLeadOf(host: CloudHost): HostAutomationLead | null {
 /** What `welcome` says this host can do. An older app ignores it. */
 export function welcomeFeatures(host: CloudHost): { features?: string[] } {
   const lists = hostListsOf(host.opts);
-  if (host.locked || !automationsListed(lists)) return {};
-  return { features: [AUTOMATIONS_FEATURE, ...(promptAutomationsListed(lists) ? [PROMPT_AUTOMATIONS_FEATURE] : [])] };
+  if (host.locked) return {};
+  const features = [
+    ...(automationsListed(lists) ? [AUTOMATIONS_FEATURE, ...(promptAutomationsListed(lists) ? [PROMPT_AUTOMATIONS_FEATURE] : [])] : []),
+    ...(lists.includes(CONNECTIONS_FEATURE) ? [CONNECTIONS_FEATURE] : []),
+  ];
+  return features.length ? { features } : {};
 }
 
 export function tickAutomations(host: CloudHost, elapsed: number): void {

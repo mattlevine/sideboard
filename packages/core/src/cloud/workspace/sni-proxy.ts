@@ -4,9 +4,9 @@ import { parseSni } from '../../edge/sni.js';
 import { FLY_RESOLVER, isForbiddenAddress, publicName } from './egress-policy.js';
 import type { GithubTls } from './github-ca.js';
 import { githubIntercept } from './github-intercept.js';
-import { pinnedSocket, type HostTarget } from './host-link.js';
+import { fetchConnections, pinnedSocket, type HostTarget } from './host-link.js';
 import { automationIntercept } from './automation-intercept.js';
-import { isGithubHost, isVendorHost, MACHINE_HEADER, MCP_HOSTNAME, ROUTES } from './wire.js';
+import { hostName, isGithubHost, isVendorHost, MACHINE_HEADER, MCP_HOSTNAME, ROUTES } from './wire.js';
 
 /**
  * The transparent egress proxy (docs/system/self-hosted-cloud.md §2.5), run
@@ -21,7 +21,8 @@ import { isGithubHost, isVendorHost, MACHINE_HEADER, MCP_HOSTNAME, ROUTES } from
  *   The exception is GitHub's hosts (S4): TLS ends here, with this boot's own
  *   CA, and each request goes to the cloud host, which decides what reaches
  *   GitHub (github-intercept.ts). On an automation machine the vendor hosts
- *   are ended and carried the same way (automation-intercept.ts).
+ *   are ended and carried the same way (automation-intercept.ts), and on any
+ *   other while a connected account covers them (§28).
  * - **80:** reads the request head's `Host`. `mcp.sideboard.internal` is
  *   never resolved: the request goes over a pinned TLS connection to 8791
  *   with this machine's token added (and any the agent sent removed), and
@@ -49,6 +50,11 @@ export type SniProxyOptions = {
   github?: GithubTls;
   /** An automation machine: its certificate for the vendor hosts. Unset everywhere else, where they are spliced. */
   vendor?: GithubTls;
+  /**
+   * §28: every other machine's certificate for the same hosts, used only while the cloud host says a
+   * connected account covers one (`GET /v1/connections`, asked at each new connection).
+   */
+  connections?: GithubTls;
   /** Upstream ports (tests point them elsewhere). */
   upstreamTlsPort?: number;
   upstreamHttpPort?: number;
@@ -152,10 +158,22 @@ export async function startSniProxy(opts: SniProxyOptions): Promise<SniProxy> {
       ? githubIntercept({ tls: opts.github, router: opts.router, machineToken: opts.machineToken, onError: (reason) => decide({ port: opts.tlsPort, host: 'github.com', allowed: false, reason }) })
       : null;
 
-  const vendor =
-    opts.vendor && opts.router && opts.machineToken
-      ? automationIntercept({ tls: opts.vendor, router: opts.router, machineToken: opts.machineToken, onError: (reason) => decide({ port: opts.tlsPort, host: 'vendor', allowed: false, reason }) })
+  const carrier = (certificate: GithubTls | undefined) =>
+    certificate && opts.router && opts.machineToken
+      ? automationIntercept({ tls: certificate, router: opts.router, machineToken: opts.machineToken, onError: (reason) => decide({ port: opts.tlsPort, host: 'vendor', allowed: false, reason }) })
       : null;
+  const vendor = carrier(opts.vendor);
+  const connected = opts.vendor ? null : carrier(opts.connections);
+  let lastShared: string[] | null = null;
+  /** Whether a connected account covers this host now. If the cloud host cannot be asked, what it last said, else yes: fail closed. */
+  const isShared = async (host: string): Promise<boolean> => {
+    try {
+      lastShared = await fetchConnections(opts.router!, opts.machineToken!);
+    } catch {
+      // the last answer stands
+    }
+    return lastShared === null || lastShared.includes(hostName(host));
+  };
 
   const tls = net.createServer({ pauseOnConnect: false }, (client) => {
     track(client);
@@ -199,6 +217,16 @@ export async function startSniProxy(opts: SniProxyOptions): Promise<SniProxy> {
         else client.destroy();
         return;
       }
+      // §28: a connected account's host goes to the cloud host, which holds the token; any other time it goes straight out.
+      if (connected && isVendorHost(sni.host)) {
+        void isShared(sni.host).then((held) => {
+          if (client.destroyed) return;
+          if (!held) return void splice(client, buf, sni.host, opts.tlsPort, opts.upstreamTlsPort ?? 443);
+          decide({ port: opts.tlsPort, host: sni.host, allowed: true, reason: 'cloud host (connected account)' });
+          connected.take(client, buf);
+        });
+        return;
+      }
       void splice(client, buf, sni.host, opts.tlsPort, opts.upstreamTlsPort ?? 443);
     };
     client.on('data', onData);
@@ -240,6 +268,15 @@ export async function startSniProxy(opts: SniProxyOptions): Promise<SniProxy> {
       if (opts.vendor && isVendorHost(host)) {
         decide({ port: opts.httpPort, host, allowed: false, reason: 'a vendor with a key is reached by HTTPS only' });
         client.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
+        return;
+      }
+      if (connected && isVendorHost(host)) {
+        void isShared(host).then((held) => {
+          if (client.destroyed) return;
+          if (!held) return void splice(client, buf, host, opts.httpPort, opts.upstreamHttpPort ?? 80);
+          decide({ port: opts.httpPort, host, allowed: false, reason: 'a connected account is reached by HTTPS only' });
+          client.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
+        });
         return;
       }
       void splice(client, buf, host, opts.httpPort, opts.upstreamHttpPort ?? 80);

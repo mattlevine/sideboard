@@ -145,7 +145,9 @@ export async function startEgressFromEnv(): Promise<{ close(): Promise<void> }> 
   // An automation machine has no GitHub: it gets a CA for its vendor hosts only, and no GitHub one.
   const github = boot.automation ? undefined : githubTls();
   const vendor = boot.automation ? vendorTls() : undefined;
-  if (github) writeGithubTrust(WORKSPACE_PATHS.github, github.ca, platform);
+  // §28: a connected account's hosts, carried only while one is shared. Its CA joins the bundle every launch trusts.
+  const connections = boot.automation || boot.kind === 'orchestration' ? undefined : vendorTls();
+  if (github) writeGithubTrust(WORKSPACE_PATHS.github, `${github.ca}${connections?.ca ?? ''}`, platform);
   if (vendor) writeVendorTrust({ bundle: WORKSPACE_PATHS.vendorCaBundle, extra: WORKSPACE_PATHS.vendorCaExtra }, vendor.ca, platform);
   const dns = await startStubDns({ host: STUB_V4, port: 53, onQuery: onDns });
   const proxy = await startSniProxy({
@@ -157,6 +159,7 @@ export async function startEgressFromEnv(): Promise<{ close(): Promise<void> }> 
     machineToken: token,
     ...(github ? { github } : {}),
     ...(vendor ? { vendor } : {}),
+    ...(connections ? { connections } : {}),
     onDecision: onEgress,
   });
   const timer = setInterval(() => void audit.flush(), 2000).unref();

@@ -61,11 +61,20 @@ export async function fetchLaunchEnv(target: HostTarget, machineToken: string, r
     method: 'POST',
     path: ROUTES.launchEnv,
     headers: { ...machineAuth(machineToken), 'content-type': 'application/json' },
-    body: JSON.stringify(req),
+    body: JSON.stringify({ ...req, connections: true } satisfies LaunchEnvRequest),
   });
   const parsed = JSON.parse(res.body.toString('utf8') || '{}') as LaunchEnvResponse & { error?: string };
   if (res.status !== 200) throw Object.assign(new Error(parsed.error ?? `launch env refused (${res.status})`), { status: res.status });
   return parsed;
+}
+
+/** §28: the vendor hosts to carry to the cloud host for the connected accounts. A host from before them answers 404: none. */
+export async function fetchConnections(target: HostTarget, machineToken: string): Promise<string[]> {
+  const res = await pinnedRequest(target, { method: 'GET', path: ROUTES.connections, timeoutMs: 10_000, headers: machineAuth(machineToken) });
+  if (res.status === 404) return [];
+  if (res.status !== 200) throw new Error(`the cloud host did not say which connections are shared (${res.status})`);
+  const hosts = (JSON.parse(res.body.toString('utf8') || '{}') as { hosts?: unknown }).hosts;
+  return Array.isArray(hosts) ? hosts.filter((h): h is string => typeof h === 'string') : [];
 }
 
 export async function postAudit(target: HostTarget, machineToken: string, events: { event: string; data: Record<string, unknown> }[]): Promise<number> {
