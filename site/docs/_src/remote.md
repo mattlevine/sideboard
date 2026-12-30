@@ -39,7 +39,7 @@ This is part of the [cloud preview](https://github.com/mattlevine/sideboard/blob
 
 Only projects your cloud’s GitHub App reaches, and not ones you set to **Keep on this Mac**.
 
-- **The list:** project, workspace, branch and chat names, and each chat’s status.
+- **The list:** this Mac’s name, and project, workspace, branch and chat names, and each chat’s status.
 - **Open chats:** messages, tool output, and the Claude and Codex session files.
 - **Changed files and unpushed commits** of a workspace while a turn runs in it.
 - **The same for idle Claude and Codex workspaces**, so a message from your phone can start a chat in your cloud. Pressing **Start copying** includes this. Turning copying on through your orchestrator does not: **Needs you** asks separately.

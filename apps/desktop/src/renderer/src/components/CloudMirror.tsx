@@ -22,7 +22,7 @@ export const CONNECTIONS_NOT_COPIED = 'Connected Vercel and Supabase tokens are 
 /** Said before anything of an idle workspace's changes goes: nothing does until a yes (§25.3, T14). */
 export const idleNotice = (copying: boolean): string =>
   copying
-    ? 'Changed files and unpushed commits of open Claude and Codex workspaces are copied even when nothing runs there, so your phone can start a chat in your cloud. Their env files already are, with their secrets.'
+    ? 'So your phone can start an idle chat in your cloud, the changed files and unpushed commits of open Claude and Codex workspaces must be copied even when nothing runs there. Their env files already are, with their secrets.'
     : 'Changes in idle Claude and Codex workspaces go too, so your phone can start a chat there.';
 
 export function mirrorStatusText(view: Pick<CloudMirrorView, 'stopping' | 'chats' | 'syncedAt' | 'error'>): string {
