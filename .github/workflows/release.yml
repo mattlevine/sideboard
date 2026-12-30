@@ -243,6 +243,7 @@ jobs:
       attestations: write
     outputs:
       digest: ${{ steps.push.outputs.digest }}
+      bundle_sha256: ${{ steps.bundle.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -252,14 +253,24 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_USER: ${{ github.actor }}
         run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+      # The Sprites bundle of this app, from the image's own build stage. Its digest goes on the image below, so
+      # `sideboard cloud deploy` checks the download against the registry, not against the release it came from.
+      - name: Build the Sprites bundle
+        id: bundle
+        run: |
+          set -euo pipefail
+          bash scripts/build-cloud-bundle.sh cloud-host "$RUNNER_TEMP/sideboard-cloud-host-bundle.tgz"
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/sideboard-cloud-host-bundle.tgz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Build and push
         id: push
+        env:
+          BUNDLE_SHA256: ${{ steps.bundle.outputs.sha256 }}
         run: |
           set -euo pipefail
           owner="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
           version="${GITHUB_REF_NAME#v}"
           image="ghcr.io/${owner}/sideboard-cloud-host:${version}"
-          bash scripts/docker-build-retry.sh -f apps/cloud-host/Dockerfile -t "$image" .
+          bash scripts/docker-build-retry.sh -f apps/cloud-host/Dockerfile --label "build.sideboard.bundle-sha256=${BUNDLE_SHA256}" -t "$image" .
           docker push "$image"
           ref="$(docker inspect --format '{{index .RepoDigests 0}}' "$image")"
           echo "name=ghcr.io/${owner}/sideboard-cloud-host" >> "$GITHUB_OUTPUT"
@@ -273,6 +284,17 @@ jobs:
           subject-name: ${{ steps.push.outputs.name }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
+      - name: Attest bundle provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/sideboard-cloud-host-bundle.tgz
+      # Attached by release-cloud-bundles, once the GitHub Release exists.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sideboard-cloud-host-bundle
+          path: ${{ runner.temp }}/sideboard-cloud-host-bundle.tgz
+          if-no-files-found: error
+          compression-level: 0
 
   release-workspace-image:
     runs-on: ubuntu-latest
@@ -285,6 +307,7 @@ jobs:
       attestations: write
     outputs:
       digest: ${{ steps.push.outputs.digest }}
+      bundle_sha256: ${{ steps.bundle.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -294,14 +317,24 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_USER: ${{ github.actor }}
         run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+      # The Sprites bundle of this app, from the image's own build stage. Its digest goes on the image below, so
+      # `sideboard cloud deploy` checks the download against the registry, not against the release it came from.
+      - name: Build the Sprites bundle
+        id: bundle
+        run: |
+          set -euo pipefail
+          bash scripts/build-cloud-bundle.sh workspace "$RUNNER_TEMP/sideboard-workspace-bundle.tgz"
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/sideboard-workspace-bundle.tgz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Build and push
         id: push
+        env:
+          BUNDLE_SHA256: ${{ steps.bundle.outputs.sha256 }}
         run: |
           set -euo pipefail
           owner="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
           version="${GITHUB_REF_NAME#v}"
           image="ghcr.io/${owner}/sideboard-workspace:${version}"
-          bash scripts/docker-build-retry.sh -f apps/workspace/Dockerfile -t "$image" .
+          bash scripts/docker-build-retry.sh -f apps/workspace/Dockerfile --label "build.sideboard.bundle-sha256=${BUNDLE_SHA256}" -t "$image" .
           docker push "$image"
           ref="$(docker inspect --format '{{index .RepoDigests 0}}' "$image")"
           echo "name=ghcr.io/${owner}/sideboard-workspace" >> "$GITHUB_OUTPUT"
@@ -315,3 +348,47 @@ jobs:
           subject-name: ${{ steps.push.outputs.name }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
+      - name: Attest bundle provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/sideboard-workspace-bundle.tgz
+      # Attached by release-cloud-bundles, once the GitHub Release exists.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sideboard-workspace-bundle
+          path: ${{ runner.temp }}/sideboard-workspace-bundle.tgz
+          if-no-files-found: error
+          compression-level: 0
+
+  # The two bundles `sideboard cloud deploy` and `upgrade` download (docs/cloud-preview.md, Deploy).
+  # After the desktop job: electron-builder creates the GitHub Release, and nothing here may create it first.
+  release-cloud-bundles:
+    needs: [release-desktop-mac, release-cloud-host-image, release-workspace-image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sideboard-*-bundle
+          path: ${{ runner.temp }}/bundles
+          merge-multiple: true
+      - name: Attach the bundles to the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOST_SHA256: ${{ needs.release-cloud-host-image.outputs.bundle_sha256 }}
+          WORKSPACE_SHA256: ${{ needs.release-workspace-image.outputs.bundle_sha256 }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/bundles"
+          # The files the images were labeled with, byte for byte.
+          printf '%s  %s\n' "$HOST_SHA256" sideboard-cloud-host-bundle.tgz "$WORKSPACE_SHA256" sideboard-workspace-bundle.tgz | sha256sum -c -
+          # --clobber: a re-run builds both again, and the images it pushed record the new digests.
+          for i in 1 2 3 4 5 6; do
+            if gh release upload "$GITHUB_REF_NAME" sideboard-cloud-host-bundle.tgz sideboard-workspace-bundle.tgz --repo "$GITHUB_REPOSITORY" --clobber; then
+              exit 0
+            fi
+            sleep $((i * 20))
+          done
+          echo "failed to attach the cloud bundles" >&2
+          exit 1
