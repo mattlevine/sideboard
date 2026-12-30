@@ -179,6 +179,7 @@ export function SchedulesSettings({
         prompt,
         when: whenFromForm(form),
         threadId: form.kind === 'ticket-assigned' ? null : form.threadId || null,
+        projectPath: form.kind === 'ticket-assigned' || form.threadId ? null : form.projectPath || null,
         agent: form.agent,
         model: form.model,
         effort: form.effort,
@@ -407,7 +408,7 @@ export function SchedulesSettings({
                       <li key={`${run.at}-${index}`} className="automation-run">
                         <span className="automation-run-when">{formatNext(run.at)}</span>
                         <span className={run.error ? 'automation-run-bad' : 'automation-run-ok'}>
-                          {run.error ? 'Error' : 'Ran'}
+                          {run.running ? 'Running' : run.error ? 'Error' : 'Ran'}
                         </span>
                         {run.threadId ? (
                           <button

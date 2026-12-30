@@ -34,6 +34,7 @@ import { MacAutomationSync, type MacSyncDeps } from './mac-sync.js';
 import { setCloudAutomationSource } from './mac-wiring.js';
 import type { ResponderDraft } from './responder-draft.js';
 import { isBehind } from './upload-wire.js';
+import { PROMPT_AUTOMATIONS_FEATURE } from './prompt-types.js';
 import type { CloudNotice } from '../client/mcp-asks.js';
 
 /** How often the named files are looked at. */
@@ -222,6 +223,8 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
       sync.hostGone();
     },
     available,
+    /** The host also runs prompt automations, so the app shows what one needs for that. */
+    promptsAvailable: (): boolean => available() && deps.client()?.hostLists.includes(PROMPT_AUTOMATIONS_FEATURE) === true,
     view,
     warnings,
     newWarnings,

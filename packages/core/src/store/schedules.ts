@@ -9,12 +9,9 @@ import {
 import {
   coerceOrchestratorAgent,
   isOrchestratorCapableAgent,
-  type OrchestratorAgentKind,
 } from '../agents/orchestrator-capable.js';
-import type { AgentKind, Autonomy, ThreadAttachment } from '../types/thread.js';
 import {
   normalizeThinkingEffort,
-  type ThinkingEffort,
 } from '../types/thinking-effort.js';
 import { appDataDir } from './paths.js';
 import { writePrivateFile } from './private-file.js';
@@ -30,6 +27,16 @@ import {
   runsFromStored,
 } from './schedule-task-normalize.js';
 import { scheduleDisplayName, syncTicketAssignSwitch } from './ticket-assign-schedule.js';
+import { scheduleProjectFor } from './schedule-project.js';
+import type {
+  CreateScheduledTaskInput,
+  ScheduleRunOpen,
+  ScheduleRunRecord,
+  ScheduledTask,
+  UpdateScheduledTaskPatch,
+} from './schedule-types.js';
+
+export type * from './schedule-types.js';
 
 export type {
   ScheduleWhen,
@@ -47,110 +54,11 @@ export {
   weeklyCronExpr,
 } from './schedule-when.js';
 
-export type ScheduleCreatedBy = 'mcp' | 'cli' | 'ui';
-
 /** Newest runs kept on the automation itself. */
 export const SCHEDULE_RUN_HISTORY_LIMIT = 10;
 
-
 export const TICKET_ASSIGN_OFF_ERROR =
   'Settings → Advanced → When a ticket is assigned to me is off.';
-
-/** One fire. `error` is set when that fire failed. A sleeping Mac does not write a row. */
-export interface ScheduleRunRecord {
-  at: string;
-  threadId: string | null;
-  error?: string;
-}
-
-/**
- * A fire that has claimed its occurrence and not yet recorded a result. Written
- * before the slow work starts, with `nextRunAt` already advanced, so a crash or
- * relaunch mid-start never fires the same occurrence again.
- */
-export interface ScheduleRunClaim {
-  at: string;
-  /** Process doing the fire. A dead pid means the fire was interrupted. */
-  pid: number;
-  /** Fresh chat the fire opened, once it exists. Removed if the prompt never sent. */
-  threadId: string | null;
-}
-
-export interface ScheduledTask {
-  id: string;
-  name: string;
-  prompt: string;
-  enabled: boolean;
-  when: ScheduleWhen;
-  /** Existing chat. Null = a new Global chat on each fire. Removed when that chat is archived. */
-  threadId: string | null;
-  agent: OrchestratorAgentKind | null;
-  model: string | null;
-  /**
-   * Composer choices for the run. Null means "leave the chat / account default"
-   * so older jobs do not reset a target chat.
-   */
-  effort: ThinkingEffort | null;
-  fast: boolean | null;
-  planMode: boolean | null;
-  autonomy: Autonomy | null;
-  /** Files, issues, and workspace links staged on the prompt. */
-  attachments: ThreadAttachment[];
-  /**
-   * When a fresh chat is opened for this job, archive it after the run.
-   * False leaves the chat in the sidebar so the person can keep talking
-   * (a morning start-my-day run). Omitted on older jobs means true.
-   */
-  archiveChat: boolean;
-  nextRunAt: string;
-  lastRunAt: string | null;
-  lastThreadId: string | null;
-  lastError: string | null;
-  /** Newest first. Capped at {@link SCHEDULE_RUN_HISTORY_LIMIT}. */
-  runs: ScheduleRunRecord[];
-  /** Set while a fire is starting. Absent on older files. */
-  pendingRun?: ScheduleRunClaim | null;
-  createdBy: ScheduleCreatedBy;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface CreateScheduledTaskInput {
-  name?: string;
-  prompt: string;
-  when: ScheduleWhen;
-  threadId?: string | null;
-  agent?: AgentKind | null;
-  model?: string | null;
-  effort?: ThinkingEffort | null;
-  fast?: boolean | null;
-  planMode?: boolean | null;
-  autonomy?: Autonomy | null;
-  attachments?: ThreadAttachment[];
-  /** Default true. False leaves a new chat open after the run. */
-  archiveChat?: boolean;
-  enabled?: boolean;
-  createdBy: ScheduleCreatedBy;
-}
-
-export type UpdateScheduledTaskPatch = Partial<
-  Pick<
-    ScheduledTask,
-    | 'name'
-    | 'prompt'
-    | 'enabled'
-    | 'when'
-    | 'threadId'
-    | 'agent'
-    | 'model'
-    | 'effort'
-    | 'fast'
-    | 'planMode'
-    | 'autonomy'
-    | 'attachments'
-    | 'archiveChat'
-  >
->;
 
 export function schedulesPath(): string {
   return join(appDataDir(), 'schedules.json');
@@ -199,6 +107,7 @@ function normalizeTask(raw: ScheduledTask): ScheduledTask {
     enabled: Boolean(raw.enabled),
     when,
     threadId: raw.threadId?.trim() || null,
+    projectPath: raw.projectPath?.trim() || null,
     agent,
     model: raw.model?.trim() || null,
     effort: normalizeThinkingEffort(raw.effort),
@@ -281,6 +190,7 @@ function buildTask(input: CreateScheduledTaskInput, now: Date): ScheduledTask {
     enabled: input.enabled !== false,
     when,
     threadId: input.threadId?.trim() || null,
+    projectPath: scheduleProjectFor({ when, threadId: input.threadId }, input.projectPath, null),
     agent,
     model: input.model?.trim() || null,
     effort: input.effort != null ? normalizeThinkingEffort(input.effort) : null,
@@ -361,6 +271,7 @@ export function updateSchedule(
   const prompt = patch.prompt !== undefined ? patch.prompt.trim() : prev.prompt;
   if (!prompt && when.kind !== 'ticket-assigned') throw new Error('Schedule prompt is required');
   const whenChanged = patch.when !== undefined;
+  const threadId = patch.threadId !== undefined ? patch.threadId?.trim() || null : prev.threadId;
   const enablingTicketAssign =
     when.kind === 'ticket-assigned' && patch.enabled === true && !prev.enabled;
   const next: ScheduledTask = {
@@ -372,8 +283,8 @@ export function updateSchedule(
     prompt,
     enabled: patch.enabled ?? prev.enabled,
     when,
-    threadId:
-      patch.threadId !== undefined ? patch.threadId?.trim() || null : prev.threadId,
+    threadId,
+    projectPath: scheduleProjectFor({ when, threadId }, patch.projectPath, prev.projectPath),
     agent:
       patch.agent !== undefined
         ? patch.agent
@@ -457,6 +368,8 @@ export function recordScheduleRun(
     lastThreadId?: string | null;
     lastError?: string | null;
     firedAt?: Date;
+    /** Its turn has not ended: the result is written later. */
+    running?: ScheduleRunOpen;
   },
 ): ScheduledTask {
   const rows = readAll();
@@ -469,6 +382,7 @@ export function recordScheduleRun(
     result.lastThreadId !== undefined ? result.lastThreadId?.trim() || null : null;
   const entry: ScheduleRunRecord = { at, threadId };
   if (result.lastError?.trim()) entry.error = result.lastError;
+  if (result.running) entry.running = result.running;
   const next: ScheduledTask = {
     ...prev,
     enabled: prev.when.kind === 'once' ? false : prev.enabled,

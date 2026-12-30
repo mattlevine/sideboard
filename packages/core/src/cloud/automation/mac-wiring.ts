@@ -3,8 +3,9 @@
  * (docs/system/cloud-automations-claims.md). Which automations are ready for
  * the cloud is asked, not decided here: until something answers, none is.
  */
-import { armCommandAutomations, stopCommandRuns } from '../../orchestrator/command-runner.js';
+import { stopCommandRuns } from '../../orchestrator/command-runner.js';
 import { setScheduleGate } from '../../orchestrator/schedule-gate.js';
+import { armSchedules } from '../../orchestrator/schedule-runner.js';
 import type { CloudClient } from '../client/cloud-client.js';
 import { leadLink } from '../lead/mac-lead-wiring.js';
 import { macCloudDir, readMacCloudState } from '../mac-state.js';
@@ -73,7 +74,8 @@ function slotFor(client: () => CloudClient | null, dir: () => string): Slot {
       return Boolean(c?.isOpen() && !c.hostOnline);
     },
     confirmGone: () => leadLink(() => slot.client()).hostAway(),
-    changed: () => armCommandAutomations(),
+    // Both kinds: this arms the command automations' timers too.
+    changed: () => armSchedules(),
     stopRuns: () => stopCommandRuns(),
   });
   beats.set(key, slot);

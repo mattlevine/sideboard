@@ -34,6 +34,8 @@ export interface CloudAutomationApi extends CloudResponderApi {
   getCloudRuns(id: string): Promise<CloudRunsView | null>;
   /** Asks the person in a native dialog listing everything, then signs with this Mac's key. */
   approveCloudRuns(id: string, draft: CloudRunsDraft): Promise<CommandSaveResult>;
+  /** The projects a prompt automation may name. Null unless the cloud host can run prompt automations. */
+  listAutomationProjects(): Promise<{ path: string; name: string }[] | null>;
   /** Stopping needs no approval. */
   stopCloudRuns(id: string): Promise<void>;
   /** Keys that expire within 14 days. */
