@@ -1,6 +1,7 @@
 import { GLOBAL_WORKSPACE_ID } from '../../store/orchestrator-thread.js';
 import { ownerMacOnline } from './host-mirror-ops.js';
 import type { CreateSpec, WorkspacePoolManager } from './host-pool.js';
+import { hasNoCheckout } from '../workspace/wire.js';
 import type { WorkspaceRow } from './machine-registry.js';
 import { withProject, type CreateResult } from './pool-create.js';
 
@@ -18,7 +19,8 @@ export function createAsked(pool: WorkspacePoolManager, opId: string, asked: Cre
  * it: what a device sent is dropped.
  */
 function forMac(pool: WorkspacePoolManager, spec: CreateSpec, principal: string | undefined): CreateSpec {
-  const { forMac: _sent, ...rest } = spec;
+  // Nor does a device say a workspace is an automation's: the host's own claim does.
+  const { forMac: _sent, promptAutomation: _run, ...rest } = spec;
   const away = spec.askedBy === 'person' && principal !== undefined && principal !== pool.host.state.owner && !ownerMacOnline(pool.host);
   return away ? { ...rest, forMac: true } : rest;
 }
@@ -60,9 +62,13 @@ export class MachineKinds {
     this.said.delete(machineId);
   }
 
-  /** Why a launch is refused (§26.6): only an image that knows the kind starts it with no shell and no file tools. */
+  /**
+   * Why a launch is refused (§26.6): only an image that knows the kind starts it as that kind.
+   * The setup script's launch is a checkout's, so a kind without one never has it.
+   */
   refusal(row: WorkspaceRow, machineId: string, harness: string): string | null {
-    if (!row.kind || (harness !== 'setup' && this.said.get(machineId)?.includes(row.kind))) return null;
+    if (!row.kind) return null;
+    if (this.said.get(machineId)?.includes(row.kind) && (harness !== 'setup' || !hasNoCheckout(row.kind))) return null;
     return 'this workspace’s image is older than your cloud host; update your cloud from your Mac';
   }
 }

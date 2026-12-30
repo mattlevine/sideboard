@@ -1,6 +1,6 @@
 import { isWithheldFromCloud } from '../github/credentials.js';
 import { CLAUDE_TOKEN_ENV, CODEX_AUTH_ENV, isSignInService, SIGN_IN_ENV } from '../sign-in.js';
-import type { LaunchEnvRequest } from '../workspace/wire.js';
+import { hasNoCheckout, type LaunchEnvRequest } from '../workspace/wire.js';
 import { launchValue, usableSignIn } from './host-sign-in.js';
 import type { VaultItem } from './host-store.js';
 import type { WorkspaceRow } from './machine-registry.js';
@@ -31,7 +31,7 @@ export function slotOwnerOf(row: WorkspaceRow, req: LaunchEnvRequest): { owner: 
  */
 export function releasableItems(items: VaultItem[], row: WorkspaceRow, owner: string | null, revoked: ReadonlySet<string>, preview: boolean, asked?: string): { env: Record<string, string>; withheld: string[] } {
   // An orchestration chat gets its sign-in and nothing else: no project's keys, and not the shared ones (§26.6).
-  const own = row.kind ? [] : items.filter((i) => i.project === row.project || i.project === '');
+  const own = hasNoCheckout(row.kind) ? [] : items.filter((i) => i.project === row.project || i.project === '');
   const candidates = own.filter((i) => (i.kind === 'env' || i.kind === 'cli' || (i.kind === 'harness' && i.harness !== undefined && i.harness === owner)) && !revoked.has(`${i.id}@${i.version}`));
   const ok = (i: VaultItem) => i.name !== CLAUDE_TOKEN_ENV && i.name !== CODEX_AUTH_ENV && !isWithheldFromCloud(i.name, i.value) && (!preview || (i.cloudOnly && i.cloudOnlyConfirmed === true));
   const env: Record<string, string> = {};

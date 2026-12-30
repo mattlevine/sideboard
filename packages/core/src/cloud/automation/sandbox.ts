@@ -4,6 +4,7 @@
  * inside the machine, and which bundles may be laid out there.
  */
 import { posix } from 'node:path';
+import { PROMPT_AUTOMATIONS_FEATURE } from './prompt-types.js';
 import { stateFileProblem } from './state-file-rule.js';
 import { AUTOMATIONS_FEATURE, type AutomationBundle, type AutomationRunResult } from './types.js';
 
@@ -12,6 +13,11 @@ export { stateFileProblem };
 /** Nothing of automations runs, and `deploy` builds nothing for them, unless the host lists this (host-options.ts). */
 export function automationsListed(lists: readonly string[] | null | undefined): boolean {
   return lists?.includes(AUTOMATIONS_FEATURE) === true;
+}
+
+/** Prompt automations share the claims, so they need command automations listed too. */
+export function promptAutomationsListed(lists: readonly string[] | null | undefined): boolean {
+  return automationsListed(lists) && lists!.includes(PROMPT_AUTOMATIONS_FEATURE);
 }
 
 /** Per attempt, at most (the design's limit for a cloud automation). */

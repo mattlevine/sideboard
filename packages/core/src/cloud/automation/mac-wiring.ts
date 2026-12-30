@@ -9,12 +9,12 @@ import type { CloudClient } from '../client/cloud-client.js';
 import { leadLink } from '../lead/mac-lead-wiring.js';
 import { macCloudDir, readMacCloudState } from '../mac-state.js';
 import { MacAutomationBeat } from './mac-beat.js';
-import { AUTOMATIONS_FEATURE, type AutomationGrant } from './types.js';
+import { AUTOMATIONS_FEATURE, type ClaimedAutomation } from './types.js';
 import { parseAutomationReply } from './wire.js';
 
 export type CloudAutomationSource = {
   /** The automations that are ready to run in the cloud, and only those. */
-  list(): AutomationGrant[];
+  list(): ClaimedAutomation[];
 };
 
 let source: CloudAutomationSource | null = null;

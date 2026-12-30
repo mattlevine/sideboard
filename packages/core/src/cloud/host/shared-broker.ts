@@ -14,6 +14,7 @@ import { CloudVaultBackend } from './mcp-vault.js';
 import { McpWriteGate, MCP_WRITE_ASK_MS, type GateOutcome } from './mcp-write-gate.js';
 import { MCP_ID, type CloudMcpBroker, type McpLaunch as BrokerLaunch } from './mcp-broker.js';
 import { MCP_HOSTNAME } from '../workspace/wire.js';
+import { takeoverLimits } from './machine-registry.js';
 
 /**
  * The shared MCP broker on the cloud host (docs/system/self-hosted-cloud.md
@@ -275,7 +276,7 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
 
   /** The cloud took this launch's workspace over from a silent Mac. Read from the row each time. */
   private takenOver(launch: McpLaunch): boolean {
-    return Boolean(launch.workspace) && this.host.machines.byWorkspace(launch.workspace!)?.takenOver === true;
+    return Boolean(launch.workspace) && takeoverLimits(this.host.machines.byWorkspace(launch.workspace!));
   }
 
   strict(launch: McpLaunch): boolean {

@@ -39,6 +39,7 @@ export function mergedRows(journal: Record<string, CloudRow>, registry: Workspac
     if (reg.branch) row.branch = reg.branch;
     if (reg.harness) row.harness = reg.harness;
     if (reg.kind) row.kind = reg.kind;
+    if (reg.promptAutomation) row.promptAutomation = reg.promptAutomation.id;
     if (reg.askedBy) row.startedBy = reg.askedBy;
     row.machine = reg.state;
     if (reg.forMac) row.forMac = true;

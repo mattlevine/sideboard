@@ -100,7 +100,7 @@ export async function adoptCloudWorkspaces(client: CloudClient, failed: Map<stri
     .flatMap((row) => chatsOf(row).filter((c) => !c.archived && !linked.has(`${row.workspaceId}/${c.chatId}`) && !readThread(c.chatId)).map((chat) => ({ row, chat })))
     .filter(({ row, chat }) => Date.now() - (failed.get(`${row.workspaceId}/${chat.chatId}`) ?? 0) >= RETRY_MS);
   if (wanted.length === 0) return;
-  const projects = wanted.some(({ row }) => !row.kind) ? await deps.projects() : [];
+  const projects = wanted.some(({ row }) => row.kind !== 'orchestration') ? await deps.projects() : [];
   /** The chat that holds each workspace's worktree here. */
   const holder = new Map(links.filter(([id]) => (readThread(id)?.status ?? 'archived') !== 'archived').map(([id, l]) => [l.workspaceId, id]));
   for (const { row, chat } of wanted) {

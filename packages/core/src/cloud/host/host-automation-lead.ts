@@ -10,7 +10,7 @@
 import { randomBytes } from 'node:crypto';
 import { computeNextRunAt, parseDurationMs, type ScheduleWhen } from '../../store/schedule-when.js';
 import { hasZone } from '../automation/schedule-zone.js';
-import type { AutomationGrant, AutomationOccurrence, AutomationRunResult } from '../automation/types.js';
+import type { AutomationOccurrence, AutomationRunResult, ClaimedAutomation } from '../automation/types.js';
 import {
   AUTOMATION_TIMES,
   parseAutomationBeat,
@@ -81,7 +81,7 @@ export type AutomationOutcome = {
 
 export type HostAutomationOptions = {
   /** The automations that are ready to run here, and only those (not paused ones). */
-  grants: () => AutomationGrant[];
+  grants: () => ClaimedAutomation[];
   load: () => AutomationClaimsFile | null;
   save: (file: AutomationClaimsFile) => void;
   run: (occurrence: AutomationOccurrence) => Promise<AutomationRunResult>;
@@ -148,7 +148,7 @@ export class HostAutomationLead {
         tracked.owed = held.due;
         return answer(false, 'taken');
       }
-      Object.assign(held, { run: command.run, seq: command.seq, askedAt: now, until: now + this.times.runLimitMs });
+      Object.assign(held, { run: command.run, seq: command.seq, askedAt: now, until: now + this.runLimit(grants.get(command.id)) });
       return answer(true);
     }
     if (held?.run === command.run) return answer(true);
@@ -157,7 +157,7 @@ export class HostAutomationLead {
     // Removed since: this host will not fire it.
     if (!grant) return answer(true);
     if (command.due !== null && (tracked.due === null || command.due < tracked.due)) return answer(false, 'taken');
-    tracked.claim = { run: command.run, by: 'mac', due: command.due, at: now, until: now + this.times.runLimitMs, boot: command.boot, seq: command.seq, listed: false };
+    tracked.claim = { run: command.run, by: 'mac', due: command.due, at: now, until: now + this.runLimit(grant), boot: command.boot, seq: command.seq, listed: false };
     // A newer occurrence covers one still owed: what was missed fires once.
     if (command.due !== null) delete tracked.owed;
     this.advance(tracked, grant, command.due, now);
@@ -264,7 +264,7 @@ export class HostAutomationLead {
   }
 
   /** The cloud's to fire, and it cannot know the Mac did not: recorded as never run, and the person told. */
-  private skip(id: string, tracked: Tracked, grants: Map<string, AutomationGrant>): void {
+  private skip(id: string, tracked: Tracked, grants: Map<string, ClaimedAutomation>): void {
     const due = tracked.due!;
     delete tracked.unsure;
     this.advance(tracked, grants.get(id)!, due, this.opts.now());
@@ -272,11 +272,11 @@ export class HostAutomationLead {
     this.record({ id, run: `cloud-${randomBytes(12).toString('hex')}`, due, by: 'cloud', outcome: 'unknown', alert: true, missedByMac: false, reason: UNSURE });
   }
 
-  private take(id: string, due: number, missed: boolean, owed: boolean, grants: Map<string, AutomationGrant>): () => void {
+  private take(id: string, due: number, missed: boolean, owed: boolean, grants: Map<string, ClaimedAutomation>): () => void {
     const tracked = this.file.automations[id]!;
     const now = this.opts.now();
     const run = `cloud-${randomBytes(12).toString('hex')}`;
-    tracked.claim = { run, by: 'cloud', due, at: now, until: now + this.times.runLimitMs, ...(missed ? { missed: true } : {}) };
+    tracked.claim = { run, by: 'cloud', due, at: now, until: now + this.runLimit(grants.get(id)), ...(missed ? { missed: true } : {}) };
     delete tracked.owed;
     // An owed one moved the schedule on when the Mac was granted it.
     if (!owed) this.advance(tracked, grants.get(id)!, due, now);
@@ -310,14 +310,14 @@ export class HostAutomationLead {
   }
 
   /** The run limit: recorded failed, and the next occurrence is free. */
-  private expire(id: string, tracked: Tracked, grants: Map<string, AutomationGrant>): void {
+  private expire(id: string, tracked: Tracked, grants: Map<string, ClaimedAutomation>): void {
     if (tracked.claim && this.opts.now() >= tracked.claim.until) {
       this.opts.audit('automation-run-limit', { automation: id });
       this.end(id, tracked, 'failed', grants, undefined, 'it was not done within its time limit');
     }
   }
 
-  private end(id: string, tracked: Tracked, outcome: AutomationRunEnd, grants: Map<string, AutomationGrant>, result?: AutomationRunResult, reason?: string): void {
+  private end(id: string, tracked: Tracked, outcome: AutomationRunEnd, grants: Map<string, ClaimedAutomation>, result?: AutomationRunResult, reason?: string): void {
     const claim = tracked.claim!;
     delete tracked.claim;
     tracked.freed = this.opts.now();
@@ -340,7 +340,7 @@ export class HostAutomationLead {
   }
 
   /** A run the Mac lists: its claim, or one for it if the occurrence is still free. */
-  private report(boot: string, seq: number, report: AutomationRunReport, grants: Map<string, AutomationGrant>): void {
+  private report(boot: string, seq: number, report: AutomationRunReport, grants: Map<string, ClaimedAutomation>): void {
     const tracked = this.file.automations[report.id];
     if (!tracked) return;
     const claim = tracked.claim;
@@ -364,13 +364,18 @@ export class HostAutomationLead {
       took = tracked.owed;
       delete tracked.owed;
     }
-    const until = startedAt + this.times.runLimitMs;
+    const until = startedAt + this.runLimit(grant);
     if (!claim && !report.end && until > now) {
       tracked.claim = { run: report.run, by: 'mac', due: took, at: startedAt, until, boot, seq, listed: true };
     } else if (report.end) {
       const alert = report.end === 'unknown' && !grant.safeToRunTwice;
       this.record({ id: report.id, run: report.run, due: took ?? report.due, by: 'mac', outcome: alert ? 'failed' : report.end, alert, missedByMac: false });
     }
+  }
+
+  /** A prompt's run has longer than a command's. */
+  private runLimit(automation: ClaimedAutomation | undefined): number {
+    return automation?.runLimitMs ?? this.times.runLimitMs;
   }
 
   /** How early a run may have been and still be the occurrence: the Mac's own reckoning is not the host's. */
@@ -380,7 +385,7 @@ export class HostAutomationLead {
   }
 
   /** Move the schedule past the occurrence a claim took; `due` null is Run now. */
-  private advance(tracked: Tracked, grant: AutomationGrant, due: number | null, at: number): void {
+  private advance(tracked: Tracked, grant: ClaimedAutomation, due: number | null, at: number): void {
     const when = grant.when;
     if (when.kind === 'once') {
       tracked.due = null;
@@ -418,8 +423,8 @@ export class HostAutomationLead {
   }
 
   /** The records matched to the grants as they are now. */
-  private sync(): Map<string, AutomationGrant> {
-    let list: AutomationGrant[];
+  private sync(): Map<string, ClaimedAutomation> {
+    let list: ClaimedAutomation[];
     try {
       list = this.opts.grants();
       this.unreadable = false;
@@ -442,14 +447,14 @@ export class HostAutomationLead {
   }
 
   /** A clock time means the Mac's zone: one that names none is never computed here. */
-  private zoned(grant: AutomationGrant): boolean {
+  private zoned(grant: ClaimedAutomation): boolean {
     if (hasZone(grant.when)) return true;
     if (!this.noZone.has(grant.id)) this.opts.audit('automation-no-time-zone', { automation: grant.id });
     this.noZone.add(grant.id);
     return false;
   }
 
-  private view(grants: Map<string, AutomationGrant>, reports: readonly AutomationRunReport[]): AutomationReply {
+  private view(grants: Map<string, ClaimedAutomation>, reports: readonly AutomationRunReport[]): AutomationReply {
     const now = this.opts.now();
     const automations = Object.entries(this.file.automations).flatMap(([id, t]) =>
       grants.has(id) || this.unreadable ? [{ id, due: t.due, in: t.due === null ? null : t.due - now, holder: t.claim?.by ?? null }] : [],
