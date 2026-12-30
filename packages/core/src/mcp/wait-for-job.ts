@@ -59,6 +59,8 @@ export type WaitForJobResult = {
   phase?: string;
   lineCount?: number;
   delta: string;
+  /** Held waits only: the lines the hold read before `delta`. Never stored in a transcript. */
+  earlier?: string;
   progress: string;
   hint?: string;
   stopped?: boolean;
@@ -278,11 +280,14 @@ function readLogLines(file: string): string[] {
   return lines;
 }
 
-function takeDelta(logFile: string, cursorFile: string): { delta: string; nextCursor: number } {
+/** The log lines a result's `delta` was cut from: uncapped, a lone blank line included. */
+export const jobLinesRead = new WeakMap<object, string[]>();
+
+function takeDelta(logFile: string, cursorFile: string): { read: string[]; nextCursor: number } {
   const lines = readLogLines(logFile);
   const cursor = readIntFile(cursorFile) ?? 0;
   const start = Math.min(Math.max(0, cursor), lines.length);
-  return { delta: capJobLogDelta(lines.slice(start).join('\n')), nextCursor: lines.length };
+  return { read: lines.slice(start), nextCursor: lines.length };
 }
 
 function snapshotJob(dir: string): {
@@ -315,7 +320,7 @@ function toResult(
     (!snap.running && snap.exitCode != null && snap.exitCode !== 0);
   const ok = !snap.running && snap.exitCode === 0;
   const stillRunning = snap.running && !ok;
-  const { delta, nextCursor } = takeDelta(snap.log, snap.cursor);
+  const { read, nextCursor } = takeDelta(snap.log, snap.cursor);
   try {
     mkdirSync(dirname(snap.cursor), { recursive: true });
     writeFileSync(snap.cursor, `${nextCursor}\n`);
@@ -324,7 +329,7 @@ function toResult(
   }
   const status = ok ? 'ok' : failed && !stillRunning ? 'failed' : stillRunning ? 'running' : 'idle';
   const progress = extra?.progress ?? snap.progress;
-  return {
+  const result: WaitForJobResult = {
     stillRunning,
     ok,
     failed: Boolean(failed && !stillRunning && !ok),
@@ -333,10 +338,12 @@ function toResult(
     pid: snap.pid,
     exitCode: snap.exitCode ?? undefined,
     phase: lastProgressLine(progress),
-    delta,
+    delta: capJobLogDelta(read.join('\n')),
     progress,
     hint: stillRunning ? MCP_WAIT_JOB_STILL_RUNNING_HINT : undefined,
   };
+  jobLinesRead.set(result, read);
+  return result;
 }
 
 async function sleepMs(ms: number): Promise<void> {

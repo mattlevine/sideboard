@@ -60,6 +60,34 @@ describe('createPilotRpcExecutors guards', () => {
     }
   });
 
+  it('wait_for_job asks for one slice while a late reply is owed, so its lines stay in order', async () => {
+    const asked: unknown[] = [];
+    const rpc = await start({
+      'job.wait': async (params) => {
+        const { id, catchUp } = params as { id: string; catchUp?: boolean };
+        asked.push(catchUp);
+        const call = asked.length;
+        if (call === 1) {
+          await new Promise((resolve) => setTimeout(resolve, 150));
+          return { stillRunning: true, status: 'running', id, earlier: 'a', delta: 'b' };
+        }
+        return { stillRunning: true, status: 'running', id, delta: call === 2 ? 'c' : 'd' };
+      },
+    });
+    const exec = createPilotRpcExecutors({ cwd: '/work', rpc, holdGuardMs: 50 });
+    try {
+      await exec.wait_for_job({ id: 'pack' });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const second = JSON.parse(await exec.wait_for_job({ id: 'pack' }));
+      expect(second).toMatchObject({ earlier: 'a', delta: 'b\nc' });
+      expect(Object.keys(second).indexOf('earlier')).toBe(Object.keys(second).indexOf('delta') - 1);
+      await exec.wait_for_job({ id: 'pack' });
+      expect(asked).toEqual([undefined, true, undefined]);
+    } finally {
+      exec.close();
+    }
+  });
+
   it('wait_for_turn returns stillRunning when the reply misses the guard', async () => {
     const rpc = await start({
       'turn.wait': () => new Promise((resolve) => release.push(() => resolve({}))),

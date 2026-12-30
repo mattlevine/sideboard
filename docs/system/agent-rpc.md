@@ -78,6 +78,21 @@ every `runtime.progress` slice also bumps that guard via
 so the log pane updates during the hold. MCP `wait_for_job` / `wait_for_turn`
 stay 45s for unmigrated harnesses.
 
+Each slice of a held `job.wait` moves the job's log cursor, so the reply carries
+all of it: `delta` and `progress` are the last slice's, and `earlier` is what the
+slices before it read, capped like any job delta (omitted lines are counted over
+the whole hold). The log pane does not read `earlier`, and the stored transcript
+drops it (`splitJobEarlier`), so what the pane reads is unchanged. A Cursor
+agent's reply goes through the same clipper as the transcript and keeps it: the
+rest is clipped as if the field were not there. Only a held wait's whole reply
+(`stillRunning`, `ok`, `failed`, `status`, `id`, `delta`) may carry `earlier`,
+and the clipper bounds it. It sits before `delta`, the order the job printed.
+
+Lines from a late slice or a late reply are still owed to the agent, and go at
+the head of the next reply's `delta`. That wait reads one slice and returns, so
+no `earlier` is read ahead of older lines (`LateJobDeltas.owes`; the executors
+send `catchUp` while a late reply is owed).
+
 A model often puts several `wait_for_job` calls for one job in one reply.
 Claude runs tools one at a time unless they are read-only, so the Claude SDK
 `wait_for_job` sets `readOnlyHint` (MCP `wait_for_job` and `wait_for_turn`
