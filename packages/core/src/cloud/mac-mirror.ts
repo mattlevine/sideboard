@@ -9,7 +9,7 @@ import { normalizeWorktreePath } from '../git/worktree-labels.js';
 import { workspaceRowLabel } from '../git/worktree-labels.js';
 import { isGlobalRepoPath } from '../store/global-workspace.js';
 import type { Thread } from '../types/thread.js';
-import { chatConnectionTokens } from './connection-tokens.js';
+import { CONNECTIONS_UNREADABLE, withheldConnectionTokens } from './connection-tokens.js';
 import { maskSecrets } from './github/credentials.js';
 import { listMac, listProjectId, listProjectName, listWorkspaceId } from './list-ids.js';
 import { MacMirrorEnv, writeEnvSent, type EnvTarget } from './mac-mirror-env.js';
@@ -258,7 +258,10 @@ export class MacMirror {
       this.progress = { chats: 0, syncedAt: null, error: null };
       return;
     }
-    this.tokens = chatConnectionTokens(dir);
+    // Nothing goes that cannot be checked for a connected token (§28).
+    const tokens = withheldConnectionTokens(dir);
+    if (!tokens) throw new Error(CONNECTIONS_UNREADABLE);
+    this.tokens = tokens;
     const chosen = JSON.stringify(settings);
     // Before every send, each chunk included: Keep, Stop and another host end the pass at once.
     this.check = () => {
@@ -337,7 +340,7 @@ export class MacMirror {
           if (path) checkouts.push({ id, path });
           // Its own checkout: a linked worktree is one, the project's main checkout is not.
           const own = path && normalizeWorktreePath(path) !== normalizeWorktreePath(repoPath) ? path : null;
-          targets.push({ workspaceId: id, project: listProjectName(repoPath), title, checkout: own, signature: group.map((t) => `${t.updatedAt}|${t.status}`).join() });
+          targets.push({ workspaceId: id, project: listProjectName(repoPath), title, checkout: own, signature: group.map((t) => `${t.updatedAt}|${t.status}`).join(), ...(own && this.opts.source.held?.(own) ? { held: true } : {}) });
           const cloudRuns = group.filter((t) => t.agent === 'claude' || t.agent === 'codex');
           const running = cloudRuns.some((t) => t.status === 'running');
           if (running && own) copied.unshift({ workspaceId: id, checkout: own });

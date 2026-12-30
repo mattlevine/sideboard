@@ -21,6 +21,8 @@ export interface SettingsSecretVault {
   abletimeRefreshToken?: string;
   vercelToken?: string;
   supabaseAccessToken?: string;
+  /** Vercel and Supabase tokens since replaced or disconnected: a copied chat still stars them. */
+  retiredConnectionTokens?: string[];
   environment?: Record<string, string>;
 }
 
@@ -115,6 +117,10 @@ function normalizeVault(raw: SettingsSecretVault): SettingsSecretVault {
   }
   if (typeof raw.supabaseAccessToken === 'string' && raw.supabaseAccessToken.trim()) {
     out.supabaseAccessToken = raw.supabaseAccessToken.trim();
+  }
+  if (Array.isArray(raw.retiredConnectionTokens)) {
+    const retired = [...new Set(raw.retiredConnectionTokens.filter((t): t is string => typeof t === 'string' && Boolean(t.trim())))];
+    if (retired.length) out.retiredConnectionTokens = retired;
   }
   if (raw.environment && typeof raw.environment === 'object') {
     const environment: Record<string, string> = {};

@@ -1,4 +1,4 @@
-import { onOptionalServicesChanged, OPTIONAL_SERVICE_IDS, type OptionalServiceId } from '../integrations/optional-services.js';
+import { onOptionalServicesChanged, OPTIONAL_SERVICE_IDS, optionalServiceSpec, type OptionalServiceId } from '../integrations/optional-services.js';
 import { readConnectorCloudChoices, updateConnectorCloudChoices } from '../store/connector-cloud-choices.js';
 import { envRevision, stampEnvRevisions } from '../store/env-revisions.js';
 import { toggled } from '../store/mcp-cloud-choices.js';
@@ -35,8 +35,14 @@ import { cloudHostApproved, cloudHostDeployed, readMacCloudState, updateMacCloud
 
 /** What a connection's card says: the states of an MCP server's row that apply to a token. */
 export type ConnectionShare = Pick<McpShare, 'state' | 'reason' | 'fixed'>;
-/** `rows`: connected services, empty unless the host takes connections. `notice`: not yet told they are shared. */
-export type ConnectionShareView = { rows: Partial<Record<OptionalServiceId, ConnectionShare>>; notice: boolean };
+/**
+ * `listed`: the host takes connections. `rows`: connected services, empty unless
+ * it does. `notice`: not yet told they are shared, under `title`.
+ */
+export type ConnectionShareView = { listed: boolean; rows: Partial<Record<OptionalServiceId, ConnectionShare>>; notice: boolean; title: string };
+
+const noticeTitle = (ids: OptionalServiceId[]): string =>
+  `Your ${ids.map((id) => optionalServiceSpec(id).label).join(' and ')} ${ids.length === 1 ? 'connection' : 'connections'} will be shared with your cloud`;
 
 export const CONNECTION_HELD = 'Waiting for Got it in Needs you.';
 export const CONNECTION_REMOVED = 'You removed it from your cloud.';
@@ -92,11 +98,11 @@ export function noteConnectionRemovals(client: CloudClient, dir: string): void {
 }
 
 /** Why what the host holds must go; null when it may stay. */
-function unshareReason(service: OptionalServiceId, tokens: ConnectionTokens, choices: { macOnly: string[]; removed: string[] }): UnshareReason | null {
-  if (choices.removed.includes(service)) return 'removed-by-person';
+function unshareReason(service: OptionalServiceId, tokens: ConnectionTokens, choices: { macOnly: string[]; removed: string[] } | null): UnshareReason | null {
+  if (choices?.removed.includes(service)) return 'removed-by-person';
   const token = tokens[service];
   if (!token) return 'removed';
-  if (choices.macOnly.includes(service)) return 'mac-only';
+  if (choices?.macOnly.includes(service)) return 'mac-only';
   return connectionCannotMove(token) ? 'cannot-move' : null;
 }
 
@@ -104,11 +110,12 @@ function unshareReason(service: OptionalServiceId, tokens: ConnectionTokens, cho
 export async function unshareStaleConnections(client: CloudClient | null, dir: string): Promise<void> {
   // No host key yet: nothing was ever sent, and nothing can be signed.
   if (!client || !(client.hostKey ?? client.state.pinnedHostKey)) return;
-  // Settings or choices that cannot be read say nothing: not a Disconnect.
+  // Settings that cannot be read say nothing: not a Disconnect.
   const tokens = readConnectionTokens();
-  if (!tokens || !readConnectorCloudChoices()) return;
+  if (!tokens) return;
   noteConnectionRemovals(client, dir);
-  const choices = readConnectorCloudChoices()!;
+  // Unreadable choices share nothing new; a Disconnect is taken back whatever they say.
+  const choices = readConnectorCloudChoices();
   const pushed = readPushed(dir);
   const sending = client.state.ops.flatMap((o) => (o.op.kind === 'push' ? ((o.op.payload.refs ?? []) as SecretRef[]).map((r) => r.itemId) : []));
   for (const id of new Set([...Object.keys(pushed), ...sending].filter(isConnectionItem))) {
@@ -152,28 +159,32 @@ export class MacConnectionShare {
     noteConnectionsListed(lists.includes(CONNECTIONS_FEATURE), this.ctx.dir());
   }
 
-  /** Approve's sheet said what is shared, so no notice follows. Only where the host takes connections. */
+  /**
+   * Approve's sheet listed what is shared, so no notice follows. With nothing
+   * connected it said nothing: the first connection then waits for Got it.
+   */
   approved(): void {
-    if (connectionsListed(this.ctx.dir())) ackConnectionsNotice(this.ctx.dir());
+    if (connectionsListed(this.ctx.dir()) && Object.keys(readConnectionTokens() ?? {}).length) ackConnectionsNotice(this.ctx.dir());
   }
 
   view(): ConnectionShareView {
     const dir = this.ctx.dir();
-    if (!cloudHostDeployed(dir) || !connectionsListed(dir)) return { rows: {}, notice: false };
+    if (!cloudHostDeployed(dir) || !connectionsListed(dir)) return { listed: false, rows: {}, notice: false, title: '' };
     const tokens = readConnectionTokens() ?? {};
     const pushed = readPushed(dir);
     const removed = revokedPushes(this.ctx.client(), pushed);
     const rows: ConnectionShareView['rows'] = {};
-    let shareable = false;
+    const shareable: OptionalServiceId[] = [];
     for (const id of OPTIONAL_SERVICE_IDS) {
       const token = tokens[id];
       if (!token) continue;
       const row = this.rowOf(id, token, pushed[connectionItemId(id)], removed.has(connectionItemId(id)));
       rows[id] = row;
-      shareable ||= row.state === 'shared' || row.state === 'pending';
+      if (row.state === 'shared' || row.state === 'pending') shareable.push(id);
     }
     const told = Boolean(readMacCloudState(dir).stack?.connectionsNoticeAt);
-    return { rows, notice: cloudHostApproved(dir) && !told && shareable };
+    const notice = cloudHostApproved(dir) && !told && shareable.length > 0;
+    return { listed: true, rows, notice, title: notice ? noticeTitle(shareable) : '' };
   }
 
   private rowOf(id: OptionalServiceId, token: string, entry: PushedEntry | undefined, removedHere: boolean): ConnectionShare {
@@ -241,7 +252,8 @@ export class MacConnectionShare {
   /** Settings → Cloud on this Mac removed an item: a connection stays out until Share. */
   removedByPerson(itemId: string): void {
     const service = connectionServiceOf(itemId);
-    if (service) updateConnectorCloudChoices((c) => ({ ...c, removed: toggled(c.removed, [service], true) }));
+    // A file that cannot be read shares nothing, and must not stop the Remove: the log holds it for later.
+    if (service && readConnectorCloudChoices()) updateConnectorCloudChoices((c) => ({ ...c, removed: toggled(c.removed, [service], true) }));
   }
 }
 

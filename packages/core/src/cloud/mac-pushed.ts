@@ -102,6 +102,7 @@ export class MacPushes {
   /** References to the marked items whose local revision changed since their last push. */
   refs(ids: string[], pushed: Pushed): SecretRef[] {
     const env = loadAppSettings().environment;
+    const checkable = withheldConnectionTokens(this.ctx.dir()) !== null; // §28
     const out: SecretRef[] = [];
     for (const id of ids.filter(isConnectionItem)) {
       // One this Mac unshared is new to the host again, whatever its revision.
@@ -121,7 +122,7 @@ export class MacPushes {
         else if (ref) out.push(ref);
         continue;
       }
-      if (!env[c.key] || c.leftOut) continue; // a GitHub, Fly or Sprites token is never sent, nor a shared connection's
+      if (!checkable || !env[c.key] || c.leftOut) continue; // a GitHub, Fly or Sprites token is never sent, nor a shared connection's
       if (!envRevision(c.key)) stampEnvRevisions([c.key]);
       const revision = envRevision(c.key)!;
       if (pushed[c.id]?.revision === revision) continue;
@@ -308,8 +309,9 @@ export class MacSecretSource implements SecretSource {
     const c = this.ctx.candidates().find((x) => x.id === ref.itemId);
     const value = c ? loadAppSettings().environment[c.key] : undefined;
     if (!c || !value || envRevision(c.key) !== ref.localRevision || isWithheldFromCloud(c.key, value)) return null;
-    // Queued before its connection was shared: the cloud host gets the token once, as the connection.
-    if (withheldConnectionTokens(this.ctx.dir()).some((token) => value.includes(token))) return null;
+    // Queued before the host took connections, or before this token was one: it goes as its connection or not at all.
+    const tokens = withheldConnectionTokens(this.ctx.dir());
+    if (!tokens || tokens.some((token) => value.includes(token))) return null;
     const prior = this.pushes.pushed()[c.id];
     // Shared with this Mac unless the person marked it cloud-only (S1 marked every key cloud-only; S2 asks).
     const cloudOnly = this.pushes.isCloudOnly(c.id);

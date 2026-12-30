@@ -20,7 +20,7 @@ import type { Pushed } from './mac-pushed.js';
  * An MCP server is never marked: its credentials stay on the cloud host.
  */
 // connector: a Sprites Connector key (§21.23). leftOut: never sent as this key; a GitHub, Fly or Sprites token
-// (§2.5, S4), or with `connection` a shared Vercel or Supabase token, which goes as its connection (§28).
+// (§2.5, S4), or with `connection` a connected Vercel or Supabase token, which goes only as its connection (§28).
 export type CloudCandidate = { id: string; key: string; project: string; pushed: boolean; cloudOnly: boolean; kind?: 'env' | 'mcp'; signIn?: boolean; connector?: boolean; leftOut?: boolean; connection?: boolean };
 
 /** The chosen ids that can go, and those left out: refused one by one, and by name with their reason in the note. */
@@ -38,7 +38,7 @@ export function splitLeftOut(all: CloudCandidate[], ids: string[]): { rest: stri
 export function cloudCandidates(dir: string): CloudCandidate[] {
   const pushed = (readMacCloudState(dir).stack?.pushed ?? {}) as Pushed;
   const values = loadAppSettings().environment;
-  const tokens = withheldConnectionTokens(dir);
+  const tokens = withheldConnectionTokens(dir) ?? []; // unreadable: nothing is sent (mac-pushed.ts)
   const env = listEnvKeys()
     .filter((k) => !k.ambiguous && !k.orphaned)
     .map((k): CloudCandidate => {

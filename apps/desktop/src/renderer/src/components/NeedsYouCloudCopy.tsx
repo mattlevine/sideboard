@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { CloudMirrorChange, CloudMirrorView, MacCloudStatus } from '@sideboard-ai/core';
-import { idleNotice, MIRROR_NOTICE, mirrorProjectsText } from './CloudMirror';
+import { idleNotice, mirrorNotice, mirrorProjectsText } from './CloudMirror';
 
 /**
  * Three cards about copying to the cloud (docs/system/self-hosted-cloud.md
@@ -64,7 +64,7 @@ export function NeedsYouCloudCopy({ status }: { status: MacCloudStatus | null })
               ? 'When this Mac sleeps or goes offline, your cloud continues only what is copied to it, and nothing is copied yet.'
               : 'You confirmed your orchestrator’s card. To stop, press Stop and delete the copy here or in Settings → Cloud → Your chats in your cloud, or ask your orchestrator.'}
           </div>
-          <div className="settings-hint">{MIRROR_NOTICE}</div>
+          <div className="settings-hint">{mirrorNotice(status?.connections?.listed === true)}</div>
           {ask ? <div className="settings-hint">{idleNotice(false)}</div> : null}
           <div className="settings-hint">
             {mirrorProjectsText(view)} To leave a project out, use Settings → Cloud → Your chats in your cloud{ask ? ' first' : ''}.

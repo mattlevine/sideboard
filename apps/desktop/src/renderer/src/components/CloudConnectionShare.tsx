@@ -12,9 +12,9 @@ import '../styles/connectors.css';
  */
 
 export const CONNECTIONS_SHARED =
-  'Connections are shared with your cloud, including ones you connect later. Your cloud host holds the token and does not give it to a workspace, and copies of it in env files and Settings → Environment are left out. Check This Mac only to keep one here.';
+  'Connections are shared with your cloud, including ones you connect later. Your cloud host holds the token and does not give it to a workspace. No other copy of it is sent: it is left out of env files and Settings → Environment, and starred out of copied chats. Check This Mac only to keep one here.';
 
-const HELD_UNTIL_GOT_IT = 'Connections you already had are not sent until you press Got it.';
+const HELD_UNTIL_GOT_IT = 'Connections waiting here are not sent until you press Got it.';
 
 /** `sheet`: before approval there is nothing to report yet, only the switch and why one cannot move. */
 export function CloudConnectionLine({ service, share, sheet }: { service: OptionalServiceId; share: McpShare | undefined; sheet?: boolean }) {
@@ -74,15 +74,12 @@ export function CloudConnectionApprovalList({ status }: { status: MacCloudStatus
 /** Needs you: the one-time notice on a host approved before connections were shared. */
 export function NeedsYouCloudConnections({ status }: { status: MacCloudStatus | null }) {
   if (!status?.connections?.notice || status.view.kind === 'approve') return null;
-  const names = connections(status).map((s) => s.label);
   return (
     <section className="needs-you-connectors" aria-label="Connections in your cloud">
       <div className="connector-request cloud-approve">
         <div className="connector-request-text">
           <div>
-            <strong>
-              Your {names.join(' and ')} {names.length === 1 ? 'connection is' : 'connections are'} shared with your cloud
-            </strong>
+            <strong>{status.connections.title}</strong>
           </div>
           <div className="settings-hint">
             {CONNECTIONS_SHARED} {HELD_UNTIL_GOT_IT}

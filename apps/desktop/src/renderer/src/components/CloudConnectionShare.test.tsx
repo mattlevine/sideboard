@@ -6,6 +6,7 @@ import type { MacCloudStatus } from '@sideboard-ai/core';
 import { cloudHasRows } from '../lib/cloud-status';
 import { secretRowView } from './CloudAccessSettings';
 import { CloudConnectionApprovalList, CloudConnectionLine, NeedsYouCloudConnections } from './CloudConnectionShare';
+import { mirrorNotice } from './CloudMirror';
 
 // Connected tokens are shared with the cloud unless marked This Mac only (self-hosted-cloud.md §28).
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -62,9 +63,10 @@ describe('CloudConnectionLine', () => {
 
 describe('the notice and the approval sheet', () => {
   it('names what is shared and waits for Got it', () => {
-    const held = status({ rows: { vercel: { state: 'pending', reason: 'Waiting for Got it in Needs you.' } }, notice: true });
+    const title = 'Your Vercel connection will be shared with your cloud';
+    const held = status({ listed: true, rows: { vercel: { state: 'pending', reason: 'Waiting for Got it in Needs you.' } }, notice: true, title });
     render(createElement(NeedsYouCloudConnections, { status: held }));
-    expect(container.textContent).toContain('Your Vercel connection is shared with your cloud');
+    expect(container.textContent).toContain(title);
     expect(container.textContent).toContain('not sent until you press Got it');
     click('button.primary');
     expect(calls.ackCloudConnectionsNotice).toHaveBeenCalled();
@@ -73,13 +75,19 @@ describe('the notice and the approval sheet', () => {
 
   it('shows no notice once told, nor on the sheet, which lists the switches instead', () => {
     const rows = { vercel: { state: 'pending' as const }, supabase: { state: 'pending' as const } };
-    render(createElement(NeedsYouCloudConnections, { status: status({ rows, notice: false }) }));
+    render(createElement(NeedsYouCloudConnections, { status: status({ listed: true, rows, notice: false, title: '' }) }));
     expect(container.textContent).toBe('');
-    render(createElement(CloudConnectionApprovalList, { status: status({ rows, notice: false }, 'approve') }));
+    render(createElement(CloudConnectionApprovalList, { status: status({ listed: true, rows, notice: false, title: '' }, 'approve') }));
     expect(container.querySelectorAll('input')).toHaveLength(2);
     expect(container.textContent).not.toContain('Not sent');
-    render(createElement(CloudConnectionApprovalList, { status: status({ rows: {}, notice: false }, 'approve') }));
+    render(createElement(CloudConnectionApprovalList, { status: status({ listed: true, rows: {}, notice: false, title: '' }, 'approve') }));
     expect(container.textContent).toBe('');
+  });
+
+  it('says in the copy consent that connected tokens are starred and left out, only for a host that takes them', () => {
+    expect(mirrorNotice(false)).not.toContain('Vercel');
+    expect(mirrorNotice(true)).toContain('Vercel and Supabase tokens you have connected, are starred out');
+    expect(mirrorNotice(true)).toContain('connected Vercel and Supabase tokens, VPN configs and private keys are left out');
   });
 
   it('never offers to mark a connection cloud-only', () => {

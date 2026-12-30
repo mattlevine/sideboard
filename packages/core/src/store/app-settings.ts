@@ -1228,6 +1228,10 @@ function persistSplit(settings: AppSettings, loadedWithoutVault = false): void {
   }
   if (previous.remoteHostPrivateKey) vault.remoteHostPrivateKey = previous.remoteHostPrivateKey;
   if (previous.remotePhoneToken) vault.remotePhoneToken = previous.remotePhoneToken;
+  // Every path that replaces or drops a connected token comes through here (cloud/connection-tokens.ts).
+  const replaced = [previous.vercelToken, previous.supabaseAccessToken].filter((old): old is string => Boolean(old) && old !== vault.vercelToken && old !== vault.supabaseAccessToken);
+  const retired = [...(previous.retiredConnectionTokens ?? []), ...replaced];
+  if (retired.length) vault.retiredConnectionTokens = retired;
   writePrivateFile(appSettingsPath(), `${JSON.stringify({ ...settings, environment: {}, integrations }, null, 2)}\n`);
   saveSecretVault(vault);
 }

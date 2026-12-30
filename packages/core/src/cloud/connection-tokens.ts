@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { isOptionalServiceId, OPTIONAL_SERVICE_IDS, type OptionalServiceId } from '../integrations/optional-services.js';
 import { appSettingsPath, loadAppSettings } from '../store/app-settings.js';
 import { readConnectorCloudChoices } from '../store/connector-cloud-choices.js';
-import { secretVaultIssue } from '../store/secret-vault.js';
+import { loadSecretVault, secretVaultIssue } from '../store/secret-vault.js';
 import { connectionItemId } from './connection-item.js';
 import { carriesFlyToken, carriesGithubToken } from './github/credentials.js';
 import { readPushed } from './mac-pushed-state.js';
@@ -36,15 +36,24 @@ export function readConnectionTokens(): ConnectionTokens | null {
   }
 }
 
-/** Tokens connected at any time while this process ran. In memory only, never written. */
+/** Tokens this process has read, so a vault that stops reading does not unstar them. */
 const seen = new Set<string>();
+
+/** Tokens a Disconnect or a new one replaced, kept in the vault (app-settings.ts). */
+function retiredTokens(): string[] {
+  try {
+    return loadSecretVault().retiredConnectionTokens ?? [];
+  } catch {
+    return [];
+  }
+}
 
 /**
  * Every token that is or was connected. A chat or a file that holds one is
- * still starred after Disconnect or a new token, until the app restarts.
+ * still starred after Disconnect or a new token, and after a restart.
  */
 export function knownConnectionTokens(): string[] {
-  for (const token of Object.values(readConnectionTokens() ?? {})) if (token.length >= MIN_TOKEN) seen.add(token);
+  for (const token of [...Object.values(readConnectionTokens() ?? {}), ...retiredTokens()]) if (token.length >= MIN_TOKEN) seen.add(token);
   return [...seen];
 }
 
@@ -101,25 +110,17 @@ export function sharedConnectionToken(service: OptionalServiceId, dir: string, t
   return connectionHeld(service, dir) ? null : token;
 }
 
-/**
- * The token values to leave out of env files and Settings → Environment keys:
- * those of shared connections. With choices that cannot be read, every one,
- * since a This Mac only may be among them and nothing is shared then.
- */
-export function withheldConnectionTokens(dir: string): string[] {
-  if (!connectionsListed(dir)) return [];
-  if (!readConnectorCloudChoices()) return knownConnectionTokens();
-  const tokens = readConnectionTokens();
-  if (!tokens) return knownConnectionTokens();
-  return OPTIONAL_SERVICE_IDS.flatMap((id) => {
-    const token = sharedConnectionToken(id, dir, tokens);
-    return token && token.length >= MIN_TOKEN ? [token] : [];
-  });
-}
+/** What Settings and the mirror say while {@link withheldConnectionTokens} cannot answer. */
+export const CONNECTIONS_UNREADABLE = 'Sideboard cannot read your connections, so no chats, env files or Settings → Environment keys are sent';
 
 /**
- * The token values starred in what is copied of a chat: every connected one,
- * shared or not, once the host takes connections. A copy of a chat needs no
- * token, and this way This Mac only never sends one up in an old chat again.
+ * The token values no copy may carry, in an env file, a Settings → Environment
+ * key or a chat: every connected one, shared or not, once the host takes
+ * connections, so This Mac only, a removal or a Disconnect never sends one up
+ * another way. Null when they cannot be read: nothing can be checked, so
+ * nothing that would need it goes.
  */
-export const chatConnectionTokens = (dir: string): string[] => (connectionsListed(dir) ? knownConnectionTokens() : []);
+export function withheldConnectionTokens(dir: string): string[] | null {
+  if (!connectionsListed(dir)) return [];
+  return readConnectionTokens() ? knownConnectionTokens() : null;
+}
