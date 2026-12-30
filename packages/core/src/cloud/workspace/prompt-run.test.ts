@@ -170,6 +170,8 @@ describe('a run as it arrives', () => {
     expect(parsePromptRun({ ...run, text: '' })).toBeNull();
     expect(parsePromptRun({ ...run, run: undefined })).toBeNull();
     expect(parsePromptRun({ ...run, attachments: [{ id: 'a' }] })).toBeNull();
+    const notes = { id: 'a1', name: 'notes.md', kind: 'file', content: 'made up notes' };
+    expect(parsePromptRun({ ...run, attachments: [notes] })?.attachments).toEqual([notes]);
   });
 
   it('puts its attachments in the prompt by content, naming where each was on the Mac', () => {

@@ -1,6 +1,6 @@
 import { maskTokens } from '../github/credentials.js';
 import { normalizeThinkingEffort, type ThinkingEffort } from '../../types/thinking-effort.js';
-import { PROMPT_ATTACHMENT_CHARS_MAX, PROMPT_ATTACHMENTS_MAX, type PromptAttachment } from '../automation/prompt-types.js';
+import { PROMPT_ATTACHMENTS_MAX, type PromptAttachment } from '../automation/prompt-types.js';
 import { CANNOT_RUN_MAX_CHARS, PROMPT_RUN_PRINCIPAL, type PromptRunEnd, type PromptRunPayload } from './prompt-run-wire.js';
 import { hasNoCheckout, type WorkspaceBoot, type WorkspaceEvent } from './wire.js';
 import type { OpContext } from './workspace-ops.js';
@@ -26,15 +26,12 @@ export type SendExtras = Pick<QueuedRun, 'settings' | 'attachments'>;
 
 const TEXT_MAX = 100_000;
 
+/** Their size is bounded by the frame that carried them (host-link.ts) and by the spec the person signed. */
 function attachmentsOf(raw: unknown): PromptAttachment[] | null {
   if (raw === undefined) return [];
   if (!Array.isArray(raw) || raw.length > PROMPT_ATTACHMENTS_MAX) return null;
-  let size = 0;
-  for (const a of raw as Array<Partial<PromptAttachment> | null>) {
-    if (!a || typeof a.id !== 'string' || typeof a.name !== 'string' || typeof a.kind !== 'string' || typeof a.content !== 'string') return null;
-    size += a.content.length;
-  }
-  return size <= PROMPT_ATTACHMENT_CHARS_MAX ? (raw as PromptAttachment[]) : null;
+  const whole = (a: Partial<PromptAttachment> | null) => !!a && typeof a.id === 'string' && typeof a.name === 'string' && typeof a.kind === 'string' && typeof a.content === 'string';
+  return raw.every(whole) ? (raw as PromptAttachment[]) : null;
 }
 
 export function parsePromptRun(raw: Record<string, unknown>): PromptRunPayload | null {
