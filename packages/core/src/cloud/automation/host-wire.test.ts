@@ -33,7 +33,7 @@ afterEach(async () => {
 describe('F17: automations over the cloud channel', { timeout: 30_000 }, () => {
   it('lists the feature, as a release does, to an app that just connected', async () => {
     const { mac: client } = await approveAsOwner(stack);
-    expect(client.hostLists).toEqual(['automations', 'prompt-automations']);
+    expect(client.hostLists).toEqual(['automations']);
   });
 
   it('shows an app nothing on a host from before the feature', async () => {
@@ -65,7 +65,7 @@ describe('F17: automations over the cloud channel', { timeout: 30_000 }, () => {
     });
     await until(() => stack.host.relayMerged, 5000, 'host merged');
     const { mac: client } = await approveAsOwner(stack);
-    expect(client.hostLists).toEqual(['automations', 'prompt-automations']);
+    expect(client.hostLists).toEqual(['automations']);
 
     updateMacCloudState((s) => ({ ...s, ownerBound: { entryId: 'entry', relayAckAt: 1 } }), dir);
     setCloudAutomationSource({ list: () => grants });

@@ -17,7 +17,7 @@ import type { CloudStack } from './cloud-stack.js';
  * Machines API `files` carried (the pin, the machine token, workspace.json).
  * A volume is a directory kept across stops, as a Fly volume is.
  */
-export async function startPool(stack: CloudStack, opts: { limits?: Partial<PoolLimits>; harness?: HarnessCommand; spawner?: AgentSpawner; now?: () => number; boot?: boolean; gitBase?: string; handoffArgv?: string[]; handbackArgv?: string[]; /** With `boot: false`: stands in for a machine's workspace host. */ standIn?: { boot(machine: { id: string }, spec: WorkspaceMachineSpec, port: number): void; stop(machine: { id: string }): void } } = {}) {
+export async function startPool(stack: CloudStack, opts: { limits?: Partial<PoolLimits>; harness?: HarnessCommand; spawner?: AgentSpawner; now?: () => number; boot?: boolean; gitBase?: string; handoffArgv?: string[]; handbackArgv?: string[]; /** With `boot: false`: stands in for a machine's workspace host. */ standIn?: { boot(machine: { id: string }, spec: WorkspaceMachineSpec, port: number): void; stop(machine: { id: string }): void }; /** A restarted host's pool finds the machines its predecessor made. */ fly?: FakeFly } = {}) {
   const app = workspacesAppName('test');
   const root = mkdtempSync(join(tmpdir(), 'cloud-pool-'));
   const hosts = new Map<string, WorkspaceHost>();
@@ -25,7 +25,7 @@ export async function startPool(stack: CloudStack, opts: { limits?: Partial<Pool
   seedSignIn(stack.host);
   const workspaces = new HostWorkspaces(stack.host);
   const { port } = await stack.host.router.listen({ port: 0, host: '127.0.0.1' });
-  const fly = new FakeFly({
+  const fly = opts.fly ?? new FakeFly({
     now: opts.now,
     bootWorkspace: (_app, machine, spec: WorkspaceMachineSpec) => {
       if (opts.boot === false) return opts.standIn?.boot(machine, spec, port);
@@ -68,7 +68,7 @@ export async function startPool(stack: CloudStack, opts: { limits?: Partial<Pool
       hosts.delete(machine.id);
     },
   });
-  await fly.createApp({ name: app, org: 'sideboard-stack', network: 'test-cloud' });
+  if (!opts.fly) await fly.createApp({ name: app, org: 'sideboard-stack', network: 'test-cloud' });
   const limits: PoolLimits = { maxRunning: 3, maxMachines: 10, sizes: ['medium', 'large'], maxMachineHours: 300, maxCreatesPerHour: 6, ...opts.limits };
   const pool = new WorkspacePoolManager(
     stack.host,
@@ -82,6 +82,7 @@ export async function startPool(stack: CloudStack, opts: { limits?: Partial<Pool
   await pool.init();
   return {
     app,
+    port,
     fly,
     pool,
     workspaces,

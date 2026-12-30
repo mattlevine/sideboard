@@ -48,7 +48,7 @@ async function served(env: Record<string, string>): Promise<readonly string[] | 
 
 describe('serve --cloud: what the host lists', () => {
   it('lists automations on a host deployed with their template and token', async () => {
-    expect(await served({ ...sprites(automations), ...token })).toEqual(['automations', 'prompt-automations']);
+    expect(await served({ ...sprites(automations), ...token })).toEqual(['automations']);
   });
 
   it('lists nothing on a host deployed without what a run needs', async () => {

@@ -63,12 +63,15 @@ function promptSeam(host: CloudHost, options: AutomationPathOptions): HostPrompt
     list: () => store.list(),
     run: (occurrence, run) => runs.run(occurrence, run),
     resume: (occurrence, run) => runs.resume(occurrence, run),
+    finished: (occurrence, run) => runs.finished(occurrence, run),
     ended: (outcome) => {
+      // Asked first: the run is forgotten with its end.
+      const said = runs.saidByModel(outcome.run);
       runs.ended(outcome);
       // A lost run is told again until the alerts take it.
       tellOutcome(host, outcome);
       const spec = store.spec(outcome.id);
-      if (spec) onPromptRunEnded(host, spec, outcome);
+      if (spec) onPromptRunEnded(host, spec, outcome, said);
     },
     tick: () => runs.tick(),
   };

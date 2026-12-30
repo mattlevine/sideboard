@@ -27,8 +27,11 @@ type Floor = { at: number; removed: boolean };
 /** An approved prompt automation as the alerts watch it. */
 export type WatchedPrompt = { spec: PromptAutomationSpec; paused: boolean; phonePaused: boolean };
 
-/** What a firing needs to be followed after a restart. `workspaceId`: where it was sent, or was being sent. */
-export type PromptRunNote = { run: string; deadline: number; workspaceId: string | null };
+/**
+ * What a firing needs to be followed after a restart. `workspaceId`: where it was
+ * sent, or was being sent; `sentAs`: under which approval.
+ */
+export type PromptRunNote = { run: string; deadline: number; workspaceId: string | null; sentAs?: string };
 
 type Held = { record: HostPromptRecord; spec: PromptAutomationSpec | null };
 
@@ -76,6 +79,11 @@ export class HostPromptStore {
     return { record, spec: verifyPromptSpec(record.approval, owner) };
   }
 
+  /** A command grant held under this id: the schedule is a command automation now (the Mac removes one it no longer is). */
+  private superseded(id: string): boolean {
+    return automationStore(this.host).grant(id) !== null;
+  }
+
   private at(id: string): Held | null {
     if (this.host.locked) return null;
     const record = automationStore(this.host).note<HostPromptRecord>(this.noteName(id));
@@ -88,6 +96,7 @@ export class HostPromptStore {
     if (!attached) return ['your cloud host runs no cloud workspaces'];
     const harness = cloudHarnessRefusal(spec.agent, attached.pool.opts.enabledHarnesses);
     return [
+      ...(this.superseded(spec.id) ? ['it is a command automation now'] : []),
       ...(harness ? [harness] : []),
       ...(spec.chatId === null ? [] : ['continuing one chat does not work in your cloud yet']),
       ...(spec.when.kind === 'ticket-assigned' ? ['starting from an assigned ticket does not work in your cloud yet'] : []),
@@ -124,7 +133,7 @@ export class HostPromptStore {
   }
 
   holds(id: string): boolean {
-    return this.at(id) !== null;
+    return this.at(id) !== null && !this.superseded(id);
   }
 
   /** The approval held, whether or not it can run now. */

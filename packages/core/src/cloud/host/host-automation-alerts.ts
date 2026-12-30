@@ -261,7 +261,7 @@ class HostAlerts {
    * The cloud's record of a prompt run it made, after the claim's own report. One
    * that did not count is said at once: its chat has no alert of its own.
    */
-  onPromptRunEnded(spec: PromptAutomationSpec, outcome: AutomationOutcome): void {
+  onPromptRunEnded(spec: PromptAutomationSpec, outcome: AutomationOutcome, said = false): void {
     if (outcome.by !== 'cloud') return;
     const key = `${spec.id}:${outcome.due ?? outcome.run}`;
     this.update((index) => {
@@ -271,10 +271,15 @@ class HostAlerts {
       const why = ok ? null : outcome.alert ? 'Whether it ran is not known.' : (outcome.reason ?? 'It did not run.');
       const watch = (index.watch[spec.id] ??= { since: now });
       let alertId = index.alerts.find((a) => a.key === key)?.id ?? null;
-      if (why && !EXPECTED.has(why)) {
+      // The model's words (`said`) are not the host's: they say nothing of the kind, and are one reason however put.
+      if (why && (said || !EXPECTED.has(why))) {
         watch.problem = why;
-        if (NEEDS_PERSON.test(why)) this.stopped(index, spec, why, this.times.repeatMs);
-        else alertId ??= this.raise(index, { key, kind: 'alert', grant: spec, title: `${spec.name} did not run`, text: why });
+        if (!said && NEEDS_PERSON.test(why)) this.stopped(index, spec, why, this.times.repeatMs);
+        else {
+          // One alert for each reason, raised again daily while it goes on: a short schedule would fill the queue.
+          const reason = said ? 'said' : createHash('sha256').update(why).digest('hex').slice(0, 16);
+          alertId ??= this.raise(index, { key: `failed:${spec.id}:${reason}`, kind: 'alert', grant: spec, title: `${spec.name} did not run`, text: why, repeatMs: this.times.repeatMs });
+        }
       }
       index.runs.unshift({ run: key, automationId: spec.id, at: now, ok, quiet: ok, error: why, alertId, loud: 0, approved: promptSpecHash(spec) });
     });
@@ -455,8 +460,8 @@ export const responderHooks = (host: CloudHost, alertId: string) => ({
   onChange: (record: ResponderActionRecord): void => alertsOf(host).record(null, record),
 });
 
-export const onPromptRunEnded = (host: CloudHost, spec: PromptAutomationSpec, outcome: AutomationOutcome): void =>
-  alertsOf(host).onPromptRunEnded(spec, outcome);
+export const onPromptRunEnded = (host: CloudHost, spec: PromptAutomationSpec, outcome: AutomationOutcome, said = false): void =>
+  alertsOf(host).onPromptRunEnded(spec, outcome, said);
 
 /** Called each tick of a host that runs automations. */
 export const tickAlerts = (host: CloudHost): void => alertsOf(host).tick();

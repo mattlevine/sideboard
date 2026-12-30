@@ -12,6 +12,7 @@ import { AUTOMATIONS_FEATURE, type AutomationRunResult, type ClaimedAutomation }
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { HostAutomationLead, type AutomationClaimsFile, type AutomationOutcome, type HostAutomationOptions } from './host-automation-lead.js';
 import { automationLeadOf, handleAutomationOp, welcomeFeatures, type HostPromptAutomations } from './host-automation-wiring.js';
+import { shippedHostLists } from './host-options.js';
 
 /** Stands for the mirror's word that a Mac is connected, which the stand-in host has no way to give. */
 const mac = vi.hoisted(() => ({ online: false }));
@@ -318,5 +319,12 @@ describe('the host’s seam', () => {
     expect(h.commandRun).toHaveBeenCalledTimes(1);
     expect(vi.mocked(h.host.say).mock.calls).toContainEqual(['prompt automations cannot be listed: Error']);
     expect(vi.mocked(h.host.say).mock.calls.filter(([line]) => line.startsWith('prompt automations'))).toHaveLength(1);
+  });
+});
+
+describe('what a shipped host lists', () => {
+  // Off until the last slice: without it no Mac sends one and none is fired.
+  it('leaves prompt automations out', () => {
+    expect(shippedHostLists()).toEqual([AUTOMATIONS_FEATURE]);
   });
 });

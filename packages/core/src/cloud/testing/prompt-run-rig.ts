@@ -9,6 +9,7 @@ import { PROMPT_AUTOMATIONS_FEATURE } from '../automation/prompt-types.js';
 import { automationReplyType } from '../automation/wire.js';
 import { signPromptSpec } from '../automation/prompt-spec.js';
 import { AUTOMATIONS_FEATURE } from '../automation/types.js';
+import { resumeSession } from '../client/client-flows.js';
 import type { WorkspaceMachineSpec } from '../fly/fly-workspaces.js';
 import { alertsOf } from '../host/host-automation-alerts.js';
 import { connectAutomationRuns } from '../host/host-automation-path.js';
@@ -46,13 +47,23 @@ export class Stand {
   private seq = 0;
   private stopped = false;
   private readonly chats = new Map<string, string>();
+  /** Every event this machine has had: one the host missed is sent when it is back. */
+  private readonly sent: WorkspaceEvent[] = [];
 
   constructor(
     readonly boot: WorkspaceBoot,
     private readonly target: { host: string; port: number; pin: string },
     private readonly token: string,
-    private readonly rig: { behave: Behave; swallow: number; ops: RunOp[]; ran: Set<string> },
+    private readonly rig: { behave: Behave; swallow: number; refuse: string | null; ops: RunOp[]; ran: Map<string, string> },
   ) {}
+
+  /** The host restarted: it listens somewhere new. */
+  async reconnect(port: number): Promise<void> {
+    this.close();
+    this.target.port = port;
+    this.stopped = false;
+    await this.connect();
+  }
 
   async connect(): Promise<void> {
     while (!this.stopped) {
@@ -78,8 +89,11 @@ export class Stand {
 
   private heard(message: HostToWorkspace): void {
     if (message.type === 'welcome') {
-      this.seq = message.journaled.find((g) => g.wgen === WGEN)?.lastSeq ?? 0;
+      const journaled = message.journaled.find((g) => g.wgen === WGEN)?.lastSeq ?? 0;
+      this.seq = Math.max(this.seq, journaled);
+      const missed = this.sent.filter((e) => e.seq > journaled);
       this.channel?.send({ type: 'ready' });
+      if (missed.length) this.channel?.send({ type: 'events', events: missed });
     } else if (message.type === 'read') {
       const chats = [...this.chats].map(([chatId, state]) => ({ chatId, title: 'Run', turn: { state }, queued: 0 }));
       this.channel?.send({ type: 'reply', id: message.id, body: message.what === 'row' ? { chats, asks: [], notes: [], setupRunning: false } : {} });
@@ -89,17 +103,23 @@ export class Stand {
       this.rig.ops.push(op);
       // An answer that never arrives: the host sends it again.
       if (this.rig.swallow > 0) return void this.rig.swallow--;
-      this.channel?.send({ type: 'op-result', opId: op.opId, state: 'applied' });
+      const refused = (reason: string) => this.channel?.send({ type: 'op-result', opId: op.opId, state: 'refused', outcome: { reason } });
+      if (this.rig.refuse !== null) return void refused(this.rig.refuse);
       // A workspace keeps receipts across its stops: a run it has is answered, not run again.
-      if (this.rig.ran.has(op.opId)) return;
-      this.rig.ran.add(op.opId);
+      const had = this.rig.ran.get(op.opId);
+      if (had !== undefined && had !== op.fp) return void refused('opId-reused');
+      this.channel?.send({ type: 'op-result', opId: op.opId, state: 'applied' });
+      if (had !== undefined) return;
+      this.rig.ran.set(op.opId, op.fp);
       this.rig.behave(this, op);
     }
   }
 
   event(kind: WorkspaceEvent['kind'], body: Record<string, unknown>): void {
     const seq = ++this.seq;
-    this.channel?.send({ type: 'events', events: [{ id: `${this.boot.workspaceId}:${WGEN}:${seq}`, wgen: WGEN, seq, kind, at: Date.now(), body }] });
+    const event = { id: `${this.boot.workspaceId}:${WGEN}:${seq}`, wgen: WGEN, seq, kind, at: Date.now(), body };
+    this.sent.push(event);
+    this.channel?.send({ type: 'events', events: [event] });
   }
 
   turn(op: RunOp, state: string, cannot?: string): void {
@@ -126,58 +146,92 @@ export async function promptRig(opts: RigOptions = {}) {
   const clock = { skew: 0 };
   const now = () => Date.now() + clock.skew;
   const stack = await startCloudStack();
-  await stack.startHost({ now, lists: opts.lists ?? [AUTOMATIONS_FEATURE, PROMPT_AUTOMATIONS_FEATURE], lead: { leadTickMs: 1_000_000_000 } });
+  const start = () => stack.startHost({ now, lists: opts.lists ?? [AUTOMATIONS_FEATURE, PROMPT_AUTOMATIONS_FEATURE], lead: { leadTickMs: 1_000_000_000 } });
+  await start();
   await until(() => stack.host.relayMerged, 5000, 'host merged');
   const { mac } = await approveAsOwner(stack);
   await until(() => stack.host.hostState === 'serving' && stack.host.relayLive(), 5000, 'host serving');
 
-  const rig = { behave: finishes, swallow: 0, ops: [] as RunOp[], ran: new Set<string>() };
+  const rig = { behave: finishes, swallow: 0, refuse: null as string | null, ops: [] as RunOp[], ran: new Map<string, string>() };
   const stands = new Map<string, Stand>();
-  const pool = await startPool(stack, {
-    boot: false,
-    now,
-    limits: { maxCreatesPerHour: 100, ...opts.limits },
-    standIn: {
-      boot(machine, spec: WorkspaceMachineSpec, port) {
-        const file = (path: string) => spec.files.find((f) => f.guestPath === path)!.rawValue;
-        const boot = JSON.parse(file(WORKSPACE_PATHS.workspace)) as WorkspaceBoot;
-        const stand = new Stand(boot, { host: '127.0.0.1', port, pin: file(WORKSPACE_PATHS.hostKey).trim() }, file(WORKSPACE_PATHS.machineToken).trim(), rig);
-        stands.set(machine.id, stand);
-        void stand.connect();
-      },
-      stop: (machine) => stands.get(machine.id)?.close(),
-    },
-  });
-  pool.workspaces.deps.forwardTimeoutMs = 200;
-
-  /** What `/v1/usage` answers, or a failure. */
-  const usage: { rows: UsageRow[]; fails: boolean } = { rows: [], fails: false };
+  /** What `/v1/usage` answers, a failure, or no answer at all. */
+  const usage: { rows: UsageRow[]; fails: boolean; hangs: boolean } = { rows: [], fails: false, hangs: false };
   const api = { listSprites: async () => [] } as unknown as SpritesApi;
-  const runner = startAutomations(stack.host, {
-    stack: STACK,
-    template: 'unused',
-    checkpoint: 'unused',
-    maxMonthlyCents: opts.monthlyCents ?? 2000,
-    api,
-    fork: api,
-    usage: {
-      usage: async () => {
-        if (usage.fails) throw new Error('usage is down');
-        return usage.rows;
+  const pushed: string[] = [];
+  /** Where the host listens now; a machine booted by the first pool’s callback dials here too. */
+  let listening = 0;
+
+  /** One host process: its pool, its automations and its pushes. */
+  const serve = async (fly?: Awaited<ReturnType<typeof startPool>>['fly']) => {
+    const pool = await startPool(stack, {
+      boot: false,
+      now,
+      limits: { maxCreatesPerHour: 100, ...opts.limits },
+      ...(fly ? { fly } : {}),
+      standIn: {
+        boot(machine, spec: WorkspaceMachineSpec) {
+          const file = (path: string) => spec.files.find((f) => f.guestPath === path)!.rawValue;
+          const boot = JSON.parse(file(WORKSPACE_PATHS.workspace)) as WorkspaceBoot;
+          const stand = new Stand(boot, { host: '127.0.0.1', port: listening, pin: file(WORKSPACE_PATHS.hostKey).trim() }, file(WORKSPACE_PATHS.machineToken).trim(), rig);
+          stands.set(machine.id, stand);
+          void stand.connect();
+        },
+        stop: (machine) => stands.get(machine.id)?.close(),
       },
-    } as unknown as SpritesApi,
-    now,
-  })!;
-  connectAutomationRuns(stack.host, { runner, stack: STACK, link: { host: '127.0.0.1', port: 1 }, prompts: { retryMs: 30, ...(opts.limitMs ? { limitMs: opts.limitMs } : {}) } });
+    });
+    listening = pool.port;
+    pool.workspaces.deps.forwardTimeoutMs = 200;
+    const runner = startAutomations(stack.host, {
+      stack: STACK,
+      template: 'unused',
+      checkpoint: 'unused',
+      maxMonthlyCents: opts.monthlyCents ?? 2000,
+      api,
+      fork: api,
+      usage: {
+        usage: async () => {
+          if (usage.hangs) await new Promise(() => undefined);
+          if (usage.fails) throw new Error('usage is down');
+          return usage.rows;
+        },
+      } as unknown as SpritesApi,
+      now,
+    })!;
+    connectAutomationRuns(stack.host, { runner, stack: STACK, link: { host: '127.0.0.1', port: 1 }, prompts: { retryMs: 30, ...(opts.limitMs ? { limitMs: opts.limitMs } : {}) } });
+    const push = pushOf(stack.host);
+    const alert = push.alert.bind(push);
+    push.alert = (kind) => {
+      pushed.push(kind);
+      alert(kind);
+    };
+    return { pool, runner };
+  };
+  let serving = await serve();
   // The host fires for a Mac only once it has said it claims prompt automations; then it goes quiet.
   await mac.request({ type: 'automation-beat', boot: 'rig', seq: 1, runs: [], prompts: true }, [automationReplyType('rig', 1)], 5000);
 
-  const pushed: string[] = [];
-  const push = pushOf(stack.host);
-  const alert = push.alert.bind(push);
-  push.alert = (kind) => {
-    pushed.push(kind);
-    alert(kind);
+  /**
+   * The host process ends and another starts on the same disk and the same Fly.
+   * The machines go on: `whileDown` is what happens on them meanwhile.
+   */
+  const restart = async (whileDown: () => void = () => undefined) => {
+    const old = serving;
+    old.runner.close();
+    old.pool.pool.close();
+    old.pool.workspaces.close();
+    stack.stopHost();
+    await old.pool.workspaces.host.router.close();
+    for (const stand of stands.values()) stand.close();
+    whileDown();
+    await start();
+    await until(() => stack.host.relayMerged, 5000, 'host merged again');
+    serving = await serve(old.pool.fly);
+    // It holds until a device has attested this boot.
+    await resumeSession(mac);
+    await until(() => stack.host.hostState === 'serving' && stack.host.relayLive(), 5000, 'host serving again');
+    const up = [...stands].filter(([id]) => serving.pool.fly.apps.get(serving.pool.app)!.machines.some((m) => m.id === id && m.state === 'started'));
+    await Promise.all(up.map(([, stand]) => stand.reconnect(listening)));
+    await until(() => up.every(([id]) => stack.host.router.control(id)), 5000, 'machines back');
   };
 
   const tick = (ms = 1000) => tickAutomations(stack.host, ms);
@@ -227,17 +281,23 @@ export async function promptRig(opts: RigOptions = {}) {
   return {
     stack,
     mac,
-    pool,
+    get pool() {
+      return serving.pool;
+    },
     clock,
     now,
     usage,
-    runner,
+    get runner() {
+      return serving.runner;
+    },
+    restart,
     stands,
     pushed,
     tick,
     pass,
     spec,
     send,
+    approval,
     put,
     rows,
     runsOf,
@@ -251,10 +311,14 @@ export async function promptRig(opts: RigOptions = {}) {
     set swallow(n: number) {
       rig.swallow = n;
     },
+    /** The workspaces refuse the runs they are sent, with this reason. */
+    set refuse(reason: string | null) {
+      rig.refuse = reason;
+    },
     async close() {
       for (const stand of stands.values()) stand.close();
-      runner.close();
-      await pool.close();
+      serving.runner.close();
+      await serving.pool.close();
       await stack.close();
     },
   };

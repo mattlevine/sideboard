@@ -7,6 +7,7 @@
  * follows the run it left (`resume`).
  */
 import { opFingerprint } from '../op-envelope.js';
+import { promptSpecHash } from '../automation/prompt-spec.js';
 import { PROMPT_RUN_LIMIT_MS, type PromptAutomationSpec } from '../automation/prompt-types.js';
 import type { AutomationOccurrence } from '../automation/types.js';
 import { SIGN_IN_LABELS, isSignInService } from '../sign-in.js';
@@ -41,7 +42,18 @@ export type PromptRunOptions = {
   retryMs?: number;
 };
 
-type End = NonNullable<ReturnType<typeof promptRunEndOf>>;
+/** How a run's turn ended. `said`: the reason is the model's words, not the host's. */
+type End = NonNullable<ReturnType<typeof promptRunEndOf>> & { said: boolean };
+
+function endOf(body: Record<string, unknown>): End | null {
+  const end = promptRunEndOf(body);
+  if (!end) return null;
+  const cannot = (body.promptRun as { cannot?: unknown }).cannot;
+  return { ...end, said: typeof cannot === 'string' && cannot !== '' };
+}
+
+/** The chat a run's firing talks in, new each time. */
+const chatOf = (run: string) => `auto_${run.replace(/^cloud-/, '')}`;
 
 type Active = {
   run: string;
@@ -67,8 +79,10 @@ export class PromptRuns {
   private budgetRead = Number.NEGATIVE_INFINITY;
   /** Runs this process saw to their end: what one left going, it left on purpose. */
   private readonly seen = new Set<string>();
-  /** By automation: the machine of a run nobody saw to its end, being stopped. */
+  /** By automation: a machine being stopped outside a firing. The next one waits for it. */
   private readonly stopping = new Map<string, Promise<void>>();
+  /** Runs whose reason for not counting is the model's words. */
+  private readonly said = new Set<string>();
 
   constructor(
     private readonly host: CloudHost,
@@ -106,11 +120,33 @@ export class PromptRuns {
     const store = promptStore(this.host);
     const note = store.runNote(id);
     if (note?.run !== run) return Promise.reject(new Error('your cloud host restarted before the run started'));
-    const ended = note.workspaceId !== null && this.journaledEnd(note.workspaceId, run) !== null;
-    const spec = ended ? store.spec(id) : store.ready(id);
-    if (spec) return this.go(spec, note);
-    const why = !store.holds(id) ? 'deleted' : store.paused(id) ? 'paused' : NOT_READY;
+    const spec = store.ready(id);
+    // Sent under an approval that has changed since: the operation is not the one the workspace has.
+    const changed = spec !== null && note.sentAs !== undefined && note.sentAs !== promptSpecHash(spec);
+    if (spec && !changed) return this.go(spec, note);
+    const why = changed ? 'its approval changed' : !store.holds(id) ? 'deleted' : store.paused(id) ? 'paused' : NOT_READY;
     return this.stop(id, why).then(() => Promise.reject(new Error(why)));
+  }
+
+  /**
+   * How a run this process did not start ended, where the journal has it: asked
+   * before its claim is timed out, so one that finished is told as it went.
+   */
+  finished({ id }: AutomationOccurrence, run: string): End | null {
+    const note = promptStore(this.host).runNote(id);
+    if (note?.run !== run || note.workspaceId === null) return null;
+    const end = this.journaledEnd(note.workspaceId, run);
+    if (!end) return null;
+    this.seen.add(run);
+    if (end.said) this.said.add(run);
+    const { workspaceId } = note;
+    this.whileStopping(id, () => this.stopIfIdle(workspaceId));
+    return end;
+  }
+
+  /** Whether a claim run is one this side wrote down. */
+  saidByModel(run: string): boolean {
+    return this.said.has(run);
   }
 
   /**
@@ -120,6 +156,7 @@ export class PromptRuns {
    */
   ended({ id, run }: AutomationOutcome): void {
     const saw = this.seen.delete(run);
+    this.said.delete(run);
     const store = promptStore(this.host);
     const note = store.runNote(id);
     if (note?.run !== run) return;
@@ -128,11 +165,19 @@ export class PromptRuns {
   }
 
   private stopAbandoned(automationId: string, workspaceId: string): void {
-    const stopped = Promise.resolve(poolOf(this.host)?.pool.stop(workspaceId, 'the automation run reached its time limit'))
-      .then(() => {})
+    this.whileStopping(automationId, async () => void (await poolOf(this.host)?.pool.stop(workspaceId, 'the automation run reached its time limit')));
+  }
+
+  private whileStopping(automationId: string, stop: () => Promise<void>): void {
+    const stopped = stop()
       .catch((err: unknown) => this.say('an automation’s workspace was not stopped', err))
       .finally(() => this.stopping.delete(automationId));
     this.stopping.set(automationId, stopped);
+  }
+
+  private async stopIfIdle(workspaceId: string): Promise<void> {
+    const attached = poolOf(this.host);
+    if (attached && (await attached.workspaces.confirmIdle(workspaceId))) await attached.pool.stop(workspaceId, 'the automation run ended');
   }
 
   private async go(spec: PromptAutomationSpec, from: PromptRunNote): Promise<void> {
@@ -199,34 +244,36 @@ export class PromptRuns {
     }
     this.check(a);
     // Before the send: from here on the workspace may have it.
-    promptStore(this.host).setRunNote(spec.id, { run: a.run, deadline: a.deadline, workspaceId: made.workspaceId });
-    await this.send(a, spec, made.workspaceId, false);
+    promptStore(this.host).setRunNote(spec.id, { run: a.run, deadline: a.deadline, workspaceId: made.workspaceId, sentAs: promptSpecHash(spec) });
+    const refused = await this.send(a, spec, made.workspaceId);
+    if (refused !== null) throw new Error(refused);
     a.sent = true;
     this.counted(await ended);
   }
 
   /**
-   * A run an earlier process sent, or was sending: its end from the journal, or
-   * the same operation again, which a workspace that has it answers from its
-   * receipt, while the turn is waited for.
+   * A run an earlier process sent, or was sending: the same operation again,
+   * which a workspace that has it answers from its receipt, while the turn is
+   * waited for. A refusal is kept against the operation, so it ends the run.
    */
   private async follow(a: Active, spec: PromptAutomationSpec, workspaceId: string, ended: Promise<End>): Promise<void> {
-    let end = this.journaledEnd(workspaceId, a.run);
-    if (!end) {
-      // It gives up with the firing, which says why itself.
-      void this.send(a, spec, workspaceId, true).catch(() => {});
-      end = await ended;
-    }
-    this.counted(end);
+    const refused = this.send(a, spec, workspaceId).then(
+      (why) => (why === null ? ended : Promise.reject(new Error(why))),
+      // It gave up with the firing, which says why itself.
+      () => ended,
+    );
+    this.counted(await Promise.race([ended, refused]));
   }
 
   private counted(end: End): void {
-    if (!end.counted) throw new Error(end.reason ?? 'the run failed');
+    if (end.counted) return;
+    if (end.said) this.said.add(end.run);
+    throw new Error(end.reason ?? 'the run failed');
   }
 
   private journaledEnd(workspaceId: string, run: string): End | null {
     for (const entry of this.host.journal.all()) {
-      const end = entry.kind === 'turn' && entry.body.workspace === workspaceId ? promptRunEndOf(entry.body) : null;
+      const end = entry.kind === 'turn' && entry.body.workspace === workspaceId ? endOf(entry.body) : null;
       if (end?.run === run) return end;
     }
     return null;
@@ -245,14 +292,13 @@ export class PromptRuns {
 
   /**
    * Sent again, under the same id, until the workspace says it has it: its
-   * receipt runs it once. `again`, after a restart: the workspace may have the
-   * run already, so a refusal is asked again rather than ending it.
+   * receipt runs it once. Returns why it was refused, or null once it has it.
    */
-  private async send(a: Active, spec: PromptAutomationSpec, workspaceId: string, again: boolean): Promise<void> {
+  private async send(a: Active, spec: PromptAutomationSpec, workspaceId: string): Promise<string | null> {
     const id = a.run.replace(/^cloud-/, '');
     const payload: PromptRunPayload = {
       run: a.run,
-      chatId: `auto_${id}`,
+      chatId: chatOf(a.run),
       title: spec.name,
       text: `[Scheduled: ${spec.name}]\n${spec.prompt}`,
       attachments: spec.attachments,
@@ -267,9 +313,9 @@ export class PromptRuns {
     for (;;) {
       this.check(a);
       const answer = await poolOf(this.host)!.workspaces.forward(workspaceId, op, { wake: true });
-      if (answer.state === 'applied') return;
+      if (answer.state === 'applied') return null;
       const reason = (answer.outcome as { reason?: unknown } | undefined)?.reason;
-      if (answer.state === 'refused' && !again) throw new Error(String(reason ?? 'your cloud workspace would not take the run'));
+      if (answer.state === 'refused') return String(reason ?? 'your cloud workspace would not take the run');
       await this.pause(a);
     }
   }
@@ -281,14 +327,15 @@ export class PromptRuns {
       return;
     }
     if (kind !== 'turn') return;
-    const end = promptRunEndOf(body);
+    const end = endOf(body);
     if (!end) return;
     for (const a of this.active.values()) if (a.workspaceId === workspaceId && a.run === end.run) a.settle(end);
   }
 
-  private waiting(workspaceId: string | null): boolean {
+  /** A question of this run's chat is open. An earlier run's, left unanswered, says nothing of this one. */
+  private waiting({ workspaceId, run }: Active): boolean {
     const asks = workspaceId ? poolOf(this.host)?.workspaces.rows[workspaceId]?.asks : null;
-    return Object.values(asks ?? {}).some((ask) => !ask.resolvedBy);
+    return Object.values(asks ?? {}).some((ask) => !ask.resolvedBy && ask.chatId === chatOf(run));
   }
 
   private halt(a: Active, reason: string): void {
@@ -307,7 +354,7 @@ export class PromptRuns {
     if (!attached || !a.workspaceId || a.leave) return;
     if (a.halted === STILL_WAITING) return;
     if (a.halted) return void (await attached.pool.stop(a.workspaceId, a.halted));
-    if (!this.waiting(a.workspaceId) && (await attached.workspaces.confirmIdle(a.workspaceId))) await attached.pool.stop(a.workspaceId, 'the automation run ended');
+    if (!this.waiting(a)) await this.stopIfIdle(a.workspaceId);
   }
 
   /** A pause or a delete: the run that is going ends, and its machine stops. */
@@ -347,7 +394,7 @@ export class PromptRuns {
   tick(): void {
     const now = this.host.now();
     for (const a of this.active.values()) {
-      const waiting = this.waiting(a.workspaceId);
+      const waiting = this.waiting(a);
       if (this.host.locked) this.halt(a, 'your cloud is locked');
       else if (now >= a.deadline) this.halt(a, waiting ? STILL_WAITING : 'it ran past the time a run may take');
       else if (a.sent) {

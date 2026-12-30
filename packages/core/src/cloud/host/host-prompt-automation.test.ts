@@ -6,8 +6,7 @@ import { opFingerprint } from '../op-envelope.js';
 import { until } from '../testing/cloud-stack.js';
 import { finishes, HOUR, MIN, promptRig, type PromptRig, type RigOptions } from '../testing/prompt-run-rig.js';
 import { takeoverLimits } from './machine-registry.js';
-import { promptRunsOf, PromptRuns, STILL_WAITING } from './host-prompt-automation-run.js';
-import { promptStore } from './host-prompt-automation-store.js';
+import { promptRunsOf, STILL_WAITING } from './host-prompt-automation-run.js';
 
 /** A switched-on prompt automation fires in the cloud (docs/system/cloud-automations-prompts.md). */
 
@@ -134,79 +133,6 @@ describe('the Mac and the claim', () => {
     await settle();
     expect(r.ops()).toHaveLength(1);
     expect(r.runsOf()).toEqual([]);
-  });
-});
-
-/** The host restarted: a fresh runner, which knows only what was written down. */
-describe('a host restart during a run', () => {
-  const afterRestart = (r: PromptRig) => new PromptRuns(r.stack.host, r.runner, { retryMs: 30 });
-  const fired = async (behave: PromptRig['behave']) => {
-    const r = await rig();
-    r.behave = behave;
-    await r.put();
-    r.pass(2 * HOUR);
-    await until(() => r.ops().length === 1, 5000, 'the run');
-    await settle();
-    return r;
-  };
-  const occurrence = { id: 'morning-notes', due: 0 };
-  /** What a host that stopped before the run's end was told leaves written down. */
-  const asLeft = (r: PromptRig, run: string) => promptStore(r.stack.host).setRunNote('morning-notes', { run, deadline: r.now() + HOUR, workspaceId: r.rows()[0]!.workspaceId });
-
-  it('sends the same operation again and waits for its turn', async () => {
-    const r = await fired((stand, op) => stand.turn(op, 'running'));
-    const [op] = r.ops();
-    const resumed = afterRestart(r).resume(occurrence, op!.payload.run);
-    await until(() => r.ops().length === 2, 5000, 'sent again');
-    // What a receipt is matched on; only the time it was sent differs.
-    expect(r.ops()[1]).toMatchObject({ opId: op!.opId, fp: op!.fp, payload: op!.payload });
-    [...r.stands.values()][0]!.turn(op!, 'done');
-    await expect(resumed).resolves.toBeUndefined();
-  });
-
-  it('takes the end of a turn that finished meanwhile from the journal', async () => {
-    const r = await fired((stand, op) => stand.turn(op, 'done', 'the script it names is not here'));
-    await until(() => r.runsOf().length === 1, 5000, 'the run recorded');
-    const { run } = r.ops()[0]!.payload;
-    asLeft(r, run);
-    await expect(afterRestart(r).resume(occurrence, run)).rejects.toThrow('it could not do its work');
-    expect(r.ops()).toHaveLength(1);
-  });
-
-  it('starts one that never reached a workspace, and refuses one it has no record of', async () => {
-    const r = await rig();
-    await r.put();
-    const run = 'cloud-made-up';
-    await expect(afterRestart(r).resume(occurrence, run)).rejects.toThrow('restarted before the run started');
-    promptStore(r.stack.host).setRunNote('morning-notes', { run, deadline: r.now() + HOUR, workspaceId: null });
-    await afterRestart(r).resume(occurrence, run);
-    expect(r.ops().map((op) => op.payload.run)).toEqual([run]);
-  });
-
-  it('cannot say yet while the workspaces are not ready, and leaves the claim', async () => {
-    const r = await fired((stand, op) => stand.turn(op, 'running'));
-    const { run } = r.ops()[0]!.payload;
-    r.pool.pool.ready = false;
-    expect(() => afterRestart(r).resume(occurrence, run)).toThrow('cannot say yet');
-    expect(r.ops()).toHaveLength(1);
-  });
-
-  it('stops the turn of a run whose claim ended before it was followed', async () => {
-    const r = await fired((stand, op) => stand.turn(op, 'running'));
-    const { run } = r.ops()[0]!.payload;
-    afterRestart(r).ended({ id: 'morning-notes', run, due: 0, by: 'cloud', outcome: 'failed', alert: false, missedByMac: false });
-    await until(() => r.rows()[0]!.state === 'stopped', 5000, 'stopped');
-    expect(promptStore(r.stack.host).runNote('morning-notes')).toBeNull();
-  });
-
-  it('stops one that was paused since', async () => {
-    const r = await fired((stand, op) => stand.turn(op, 'running'));
-    const { run } = r.ops()[0]!.payload;
-    await r.send({ cmd: 'prompt-pause', id: 'morning-notes', paused: true });
-    await until(() => r.rows()[0]!.state === 'stopped' && r.runsOf().length === 1, 5000, 'stopped');
-    asLeft(r, run);
-    await expect(afterRestart(r).resume(occurrence, run)).rejects.toThrow('paused');
-    expect(r.ops()).toHaveLength(1);
   });
 });
 

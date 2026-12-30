@@ -119,7 +119,7 @@ describe('F17: a run that was not quiet, end to end', { timeout: 120_000 }, () =
 
     const { mac } = await approveAsOwner(stack);
     // Listed as a release lists it: nothing here turns it on.
-    expect(mac.hostLists).toEqual(['automations', 'prompt-automations']);
+    expect(mac.hostLists).toEqual(['automations']);
     const phone = await addPhone(stack, mac);
     expect(await registerCloudPush({ openSocket: openWs, relayUrl: stack.relayUrl, deviceId: stack.deviceId, secretKey: phone.device.secretKey, token: 'ExponentPushToken[responder-path]', on: true, sessionTokens: [stack.phoneSession] })).toBe(true);
 
