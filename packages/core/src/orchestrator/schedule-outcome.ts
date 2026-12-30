@@ -8,6 +8,7 @@
  * settles it; a sweep settles one whose end this process never saw (a restart,
  * a queued prompt the person removed).
  */
+import { PROMPT_RUN_LIMIT_MS } from '../cloud/automation/prompt-types.js';
 import { editScheduleRow, listSchedules, recordScheduleRun, type ScheduledTask } from '../store/schedules.js';
 import type { ScheduleRunOpen, ScheduleRunRecord } from '../store/schedule-types.js';
 import { readThread } from '../store/thread-store.js';
@@ -56,8 +57,10 @@ export function judgeScheduleRun(input: {
   ended: Thread | null;
   now: Thread | null;
   createdAt: (chatId: string) => string | null;
+  /** `ended` was read as its turn finished, before a finished one-off is archived. */
+  atTurnEnd?: boolean;
 }): RunVerdict {
-  const { at, running, ended, now, createdAt } = input;
+  const { at, running, ended, now, createdAt, atTurnEnd } = input;
   if (!ended || !now) return { error: RUN_CHAT_GONE_ERROR };
   const sibling = now.quotaContinuationIds?.find((id) => (createdAt(id) ?? '') >= at);
   if (sibling) return { carriesOnIn: sibling };
@@ -65,14 +68,17 @@ export function judgeScheduleRun(input: {
   const halted = now.status === 'stopped' && now.lastError !== STEERED;
   if (!halted && now.queue[0] && isContinuation(now.queue[0])) return 'open';
   const from = running.since ?? at;
+  // Still queued: a Stop on an earlier turn only parks it. An archived chat runs nothing.
   if (!running.since && now.queue.some((q) => q.includes(running.sent))) {
-    return halted ? { error: RUN_STOPPED_ERROR } : 'open';
+    return now.status === 'archived' ? { error: RUN_STOPPED_ERROR } : 'open';
   }
   const ran = ended.messages.some(
     (m) => m.role === 'user' && m.ts >= from && (running.since !== undefined || m.text.includes(running.sent)),
   );
   if (ended.status === 'running' || ended.status === 'queued') return 'open';
   if (!ran) return 'never';
+  // Archiving stops the turn. One archived for finishing was not yet, when its turn ended.
+  if (atTurnEnd && ended.status === 'archived') return { error: RUN_STOPPED_ERROR };
   if (ended.status === 'stopped') {
     if (ended.stop?.kind === 'crash') return { error: RUN_INTERRUPTED_ERROR };
     return { error: ended.lastError === STEERED ? null : RUN_STOPPED_ERROR };
@@ -126,7 +132,9 @@ function settle(open: OpenRun, error: string | null): void {
 
 /** From now any turn of `chatId` is this run's. */
 function carryOn(open: OpenRun, chatId: string): void {
-  const since = new Date().toISOString();
+  // A new chat has its prompt already, so everything in it is the run's.
+  const made = chatId === open.run.threadId ? null : readThread(chatId)?.createdAt;
+  const since = made ?? new Date().toISOString();
   editScheduleRow(open.task.id, (prev) => ({
     ...prev,
     lastThreadId: prev.runs[0]?.at === open.run.at ? chatId : prev.lastThreadId,
@@ -146,6 +154,7 @@ function check(open: OpenRun, ended: Thread | null, turnEnd: boolean): void {
     ended,
     now,
     createdAt: (chatId) => readThread(chatId)?.createdAt ?? null,
+    atTurnEnd: turnEnd,
   });
   const key = keyOf(open.task.id, open.run.at);
   if (verdict === 'open') return void unrun.delete(key);
@@ -204,13 +213,17 @@ export function watchScheduleTurns(orch: { on: (listener: (event: OrchestratorEv
   });
 }
 
-/** Settle what no turn end will: another process's run is left to it while it lives. */
+/**
+ * Settle what no turn end will. Another process's run is left to it while it
+ * lives, up to a run's limit: past that its id may be some other process's.
+ */
 export function sweepScheduleRuns(): void {
   const open = openRuns();
   dropOrphans(open);
   for (const item of open) {
     const { pid } = item.run.running;
-    if (pid !== process.pid && isPidAlive(pid)) continue;
+    const recent = Date.now() - Date.parse(item.run.at) < PROMPT_RUN_LIMIT_MS;
+    if (pid !== process.pid && recent && isPidAlive(pid)) continue;
     checkOne(item, item.run.threadId ? readThread(item.run.threadId) : null, false);
   }
 }

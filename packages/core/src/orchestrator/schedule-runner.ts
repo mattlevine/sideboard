@@ -70,6 +70,8 @@ export interface ScheduleSendOpts {
   attachments?: Thread['attachments'];
   /** Applied to an existing chat before the prompt is queued. */
   options?: ThreadOptionsPatch;
+  /** A shared run waits behind the open turn: joined onto it, its end could not be told apart. */
+  followUp?: 'queue';
 }
 
 export interface ScheduleFireDeps {
@@ -155,7 +157,7 @@ async function defaultDeps(): Promise<ScheduleFireDeps> {
       const attachments = thread
         ? persistPendingFileAttachments(thread.worktreePath, opts?.attachments ?? [])
         : (opts?.attachments ?? []);
-      return orch.send(id, prompt, { attachments });
+      return orch.send(id, prompt, { attachments, followUp: opts?.followUp });
     },
     startOrchestration: (opts) => startOrchestration(opts),
     discardChat: (id) => orch.purge(id),
@@ -297,6 +299,7 @@ export async function fireSchedule(
   /** The cloud's claim on this run, when it shares the automation. Closed once, here or at the turn's end. */
   let claim: GateRun | null = null;
   let closed = false;
+  let gated = false;
   const drop = () => {
     clearTimeout(fire.watchdog);
     firing.delete(fresh.id);
@@ -305,6 +308,7 @@ export async function fireSchedule(
     if (fresh.pendingRun) settleInterruptedRun(fresh, fresh.pendingRun);
     const dueAt = opts.dueAt != null ? new Date(opts.dueAt) : null;
     const gate = gateFor(fresh);
+    gated = gate != null;
     if (gate) {
       claim = await claimFromGate(gate, fresh.id, opts.dueAt);
       const live = getSchedule(fresh.id);
@@ -322,7 +326,8 @@ export async function fireSchedule(
   } catch (err) {
     claim?.done(false);
     drop();
-    if (claim) scheduleRearm();
+    // Timers armed while it asked left this one out, so a refusal arms it again.
+    if (gated) scheduleRearm();
     throw err;
   }
   const record = (result: Parameters<typeof recordScheduleRun>[1]): ScheduledTask =>
@@ -363,6 +368,7 @@ export async function fireSchedule(
       const sent = await deps.send(target.id, prompt, {
         attachments: schedule.attachments,
         options: scheduleSendOptions(schedule),
+        ...(claim ? { followUp: 'queue' as const } : {}),
       });
       return sentTo(sent, prompt);
     }

@@ -147,7 +147,8 @@ describe('judgeScheduleRun', () => {
 
   it('counts a turn that ended normally, joined text included', async () => {
     expect(await judge(base())).toEqual({ error: null });
-    const joined = base({ messages: [{ role: 'user', text: `${sent}\nand the inbox`, ts: at }] });
+    // Words sent while it waited are joined onto it, and the message is made as the turn starts.
+    const joined = base({ messages: [{ role: 'user', text: `${sent}\nand the inbox`, ts: '2026-12-01T10:04:00.000Z' }] });
     expect(await judge(joined)).toEqual({ error: null });
   });
 
@@ -444,4 +445,168 @@ describe('a prompt automation the cloud also runs', () => {
     expect(Boolean(row.runs[0]!.error)).toBe(error === 'error');
     expect(threads.readThread(row.runs[0]!.threadId!)).toBeTruthy();
   }, 30_000);
+});
+
+/** The real orchestrator's agent turns, each ended by the test. A kill ends one, as it does a process. */
+function agentTurns() {
+  const list: { finish: (text?: string, exitCode?: number) => void; kill: ReturnType<typeof vi.fn> }[] = [];
+  spawnAgentTurn.mockReset();
+  spawnAgentTurn.mockImplementation(async () => {
+    let end!: (result: unknown) => void;
+    const done = new Promise((resolve) => (end = resolve));
+    const finish = (assistantText = 'Tidied.', exitCode = 0) => end({ exitCode, sessionId: 's1', assistantText, parts: [], usage: null });
+    const kill = vi.fn(() => finish('', 143));
+    list.push({ finish, kill });
+    return { pid: 0, kill, done };
+  });
+  const started = (n: number) => vi.waitFor(() => expect(list).toHaveLength(n), { timeout: 15_000 });
+  return { list, started };
+}
+
+const eventually = (assert: () => void) => vi.waitFor(assert, { timeout: 15_000 });
+
+/** A switched-on automation in the real orchestrator. */
+async function shared(over: Parameters<typeof hourly>[1] = {}) {
+  const turns = agentTurns();
+  const loaded = await load();
+  const { getOrchestrator } = await import('./orchestrator.js');
+  const stub = stubGate();
+  loaded.gates.setScheduleGate(stub.gate);
+  const schedule = hourly(loaded.store, { agent: 'claude', ...over });
+  const run = () => loaded.store.getSchedule(schedule.id)!.runs[0]!;
+  return { ...loaded, orch: getOrchestrator(), turns, closed: stub.closed, schedule, run };
+}
+
+describe('with the real orchestrator', { timeout: 40_000 }, () => {
+  it.each(['switch_account', 'switch_agent'] as const)('counts a run that moves at a session limit (%s) and ends well', async (usageOnLimit) => {
+    const { addManagedAccount, updateAdvancedSettings } = await import('../store/app-settings.js');
+    updateAdvancedSettings({ usageOnLimit });
+    if (usageOnLimit === 'switch_account') addManagedAccount('claude', 'Second');
+    const { runner, threads, outcome, turns, closed, schedule, run } = await shared({ archiveChat: false });
+
+    await runner.fireSchedule(schedule.id);
+    const first = run().threadId!;
+    await turns.started(1);
+    turns.list[0]!.finish("You've hit your session limit · resets 5pm (Europe/Paris)", 1);
+    await turns.started(2);
+    await eventually(() => expect(run().threadId).not.toBe(first));
+    turns.list[1]!.finish();
+    await eventually(() => expect(threads.readThread(run().threadId!)!.status).toBe('idle'));
+    await settled();
+    outcome.sweepScheduleRuns();
+    outcome.sweepScheduleRuns();
+    expect(closed).toEqual([true]);
+    expect(run().error).toBeUndefined();
+  });
+
+  it('queues behind a turn that has not replied, and is not joined onto its message', async () => {
+    const { runner, threads, orch, turns, closed, schedule, run } = await shared();
+    const target = chat(threads);
+    const { updateSchedule } = await import('../store/schedules.js');
+    updateSchedule(schedule.id, { threadId: target.id });
+
+    await orch.send(target.id, 'Look at the inbox');
+    await turns.started(1);
+    await runner.fireSchedule(schedule.id);
+    expect(turns.list[0]!.kill).not.toHaveBeenCalled();
+    turns.list[0]!.finish('Looked.');
+    await turns.started(2);
+    expect(closed).toEqual([]);
+    turns.list[1]!.finish();
+    await eventually(() => expect(closed).toEqual([true]));
+    expect(run().error).toBeUndefined();
+    const asked = threads.readThread(target.id)!.messages.filter((m) => m.role === 'user');
+    expect(asked.map((m) => m.text)).toEqual(['Look at the inbox', '[Scheduled: Tidy notes]\nTidy the notes']);
+  });
+
+  it('records a run whose chat is archived mid-turn as stopped', async () => {
+    const { runner, outcome, orch, turns, closed, schedule, run } = await shared({ archiveChat: false });
+    await runner.fireSchedule(schedule.id);
+    await turns.started(1);
+    await orch.archive(run().threadId!);
+    await eventually(() => expect(closed).toEqual([false]));
+    expect(run().error).toBe(outcome.RUN_STOPPED_ERROR);
+  });
+
+  it('counts a one-off that archives itself when it finishes', async () => {
+    const { runner, threads, turns, closed, schedule, run } = await shared();
+    await runner.fireSchedule(schedule.id);
+    await turns.started(1);
+    turns.list[0]!.finish();
+    await eventually(() => expect(threads.readThread(run().threadId!)!.status).toBe('archived'));
+    await eventually(() => expect(closed).toEqual([true]));
+    expect(run().error).toBeUndefined();
+  });
+
+  it('keeps a queued run open through a Stop on the turn before it, and records it when it runs', async () => {
+    const { runner, threads, outcome, orch, turns, closed, schedule, run } = await shared();
+    const target = chat(threads);
+    const { updateSchedule } = await import('../store/schedules.js');
+    updateSchedule(schedule.id, { threadId: target.id });
+
+    await orch.send(target.id, 'Look at the inbox');
+    await turns.started(1);
+    await runner.fireSchedule(schedule.id);
+    orch.stop(target.id, { clearQueue: false });
+    await settled();
+    outcome.sweepScheduleRuns();
+    expect(closed).toEqual([]);
+    expect(run().running).toBeDefined();
+
+    await orch.sendQueuedMessageNow(target.id, 0);
+    await turns.started(2);
+    turns.list[1]!.finish();
+    await eventually(() => expect(closed).toEqual([true]));
+    expect(run().error).toBeUndefined();
+  });
+});
+
+describe('a run left behind', () => {
+  it('waiting on a chat that is archived, was stopped', async () => {
+    const { judgeScheduleRun, RUN_STOPPED_ERROR } = await import('./schedule-outcome.js');
+    const at = '2026-12-01T10:00:00.000Z';
+    const thread = { id: 'c1', status: 'archived', queue: ['Tidy'], messages: [], lastError: null } as unknown as Thread;
+    const running = { pid: 1, sent: 'Tidy' };
+    expect(judgeScheduleRun({ at, running, ended: thread, now: thread, createdAt: () => null })).toEqual({ error: RUN_STOPPED_ERROR });
+  });
+
+  it('by a process id now in use again, is settled once it is past a run’s limit', async () => {
+    const { store, threads, outcome } = await load();
+    const left = (ago: number) => {
+      const target = chat(threads);
+      const schedule = hourly(store, { threadId: target.id });
+      const firedAt = new Date(Date.now() - ago);
+      const sent = '[Scheduled: Tidy notes]\nTidy the notes';
+      store.recordScheduleRun(schedule.id, { lastThreadId: target.id, firedAt, running: { pid: process.ppid, sent } });
+      threads.updateThread(target.id, { messages: [{ role: 'user', text: sent, ts: new Date().toISOString() }], status: 'idle' });
+      return schedule.id;
+    };
+    const recent = left(60_000);
+    const old = left(2 * 60 * 60_000);
+    outcome.sweepScheduleRuns();
+    expect(store.getSchedule(recent)!.runs[0]!.running).toBeDefined();
+    expect(store.getSchedule(old)!.runs[0]!.running).toBeUndefined();
+  });
+
+  it('a refused Run now arms the timer again, though timers were armed while it asked', async () => {
+    const { store, threads, runner, gates } = await load();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    vi.setSystemTime(new Date('2026-12-01T07:00:00.000Z'));
+    const schedule = hourly(store);
+    const sends = queueingHooks(runner, threads);
+    const stub = stubGate();
+    gates.setScheduleGate({
+      ...stub.gate,
+      claim: async (id, opts) => {
+        if (!opts.manual) return stub.gate.claim(id, opts);
+        // As a claim that moves a firing time does, while this one is still being asked.
+        runner.armSchedules();
+        return { waiting: true };
+      },
+    });
+    runner.armSchedules();
+    await expect(runner.fireSchedule(schedule.id)).rejects.toThrow(gates.PROMPT_GATE_WAITING_ERROR);
+    await vi.advanceTimersByTimeAsync(61 * 60_000);
+    expect(sends).toHaveLength(1);
+  });
 });
