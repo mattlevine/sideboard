@@ -9,6 +9,7 @@ import { exclusiveCredentialNames, CLOUD_HARNESS_IDS, isCloudHarnessId } from '.
 import { GITHUB_DOMAINS, VENDOR_HOSTS } from '../workspace/wire.js';
 import { checkLimits, CLOUD_KEY_FOR, CLOUD_TIMEOUT_MAX_MINUTES, SOURCE_BYTES_MAX, STATE_BYTES_MAX } from './grant.js';
 import { namedPathProblem, stateNameProblem } from './named-files.js';
+import { secretPathProblem } from './secret-paths.js';
 import {
   connectionsOf,
   readsData,
@@ -48,6 +49,18 @@ const RESERVED_KEYS = new Set<string>([
 
 const under = (folder: string, path: string): boolean => path.startsWith(`${folder}/`);
 const inOrAt = (domain: string, name: string): boolean => name === domain || name.endsWith(`.${domain}`);
+
+/**
+ * Why these keys may not be kept for a run that uses `uses`; null when they
+ * may. Only a connection's token, and only of a connection the spec has.
+ * `prompt-put` is parsed with it, and the host asks it of `prompt-keys`, which
+ * carries no spec.
+ */
+export function runKeysProblem(uses: Pick<RunUses, 'limits'>, keys: Readonly<Record<string, string>>): string | null {
+  const allowed: string[] = connectionsOf(uses).map((service) => CLOUD_KEY_FOR[service]);
+  const extra = Object.keys(keys).find((name) => !allowed.includes(name));
+  return extra === undefined ? null : `not a connection this automation uses: ${extra.slice(0, 80)}`;
+}
 
 /** Why a sealed run may not list this site; null when it may. */
 export function runHostProblem(name: unknown): string | null {
@@ -105,14 +118,17 @@ function postTargetOf(raw: unknown): RunPostTarget | null | undefined {
 
 /**
  * What a run uses, every field checked and nothing extra; null otherwise. A
- * folder, a pattern, a link-like spelling, a refused folder, a state file that
- * could be code, data access on an `open` network and anything past a cap are
- * all refused. `home`: the Mac's home folder.
+ * path spelled as a folder, a pattern, a link-like spelling, a refused folder, a
+ * file of keys or a sign-in (`secretPathProblem`), a state file that could be
+ * code, data access on an `open` network and anything past a cap are all
+ * refused. Nothing here reads the disk: a folder spelled like a file is taken,
+ * and the Mac refuses it when it reads it (`readNamedFile`). `home`: the Mac's
+ * home folder.
  */
 export function parseRunUses(raw: unknown, home: string): RunUses | null {
   const u = raw as RunUses | null;
   if (!u || typeof u !== 'object') return null;
-  const file = (p: string) => namedPathProblem(p, home) === null;
+  const file = (p: string) => namedPathProblem(p, home) === null && secretPathProblem(p, home) === null;
   const source = list(u.source, RUN_FILES_MAX, file);
   const instructions = list(u.instructions, RUN_FILES_MAX, file);
   const state = list(u.state, RUN_FILES_MAX, (p) => file(p) && stateNameProblem(p) === null);

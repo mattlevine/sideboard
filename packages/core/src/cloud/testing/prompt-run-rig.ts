@@ -19,7 +19,7 @@ import { automationLeadOf, tickAutomations } from '../host/host-automation-wirin
 import type { PoolLimits } from '../host/host-pool.js';
 import { pushOf } from '../host/host-push.js';
 import type { SpritesApi, UsageRow } from '../sprites/sprites-api.js';
-import { openControl, type ControlChannel } from '../workspace/host-link.js';
+import { fetchLaunchEnv, openControl, type ControlChannel } from '../workspace/host-link.js';
 import { PROMPT_RUN_OP, type PromptRunPayload } from '../workspace/prompt-run-wire.js';
 import { STACK_PROTOCOL, WORKSPACE_PATHS, type HostToWorkspace, type WorkspaceBoot, type WorkspaceEvent } from '../workspace/wire.js';
 import { startCloudStack, until } from './cloud-stack.js';
@@ -58,6 +58,11 @@ export class Stand {
     private readonly token: string,
     private readonly rig: { behave: Behave; swallow: number; refuse: string | null; ops: RunOp[]; ran: Map<string, string> },
   ) {}
+
+  /** What this machine's workspace host asks for before it starts its agent. */
+  launchEnv(harness = 'claude') {
+    return fetchLaunchEnv(this.target, this.token, { workspaceId: this.boot.workspaceId, chatId: 'c', harness });
+  }
 
   /** The host restarted: it listens somewhere new. */
   async reconnect(port: number): Promise<void> {

@@ -13,7 +13,7 @@ import { Cron } from 'croner';
 import { parseDurationMs } from '../../store/schedule-when.js';
 import { AUTOMATION_ID, CLOUD_KEY_FOR, KEY_VALUE_MAX_CHARS, sourceHashes, type SignedSet } from './grant.js';
 import { namedPathProblem } from './named-files.js';
-import { parseRunUses } from './run-uses-spec.js';
+import { parseRunUses, runKeysProblem } from './run-uses-spec.js';
 import { RUN_FILES_MAX } from './run-uses.js';
 import {
   PROMPT_ATTACHMENTS_MAX,
@@ -201,8 +201,9 @@ const isSet = (v: unknown): v is SignedSet => {
 
 /**
  * The command's shape. An approval's signature is checked with
- * {@link verifyPromptSpec}, a set's with `verifySet`, and the files against the
- * approval with `runFilesProblem`.
+ * {@link verifyPromptSpec}, a set's with `verifySet`, the files against the
+ * approval with `runFilesProblem`, and `prompt-keys` against it with
+ * `runKeysProblem` (`prompt-put` is checked here).
  */
 export function parsePromptCommand(raw: unknown): PromptAutomationCommand | null {
   const c = raw as Record<string, unknown> | null;
@@ -210,7 +211,7 @@ export function parsePromptCommand(raw: unknown): PromptAutomationCommand | null
   if (c.cmd === 'prompt-put') {
     const approval = c.approval as SignedPromptSpec | null;
     if (!approval || !parsePromptSpec(approval.spec) || !isBool(c.paused)) return null;
-    if (!isSet(c.set) || !isFiles(c.files) || !isKeys(c.keys)) return null;
+    if (!isSet(c.set) || !isFiles(c.files) || !isKeys(c.keys) || runKeysProblem(approval.spec.uses, c.keys)) return null;
     return { cmd: 'prompt-put', approval, set: c.set, files: c.files, keys: c.keys, paused: c.paused };
   }
   const id = c.id;

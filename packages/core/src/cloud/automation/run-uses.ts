@@ -83,6 +83,43 @@ export const isSealedRun = (uses: Pick<RunUses, 'network'>): boolean => uses.net
 export const queryAllowed = (query: AutomationQuery, approved: readonly AutomationQuery[]): boolean =>
   query.kind !== 'sql' || approved.some((q) => q.kind === 'sql' && q.project === query.project && q.text === query.text);
 
+/**
+ * Whether its queries have to be recorded from a run of the command with no
+ * agent (run-folder-wire.ts, `run-record`) before a turn may send any.
+ */
+export const needsRecordRun = (uses: Pick<RunUses, 'command' | 'limits'>): boolean => uses.command !== null && Boolean(uses.limits?.supabase);
+
+/**
+ * What the cloud host keeps of a record run, one for each automation: stored
+ * only when the command counted and none of its requests was refused.
+ */
+export interface RunApproved {
+  v: 2;
+  /** `promptVersionOf` what was recorded. */
+  version: string;
+  /** The checkout's commit the command ran at; null: no project. */
+  commit: string | null;
+  queries: AutomationQuery[];
+}
+
+/**
+ * Whether the host sends `run-record` before this run's turn, and the
+ * `recorded` to send with it; null: what it holds stands. A project's checkout
+ * can move under the same version, so there the workspace is always asked.
+ */
+export function recordRunAsk(
+  run: { uses: Pick<RunUses, 'command' | 'limits'>; project: boolean; version: string },
+  held: RunApproved | null,
+): { recorded: string | null } | null {
+  if (!needsRecordRun(run.uses)) return null;
+  const same = held?.version === run.version ? held : null;
+  if (same && !run.project) return null;
+  return { recorded: same?.commit ?? null };
+}
+
+/** The queries a run of `version` may send, for `queryAllowed`: those recorded for it, else none. */
+export const approvedQueries = (version: string, held: RunApproved | null): AutomationQuery[] => (held?.version === version ? held.queries : []);
+
 /** What the Mac proposes for one automation, for the approval screen. */
 export interface RunInventory {
   /** The checkout it works in; null: none. */

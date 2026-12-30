@@ -108,9 +108,16 @@ describe('a prompt automation’s spec', () => {
     const device = generateSigningKeyPair();
     const approval = signPromptSpec(device, { spec, host: 'host-1', at: T0 });
     const set = signSet(device, { id: spec.id, version: promptVersionOf(spec, []), host: 'host-1', at: T0 });
-    const put = { cmd: 'prompt-put', approval, set, files: [], keys: { VERCEL_TOKEN: 'made-up' }, paused: false };
+    const put = { cmd: 'prompt-put', approval, set, files: [], keys: {}, paused: false };
     expect(parsePromptCommand(put)).toEqual(put);
-    expect(parsePromptCommand({ ...put, keys: { WIDGET_TOKEN: 'made-up' } })).toBeNull();
+    // A key only for a connection the signed spec uses.
+    const limits = { vercel: { teamId: 'team_widgets', projects: ['prj_widgets'], maxWindowMinutes: 60 }, maxRequestsPerRun: 5 };
+    const connected = signPromptSpec(device, { spec: { ...spec, uses: { ...USES_NOTHING, limits, network: { mode: 'sealed', hosts: [] } } }, host: 'host-1', at: T0 });
+    const keyed = { ...put, approval: connected, keys: { VERCEL_TOKEN: 'made-up' } };
+    expect(parsePromptCommand(keyed)).toEqual(keyed);
+    expect(parsePromptCommand({ ...put, keys: { VERCEL_TOKEN: 'made-up' } })).toBeNull();
+    expect(parsePromptCommand({ ...keyed, keys: { SUPABASE_ACCESS_TOKEN: 'made-up' } })).toBeNull();
+    expect(parsePromptCommand({ ...keyed, keys: { WIDGET_TOKEN: 'made-up' } })).toBeNull();
     expect(parsePromptCommand({ cmd: 'prompt-put', approval, paused: false })).toBeNull();
     for (const command of [
       { cmd: 'prompt-version', id: spec.id, set, files: [] },

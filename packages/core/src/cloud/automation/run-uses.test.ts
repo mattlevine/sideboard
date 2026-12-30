@@ -1,9 +1,9 @@
 /** F17: what a cloud run uses, and the files that go with it (docs/system/cloud-automations-prompts.md). All data is made up. */
 import { describe, expect, it } from 'vitest';
 import { USES_NOTHING } from '../testing/run-uses-fixture.js';
-import { parseRunBundle, parseRunReturn, RUN_PART_CHARS, RUN_PARTS_MAX, runDigest, runParts, type RunBundle, type RunReturn } from '../workspace/run-folder-wire.js';
+import { parseRecordReturn, parseRunBundle, parseRunRecordAnswer, parseRunReturn, RUN_PART_CHARS, RUN_PARTS_MAX, runDigest, runParts, type RunBundle, type RunReturn } from '../workspace/run-folder-wire.js';
 import { parseRunUses, runFilesProblem, runHostProblem } from './run-uses-spec.js';
-import { connectionsOf, queryAllowed, RUN_FILES_MAX, RUN_HOSTS_MAX, type RunUses } from './run-uses.js';
+import { approvedQueries, connectionsOf, needsRecordRun, queryAllowed, recordRunAsk, RUN_FILES_MAX, RUN_HOSTS_MAX, type RunApproved, type RunUses } from './run-uses.js';
 import type { AutomationFile, AutomationQuery } from './types.js';
 
 const HOME = '/Users/alex';
@@ -42,7 +42,7 @@ describe('what a run uses', () => {
   const open = { mode: 'open' } as const;
   it.each<[string, Partial<Record<keyof RunUses | 'extra', unknown>>]>([
     ['an extra field', { extra: true }],
-    ['a folder where a file goes', { source: [`${AT}/`] }],
+    ['a path spelled as a folder', { source: [`${AT}/`] }],
     ['a pattern', { source: [`${AT}/*.py`] }],
     ['a refused folder', { source: [`${HOME}/.ssh/config`] }],
     ['a file outside the home folder', { source: ['/etc/hosts'] }],
@@ -87,6 +87,53 @@ describe('what a run uses', () => {
     expect(parseRunUses({ ...uses, network: { mode: 'sealed', hosts: [name] } }, HOME)).toBeNull();
   });
 
+  const APP = `${HOME}/Library/Application Support/sideboard`;
+  it.each([
+    `${AT}/.env`,
+    `${AT}/.env.local`,
+    `${AT}/.Env.production`,
+    `${AT}/.envrc`,
+    `${HOME}/.claude/.credentials.json`,
+    `${HOME}/.claude.json`,
+    `${HOME}/.claude/settings.json`,
+    `${HOME}/.claude/history.jsonl`,
+    `${HOME}/.claude/projects/-Users-alex-jobs/5f0c.jsonl`,
+    `${HOME}/.codex/auth.json`,
+    `${HOME}/.codex/config.toml`,
+    `${HOME}/.config/gh/hosts.yml`,
+    `${HOME}/.netrc`,
+    `${HOME}/.npmrc`,
+    `${HOME}/.git-credentials`,
+    `${AT}/id_ed25519`,
+    `${AT}/id_rsa_stock`,
+    `${AT}/server.pem`,
+    `${AT}/signing.p12`,
+    `${AT}/credentials.json`,
+    `${HOME}/.docker/config.json`,
+    `${HOME}/.kube/config`,
+    `${APP}/settings.json`,
+    `${APP}/global/notes.json`,
+    `${HOME}/library/application support/com.vercel.cli/auth.json`,
+    `${HOME}/.claude/file-history/5f0c/1`,
+  ])('never takes %s, to read or to write', (path) => {
+    const open: RunUses = { ...USES_NOTHING };
+    expect(parseRunUses({ ...open, source: [path] }, HOME)).toBeNull();
+    expect(parseRunUses({ ...open, instructions: [path] }, HOME)).toBeNull();
+    if (path.endsWith('.json') || path.endsWith('.yml')) expect(parseRunUses({ ...open, state: [path] }, HOME)).toBeNull();
+  });
+
+  it.each([
+    `${HOME}/.claude/CLAUDE.md`,
+    `${HOME}/.claude/projects/-Users-alex-jobs/memory/MEMORY.md`,
+    `${HOME}/.claude/skills/count/SKILL.md`,
+    `${HOME}/.codex/AGENTS.md`,
+    `${AT}/env.example`,
+    `${AT}/keys.py`,
+    `${HOME}/Library/Mobile Documents/com~apple~CloudDocs/stock/parts.csv`,
+  ])('still takes %s', (path) => {
+    expect(parseRunUses({ ...USES_NOTHING, source: [path] }, HOME)).not.toBeNull();
+  });
+
   it('sends a database query only as approved, and other reads within their limits', () => {
     const approved: AutomationQuery[] = [{ kind: 'sql', project: 'widgets', text: 'select count(*) from parts' }];
     expect(queryAllowed(approved[0]!, approved)).toBe(true);
@@ -95,6 +142,43 @@ describe('what a run uses', () => {
     expect(queryAllowed(approved[0]!, [])).toBe(false);
     expect(queryAllowed({ kind: 'log', project: 'widgets', text: 'select 1' }, [])).toBe(true);
     expect(queryAllowed({ kind: 'metrics', project: 'widgets', text: '{}' }, [])).toBe(true);
+  });
+});
+
+describe('a command job’s queries', () => {
+  const held: RunApproved = { v: 2, version: 'v1', commit: 'a'.repeat(40), queries: [{ kind: 'sql', project: 'widgets', text: 'select count(*) from parts' }] };
+  const run = { uses, project: true, version: 'v1' };
+
+  it('are recorded by a run of the command, asked for when there may be something new', () => {
+    expect(needsRecordRun(uses)).toBe(true);
+    expect(recordRunAsk(run, null)).toEqual({ recorded: null });
+    expect(recordRunAsk(run, held)).toEqual({ recorded: held.commit });
+    expect(recordRunAsk({ ...run, version: 'v2' }, held)).toEqual({ recorded: null });
+    // With no checkout nothing moves under a version.
+    expect(recordRunAsk({ ...run, project: false }, { ...held, commit: null })).toBeNull();
+    expect(recordRunAsk({ ...run, uses: { ...uses, command: null } }, null)).toBeNull();
+    expect(recordRunAsk({ ...run, uses: { ...uses, limits: null } }, null)).toBeNull();
+  });
+
+  it('are what that version may send, and nothing for another', () => {
+    expect(queryAllowed(held.queries[0]!, approvedQueries('v1', held))).toBe(true);
+    expect(queryAllowed(held.queries[0]!, approvedQueries('v2', held))).toBe(false);
+    expect(approvedQueries('v1', null)).toEqual([]);
+  });
+
+  it('come from a machine that says it ran the command and kept no state', () => {
+    expect(parseRunRecordAnswer({ ok: true, commit: null, ran: true })).not.toBeNull();
+    expect(parseRunRecordAnswer({ ok: true, commit: held.commit, ran: false })).toEqual({ ok: true, commit: held.commit, ran: false });
+    expect(parseRunRecordAnswer({ ok: false, error: 'no checkout' })).not.toBeNull();
+    expect(parseRunRecordAnswer({ ok: true, commit: 'main', ran: true })).toBeNull();
+    expect(parseRunRecordAnswer({ ok: true, commit: null })).toBeNull();
+
+    const command = { attempts: [{ status: 'exit 0', output: '' }], quiet: true, counted: true };
+    const back = { v: 2, run: 'cloud-1', state: null, command, missing: [] };
+    const sent = { run: 'cloud-1', uses };
+    expect(parseRecordReturn(JSON.stringify(back), sent)).toEqual(back);
+    expect(parseRecordReturn(JSON.stringify({ ...back, state: [file(`${AT}/last.json`, 'state', '{}')] }), sent)).toBeNull();
+    expect(parseRecordReturn(JSON.stringify({ ...back, command: null }), sent)).toBeNull();
   });
 });
 
@@ -126,6 +210,14 @@ describe('a run’s files', () => {
     }
     expect(parseRunBundle(parts.join(''))).toEqual(big);
     expect(runDigest(parts.join(''))).toBe(runDigest(JSON.stringify(big)));
+  });
+
+  it('cross in frames that are under the channel’s size in bytes, whatever the characters', () => {
+    // Three bytes each, so a full part of them is the largest frame there is.
+    const [data] = runParts({ ...bundle, run: '€'.repeat(RUN_PART_CHARS * 2) }).slice(1);
+    expect(data).toHaveLength(RUN_PART_CHARS);
+    const frame = JSON.stringify({ type: 'run-files', id: 'i'.repeat(64), run: 'r'.repeat(64), part: 63, parts: 64, data });
+    expect(Buffer.byteLength(frame)).toBeLessThan(1024 * 1024);
   });
 
   it('are refused there when they are not what the bundle says it uses', () => {
