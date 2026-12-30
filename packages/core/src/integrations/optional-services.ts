@@ -5,6 +5,7 @@ import {
   type AppSettings,
   type IntegrationsSettings,
 } from '../store/app-settings.js';
+import { stampEnvRevisions } from '../store/env-revisions.js';
 
 /**
  * Settings → Connectors CLI tokens. PostHog and Sentry were removed
@@ -172,6 +173,26 @@ function clearConnection(integrations: IntegrationsSettings, id: OptionalService
   delete integrations.supabaseViewerName;
 }
 
+/** The cloud's name for a connected token, and the key of its local revision (cloud/connection-item.ts). */
+export const connectionItemId = (id: OptionalServiceId): string => `connector:${id}`;
+
+/** A new revision before the token changes, so the cloud outbox never takes the new one for the one it queued. */
+const stampRevision = (id: OptionalServiceId): void => stampEnvRevisions([connectionItemId(id)]);
+
+const changeListeners = new Set<() => void>();
+
+/** Told after each Connect and Disconnect: the desktop's cloud client sends or takes back the token. */
+export function onOptionalServicesChanged(listener: () => void): () => void {
+  changeListeners.add(listener);
+  return () => void changeListeners.delete(listener);
+}
+
+function saveAndTell(settings: AppSettings): AppSettings {
+  const saved = saveAppSettings(settings);
+  for (const listener of changeListeners) listener();
+  return saved;
+}
+
 /** Verify a token and persist it (vaulted). */
 export async function connectOptionalService(input: {
   id: OptionalServiceId;
@@ -187,7 +208,8 @@ export async function connectOptionalService(input: {
     token: input.token.trim(),
     viewerName: verified.viewerName,
   });
-  return saveAppSettings({ ...current, integrations });
+  stampRevision(input.id);
+  return saveAndTell({ ...current, integrations });
 }
 
 /** Clear a stored optional-service token. Does not revoke remotely. */
@@ -198,7 +220,8 @@ export function disconnectOptionalService(id: OptionalServiceId): AppSettings {
   const current = loadAppSettings();
   const integrations: IntegrationsSettings = { ...current.integrations };
   clearConnection(integrations, id);
-  return saveAppSettings({ ...current, integrations });
+  stampRevision(id);
+  return saveAndTell({ ...current, integrations });
 }
 
 export function optionalServiceConnected(

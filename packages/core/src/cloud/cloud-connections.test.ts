@@ -1,0 +1,331 @@
+import { randomBytes } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isolatedStore } from '../agents/registered-mcp-fixtures.js';
+import { connectOptionalService, disconnectOptionalService } from '../integrations/optional-services.js';
+import { loadAppSettings, saveAppSettings } from '../store/app-settings.js';
+import { connectorCloudChoicesPath } from '../store/connector-cloud-choices.js';
+import { setEnvVar } from '../store/env-vars.js';
+import type { CloudClient } from './client/cloud-client.js';
+import { chatConnectionTokens, noteConnectionsListed, sharedConnectionToken, withheldConnectionTokens } from './connection-tokens.js';
+import { collectEnvFiles } from './env-files/collect.js';
+import { writeReturnedEnvFile } from './env-files/returned.js';
+import { releasableItems } from './host/launch-release.js';
+import { unstar } from './lead/handback-chats.js';
+import { MacCloudAgent } from './mac-agent.js';
+import { setConnectionMacOnly } from './mac-connectors.js';
+import { updateMacCloudState } from './mac-state.js';
+import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
+import { addPhone, approveAsOwner } from './testing/flows.js';
+import { agentMessage, mirrorMac, userMessage } from './testing/mirror-mac.js';
+
+/**
+ * S1 of sharing the connected Vercel and Supabase tokens with the cloud
+ * (docs/system/self-hosted-cloud.md §28), over a real relay and cloud host.
+ * No shipped host lists `connections` yet: `hosts.listed` plays one that does.
+ * Every token here is made up, and no vendor is called.
+ */
+
+const hosts = vi.hoisted(() => ({ listed: true }));
+
+vi.mock('./host/host-automation-wiring.js', async (original) => ({
+  ...(await original<typeof import('./host/host-automation-wiring.js')>()),
+  welcomeFeatures: () => (hosts.listed ? { features: ['connections'] } : {}),
+}));
+
+// Connect checks a token with its vendor: answered here.
+vi.mock('../http/fetch.js', async (original) => {
+  const real = await original<typeof import('../http/fetch.js')>();
+  return {
+    ...real,
+    httpFetch: (...args: Parameters<typeof real.httpFetch>) => {
+      const url = String(args[0]);
+      if (url.startsWith('https://api.vercel.com/')) return Promise.resolve(new Response(JSON.stringify({ user: { username: 'made-up' } })));
+      if (url.startsWith('https://api.supabase.com/')) return Promise.resolve(new Response(JSON.stringify([{ name: 'made-up' }])));
+      return real.httpFetch(...args);
+    },
+  };
+});
+
+let store: ReturnType<typeof isolatedStore>;
+let macDir: string;
+let stack: CloudStack;
+let agent: MacCloudAgent | null = null;
+const closers: (() => unknown)[] = [];
+const prevEnv = { ...process.env };
+let vercel: string;
+let supabase: string;
+
+beforeEach(async () => {
+  hosts.listed = true;
+  store = isolatedStore();
+  macDir = join(store.dataDir, 'cloud');
+  mkdirSync(macDir, { recursive: true });
+  process.env.SIDEBOARD_APP_DATA = store.dataDir;
+  process.env.SIDEBOARD_SECRET_VAULT = 'plain';
+  vercel = `made-up-vercel-${canary()}`;
+  supabase = `sbp_${randomBytes(20).toString('hex')}`;
+  stack = await startCloudStack();
+});
+
+afterEach(async () => {
+  agent?.stop();
+  agent = null;
+  for (const close of closers.splice(0)) await close();
+  await stack.close();
+  for (const key of ['SIDEBOARD_APP_DATA', 'SIDEBOARD_SECRET_VAULT']) {
+    if (prevEnv[key] === undefined) delete process.env[key];
+    else process.env[key] = prevEnv[key];
+  }
+  store.cleanup();
+});
+
+/** Saved as Connect saves them, without its call to the vendor. */
+function connected(): void {
+  const settings = loadAppSettings();
+  saveAppSettings({ ...settings, integrations: { ...settings.integrations, vercelToken: vercel, supabaseAccessToken: supabase } });
+}
+
+async function startAgent(): Promise<MacCloudAgent> {
+  agent = new MacCloudAgent({ relayUrl: stack.relayUrl, accountToken: stack.macToken, dir: macDir });
+  await agent.start();
+  return agent;
+}
+
+/** A deployed host and the desktop's agent, waiting for Approve. */
+async function deployed(): Promise<MacCloudAgent> {
+  updateMacCloudState((s) => ({ ...s, relay: { deviceId: stack.deviceId, relayUrl: stack.relayUrl, origin: stack.origin }, execKey: stack.execKey(), ownerSecret: stack.ownerSecret, ownerSecretState: 'set' }), macDir);
+  return startAgent();
+}
+
+async function approved(ids: string[] = []): Promise<{ mac: MacCloudAgent; message: string }> {
+  const mac = await deployed();
+  const done = await mac.approve(ids);
+  expect(done.ok).toBe(true);
+  await until(() => !stack.host.hold, 5000, 'attested');
+  return { mac, message: done.message };
+}
+
+/** The desktop restarts: a new session, with whatever the host now lists. */
+async function restarted(): Promise<MacCloudAgent> {
+  agent?.stop();
+  const mac = await startAgent();
+  await until(() => mac.status().role === 'owner' && !mac.status().hold, 5000, 'resumed');
+  return mac;
+}
+
+const items = () => stack.host.store.vault().items;
+const onHost = (id: string) => items().find((i) => i.id === id);
+const revoked = (id: string, version: number) => stack.host.state.revoked.includes(`${id}@${version}`);
+const clientOf = (a: MacCloudAgent) => (a as unknown as { client: CloudClient }).client;
+const inOutbox = (a: MacCloudAgent) =>
+  clientOf(a).state.ops.flatMap((o) => (o.op.kind === 'push' ? (o.op.payload.refs as { itemId: string }[]).map((r) => r.itemId) : [])).filter((id) => id.startsWith('connector:'));
+const row = (a: MacCloudAgent, service: 'vercel' | 'supabase') => a.status().connections.rows[service];
+
+/** A git checkout with an env file that names both tokens among other lines. */
+function checkout(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'connections-checkout-'));
+  closers.push(() => rmSync(dir, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q'], { cwd: dir });
+  writeFileSync(join(dir, '.env'), `KEEP=1\nVERCEL_TOKEN=${vercel}\nDB_URL=https://x:${supabase}@db.example\nALSO=2\n`);
+  return dir;
+}
+
+const sentEnv = async (dir: string) => {
+  const found = await collectEnvFiles(dir, withheldConnectionTokens(macDir));
+  return { text: Buffer.from(found.files[0]!.data, 'base64').toString(), left: found.left };
+};
+
+describe('S1: connected tokens are shared with a cloud that takes them', { timeout: 60_000 }, () => {
+  it('does nothing for a host that does not list connections', async () => {
+    hosts.listed = false;
+    connected();
+    setEnvVar({ key: 'VERCEL_COPY', value: vercel, scope: 'account' });
+    const { mac } = await approved(['env::VERCEL_COPY']);
+    await mac.syncSecrets();
+    expect(items().map((i) => i.id)).toEqual(['env::VERCEL_COPY']);
+    expect(mac.status().connections).toEqual({ rows: {}, notice: false });
+    expect((await sentEnv(checkout())).left).toEqual([]);
+    expect(chatConnectionTokens(macDir)).toEqual([]);
+  });
+
+  it('sends each as a connector item named for its CLI, which no launch is given', async () => {
+    connected();
+    const { mac } = await approved();
+    await until(() => row(mac, 'vercel')?.state === 'shared' && row(mac, 'supabase')?.state === 'shared', 5000, 'shared');
+    expect(items().map((i) => [i.id, i.name, i.kind, i.project, i.value, i.version])).toEqual([
+      ['connector:vercel', 'VERCEL_TOKEN', 'connector', '', vercel, 1],
+      ['connector:supabase', 'SUPABASE_ACCESS_TOKEN', 'connector', '', supabase, 1],
+    ]);
+    // Approve's sheet said so: no notice after it.
+    expect(mac.status().connections.notice).toBe(false);
+    const launch = releasableItems(items(), { project: store.repoA } as never, 'claude', new Set(), false);
+    expect(launch).toEqual({ env: {}, withheld: [] });
+    const elsewhere = `${stack.relayLog.join('\n')}\n${JSON.stringify(mac.status())}\n${JSON.stringify(clientOf(mac).state)}\n${JSON.stringify(mac.cloudSecrets())}`;
+    expect(elsewhere).not.toContain(vercel);
+    expect(elsewhere).not.toContain(supabase);
+    expect(mac.cloudSecrets().map((s) => s.key)).toEqual(['Vercel connection (VERCEL_TOKEN)', 'Supabase connection (SUPABASE_ACCESS_TOKEN)']);
+  });
+
+  it('keeps one marked This Mac only out of the vault and the outbox, and takes it back when marked later', async () => {
+    connected();
+    setConnectionMacOnly('vercel', true);
+    const { mac } = await approved();
+    await mac.syncSecrets();
+    expect(onHost('connector:vercel')).toBeUndefined();
+    expect(inOutbox(mac)).toEqual([]);
+    expect(row(mac, 'vercel')).toEqual({ state: 'mac-only' });
+
+    await mac.connections.setMacOnly('supabase', true);
+    await until(() => revoked('connector:supabase', 1) && !onHost('connector:supabase'), 5000, 'taken back');
+    await mac.syncSecrets();
+    expect(inOutbox(mac)).toEqual([]);
+
+    // Off again: a newer version, since the first is revoked.
+    await mac.connections.setMacOnly('supabase', false);
+    await until(() => onHost('connector:supabase')?.value === supabase, 5000, 'sent again');
+    expect(onHost('connector:supabase')!.version).toBeGreaterThan(1);
+  });
+
+  it('on a host approved earlier, sends nothing before Got it', async () => {
+    connected();
+    hosts.listed = false;
+    await approved();
+    hosts.listed = true;
+    const mac = await restarted();
+    await mac.syncSecrets();
+    expect(items()).toEqual([]);
+    expect(inOutbox(mac)).toEqual([]);
+    expect(row(mac, 'vercel')).toEqual({ state: 'pending', reason: 'Waiting for Got it in Needs you.' });
+    expect(mac.status().connections.notice).toBe(true);
+    expect([mac.connections.claimNotification(), mac.connections.claimNotification()]).toEqual([true, false]);
+    // Not shared yet, so its raw copies still go as before.
+    expect((await sentEnv(checkout())).left).toEqual([]);
+
+    mac.connections.ackNotice();
+    await until(() => Boolean(onHost('connector:vercel') && onHost('connector:supabase')), 5000, 'sent after Got it');
+    expect(mac.status().connections.notice).toBe(false);
+  });
+
+  it('sends on Connect, sends a new token as a newer version, and revokes on Disconnect', async () => {
+    const { mac } = await approved();
+    await connectOptionalService({ id: 'vercel', token: vercel });
+    await until(() => onHost('connector:vercel')?.value === vercel, 5000, 'sent on connect');
+
+    const next = `made-up-vercel-${canary()}`;
+    await connectOptionalService({ id: 'vercel', token: next });
+    await until(() => onHost('connector:vercel')?.value === next, 5000, 'new token');
+    expect(onHost('connector:vercel')!.version).toBe(2);
+
+    disconnectOptionalService('vercel');
+    await until(() => revoked('connector:vercel', 2) && !onHost('connector:vercel'), 5000, 'revoked');
+    await mac.syncSecrets();
+    expect(onHost('connector:vercel')).toBeUndefined();
+    expect(mac.status().connections.rows).toEqual({});
+  });
+
+  it('keeps one the person removed from their cloud out until Share', async () => {
+    connected();
+    const { mac } = await approved();
+    await until(() => Boolean(onHost('connector:vercel')), 5000, 'sent');
+    await mac.revoke('connector:vercel', 1);
+    await until(() => !onHost('connector:vercel'), 5000, 'removed');
+    await mac.syncSecrets();
+    expect(onHost('connector:vercel')).toBeUndefined();
+    expect(row(mac, 'vercel')).toEqual({ state: 'not-shared', reason: 'You removed it from your cloud.' });
+
+    await mac.connections.share('vercel');
+    await until(() => onHost('connector:vercel')?.value === vercel, 5000, 'shared again');
+    await until(() => row(mac, 'vercel')?.state === 'shared', 5000, 'row');
+  });
+
+  it('keeps out one removed on the phone', async () => {
+    connected();
+    const { mac } = await approved();
+    const phone = await addPhone(stack, clientOf(mac));
+    closers.push(() => phone.close());
+    await until(() => Boolean(onHost('connector:supabase')), 5000, 'sent');
+    const { revokeSecret } = await import('./client/client-flows.js');
+    await revokeSecret(phone, 'connector:supabase', 1);
+    await until(() => !onHost('connector:supabase'), 5000, 'removed');
+    const after = await restarted();
+    await after.syncSecrets();
+    expect(onHost('connector:supabase')).toBeUndefined();
+    expect(row(after, 'supabase')).toMatchObject({ state: 'not-shared' });
+  });
+
+  it('shares nothing while the choices file cannot be read, and sends no raw copy either', async () => {
+    connected();
+    writeFileSync(connectorCloudChoicesPath(), '{"macOnly": "vercel"}');
+    const { mac } = await approved();
+    await mac.syncSecrets();
+    expect(items()).toEqual([]);
+    expect(inOutbox(mac)).toEqual([]);
+    expect(sharedConnectionToken('supabase', macDir)).toBeNull();
+    const env = await sentEnv(checkout());
+    expect(env.text).toBe('KEEP=1\nALSO=2\n');
+  });
+
+  it('leaves a shared token out of env files and Settings → Environment keys, and only then', async () => {
+    connected();
+    setEnvVar({ key: 'VERCEL_COPY', value: vercel, scope: 'account' });
+    setEnvVar({ key: 'OTHER', value: 'plain', scope: 'account' });
+    const { mac, message } = await approved(['env::VERCEL_COPY', 'env::OTHER']);
+    expect(items().map((i) => i.id).sort()).toEqual(['connector:supabase', 'connector:vercel', 'env::OTHER']);
+    expect(message).toContain('Left out, because your cloud gets their token from Settings → Connectors: VERCEL_COPY.');
+    expect(mac.candidates().find((c) => c.key === 'VERCEL_COPY')).toMatchObject({ leftOut: true, connection: true });
+    expect((await mac.addToCloud(['env::VERCEL_COPY'])).refused).toMatchObject([{ id: 'env::VERCEL_COPY' }]);
+
+    const dir = checkout();
+    const env = await sentEnv(dir);
+    expect(env.text).toBe('KEEP=1\nALSO=2\n');
+    expect(env.left).toEqual([
+      { file: '.env', key: 'VERCEL_TOKEN', why: 'connection' },
+      { file: '.env', key: 'DB_URL', why: 'connection' },
+    ]);
+    // Coming back, the lines that never went up stay.
+    expect(await writeReturnedEnvFile(dir, '.env', Buffer.from('KEEP=3\n'), [vercel, supabase])).toEqual({ ok: true });
+    expect((await sentEnv(dir)).left).toHaveLength(2);
+
+    await mac.connections.setMacOnly('vercel', true);
+    expect((await sentEnv(checkout())).left).toEqual([{ file: '.env', key: 'DB_URL', why: 'connection' }]);
+    expect(mac.candidates().find((c) => c.key === 'VERCEL_COPY')?.leftOut).toBeUndefined();
+  });
+
+  it('stars a connected token in copied chats, and starts over a session the host holds unstarred', async () => {
+    connected();
+    const { mac } = await approveAsOwner(stack);
+    closers.push(() => mac.close());
+    const env = mirrorMac(() => mac);
+    closers.push(() => env.close());
+    const chat = env.chat(env.project('alpha'), { title: `deploy ${vercel}`, sessionId: '11111111-1111-4111-8111-111111111111', messages: [userMessage(`use ${vercel}`), agentMessage(`and ${supabase}`)] });
+    env.writeSession(chat, [{ type: 'user', text: `export VERCEL_TOKEN=${vercel}` }]);
+    const sessionText = () => env.sent.flatMap((c) => (c.cmd === 'chunk' ? [Buffer.from(c.data, 'base64').toString()] : [])).join('');
+
+    await env.pass();
+    expect(sessionText()).toContain(vercel);
+
+    // The host is upgraded: what is copied is looked at again.
+    env.sent.length = 0;
+    noteConnectionsListed(true, env.settingsDir);
+    await env.mirror.changed();
+    await env.pass();
+    const all = `${JSON.stringify(env.sent)}\n${sessionText()}`;
+    expect(env.sent.some((c) => c.cmd === 'reset-session')).toBe(true);
+    expect(sessionText()).toContain(`export VERCEL_TOKEN=${'*'.repeat(vercel.length)}`);
+    expect(all).not.toContain(vercel);
+    expect(all).not.toContain(supabase);
+  });
+
+  it('gives the Mac its own bytes back from the cloud’s session, starred or not', () => {
+    connected();
+    const mine = Buffer.from(`one ${vercel}\n`);
+    const added = 'two\n';
+    for (const theirs of [`one ${'*'.repeat(vercel.length)}\n${added}`, `one ${vercel}\n${added}`]) {
+      expect(unstar(mine, Buffer.from(theirs), true).toString()).toBe(`one ${vercel}\n${added}`);
+    }
+  });
+});

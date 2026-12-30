@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { withheldConnectionTokens } from './connection-tokens.js';
 import { collectEnvFiles } from './env-files/collect.js';
 import type { LeftOut } from './env-files/wire.js';
 import type { MirrorCommand } from './mirror-wire.js';
@@ -68,7 +69,7 @@ export class MacMirrorEnv {
       const before = this.scanned.get(target.workspaceId);
       if (before && before.signature === target.signature && this.now() - before.at < SCAN_EVERY_MS) continue;
       try {
-        const found = await collectEnvFiles(target.checkout);
+        const found = await collectEnvFiles(target.checkout, withheldConnectionTokens(this.dir()));
         const hash = createHash('sha256').update(JSON.stringify(found)).digest('hex');
         if (before?.hash !== hash) {
           const result = (await send({ cmd: 'env', workspaceId: target.workspaceId, ...found })) as { refused?: LeftOut[] } | undefined;

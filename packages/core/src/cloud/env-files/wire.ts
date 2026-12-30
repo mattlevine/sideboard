@@ -16,6 +16,7 @@ export type EnvFile = {
 
 export type LeftOutWhy =
   | 'token'
+  | 'connection'
   | 'vpn'
   | 'private-key'
   | 'settings-local'
@@ -39,6 +40,7 @@ export const MAX_ENV_FILES = 100;
 
 export const LEFT_OUT_TEXT: Record<LeftOutWhy, string> = {
   token: 'a GitHub, Fly or Sprites token',
+  connection: 'your cloud gets this token from Settings → Connectors',
   vpn: 'a VPN config or VPN credential',
   'private-key': 'a private key',
   'settings-local': 'settings.local.toml stays on the Mac',

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { knownConnectionTokens } from '../connection-tokens.js';
 import { envPathProblem, filterEnvFile } from '../env-files/filter.js';
 import { writeReturnedEnvFile } from '../env-files/returned.js';
 import type { ReturnedEnvFile } from '../handoff-wire.js';
@@ -68,7 +69,9 @@ export function stageEnv(dir: string, checkout: string, workspaceId: string, fil
     // One made there (by a setup script, say) never takes the place of one of this Mac's.
     if (mine && created) continue;
     // What went up was this file without the lines that stay here: still that, so nothing changed.
-    if (mine && filterEnvFile(path, mine).content?.equals(Buffer.from(data, 'base64'))) delete staged[path];
+    // Without a shared connection's token, or with it where it was not shared when the file went (§28).
+    const went = Buffer.from(data, 'base64');
+    if (mine && [knownConnectionTokens(), []].some((shared) => filterEnvFile(path, mine, path, shared).content?.equals(went))) delete staged[path];
     else staged[path] = { data, mine: hash(mine) };
   }
   keep(dir, workspaceId, staged);
@@ -92,7 +95,7 @@ export async function releaseEnv(dir: string, checkout: string, workspaceId: str
       mkdirSync(dirname(aside), { recursive: true, mode: 0o700 });
       writeFileSync(aside, mine, { mode: 0o600 });
     }
-    const wrote = await writeReturnedEnvFile(checkout, path, Buffer.from(entry.data, 'base64')).catch(() => ({ ok: false as const, why: 'unwritable' }));
+    const wrote = await writeReturnedEnvFile(checkout, path, Buffer.from(entry.data, 'base64'), knownConnectionTokens()).catch(() => ({ ok: false as const, why: 'unwritable' }));
     if (wrote.ok) delete staged[path];
     else out.refused.push({ path, why: WHY[wrote.why] ?? wrote.why });
   }

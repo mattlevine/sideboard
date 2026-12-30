@@ -8,6 +8,7 @@ import { NeedsYouCloudQueued } from './NeedsYouCloudQueued';
 import { NeedsYouCloudReturns } from './NeedsYouCloudReturns';
 import { NeedsYouCloudSignIns } from './NeedsYouCloudSignIns';
 import { NeedsYouCloudAssistants } from './NeedsYouCloudAssistants';
+import { CloudConnectionApprovalList, NeedsYouCloudConnections } from './CloudConnectionShare';
 import { CloudMcpApprovalList, NeedsYouCloudMcp } from './CloudMcpShare';
 
 /**
@@ -36,6 +37,7 @@ export function NeedsYouCloud({ status }: { status: MacCloudStatus | null }) {
       <NeedsYouCloudNotices notices={status?.notices ?? []} />
       <NeedsYouCloudAssistants consents={status?.consents ?? []} writeAsks={status?.writeAsks ?? []} />
       <NeedsYouCloudMcp status={status} />
+      <NeedsYouCloudConnections status={status} />
       <CloudApproval status={status} />
       <NeedsYouCloudCopy status={status} />
     </>
@@ -100,6 +102,7 @@ function CloudApproval({ status }: { status: MacCloudStatus | null }) {
             <span className="connector-code">{view.execCode}</span>
           </div>
           <CloudMcpApprovalList status={status} />
+          <CloudConnectionApprovalList status={status} />
           {candidates.some((c) => c.kind !== 'mcp') ? (
             <div className="cloud-approve-items">
               <div className="settings-hint">Also in my cloud (off until you check it):</div>
@@ -121,9 +124,14 @@ function CloudApproval({ status }: { status: MacCloudStatus | null }) {
                   ) : null}
                 </div>
               ))}
-              {candidates.some((c) => c.leftOut && c.kind !== 'mcp') ? (
+              {candidates.some((c) => c.leftOut && c.kind !== 'mcp' && !c.connection) ? (
                 <div className="settings-hint">
-                  Left out, because GitHub, Fly and Sprites tokens never go to the cloud: {candidates.filter((c) => c.leftOut && c.kind !== 'mcp').map((c) => c.key).join(', ')}
+                  Left out, because GitHub, Fly and Sprites tokens never go to the cloud: {candidates.filter((c) => c.leftOut && c.kind !== 'mcp' && !c.connection).map((c) => c.key).join(', ')}
+                </div>
+              ) : null}
+              {candidates.some((c) => c.connection) ? (
+                <div className="settings-hint">
+                  Left out, because your cloud gets their token from Settings → Connectors: {candidates.filter((c) => c.connection).map((c) => c.key).join(', ')}
                 </div>
               ) : null}
             </div>

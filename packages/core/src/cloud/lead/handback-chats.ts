@@ -15,7 +15,8 @@ import { withOutgoing } from '../cloud-led-outgoing.js';
 import { CLOUD_ALSO_PREFIX, CLOUD_HEADING_PREFIX, isResumeNote } from '../../threads/injected-notices.js';
 import { createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../../store/thread-store.js';
 import type { Thread, ThreadMessage } from '../../types/thread.js';
-import { maskTokens } from '../github/credentials.js';
+import { knownConnectionTokens } from '../connection-tokens.js';
+import { maskSecrets } from '../github/credentials.js';
 import type { HandoffChat, HandoffSession } from '../handoff-wire.js';
 import { chatsIn } from './eligibility.js';
 
@@ -44,17 +45,19 @@ export type ReturnedChatsInput = {
 const NOTE_CHARS = 40_000;
 
 /** As the upload starred them: a token is ASCII, and the stars are as long. */
-const masked = (bytes: Buffer): Buffer => Buffer.from(maskTokens(bytes.toString('latin1')), 'latin1');
+const masked = (bytes: Buffer): Buffer => Buffer.from(maskSecrets(bytes.toString('latin1'), knownConnectionTokens()), 'latin1');
 
 /**
  * The cloud's copy of a session file with this Mac's own bytes back wherever
- * the two agree once starred: stars never go over a token the Mac has.
+ * the two agree once starred: stars never go over a token the Mac has. The
+ * cloud's byte may also be this Mac's own, where a connected token went up
+ * before the host took connections and so was not starred (§28).
  */
 export function unstar(mine: Buffer, theirs: Buffer, lines: boolean): Buffer {
   const starred = masked(mine);
   const most = Math.min(starred.length, theirs.length);
   let same = 0;
-  while (same < most && starred[same] === theirs[same]) same += 1;
+  while (same < most && (starred[same] === theirs[same] || mine[same] === theirs[same])) same += 1;
   if (lines && same < mine.length) same = mine.lastIndexOf(0x0a, same - 1) + 1;
   return Buffer.concat([mine.subarray(0, same), theirs.subarray(same)]);
 }

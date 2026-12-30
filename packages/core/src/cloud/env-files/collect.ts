@@ -63,8 +63,11 @@ async function readConfined(root: string, rel: string): Promise<{ bytes: Buffer;
   }
 }
 
-/** Throws when git cannot list the files: an empty answer would delete the cloud's copies. */
-export async function collectEnvFiles(checkout: string): Promise<EnvDelivery> {
+/**
+ * `shared`: token values the cloud gets another way (§28), left out of every file.
+ * Throws when git cannot list the files: an empty answer would delete the cloud's copies.
+ */
+export async function collectEnvFiles(checkout: string, shared: readonly string[] = []): Promise<EnvDelivery> {
   const root = await realpath(checkout);
   const left: LeftOut[] = [];
   const listed = listedEnvFiles(root);
@@ -94,7 +97,7 @@ export async function collectEnvFiles(checkout: string): Promise<EnvDelivery> {
       left.push({ file: path, why: read });
       continue;
     }
-    const filtered = filterEnvFile(path, read.bytes, read.target);
+    const filtered = filterEnvFile(path, read.bytes, read.target, shared);
     left.push(...filtered.left);
     if (!filtered.content) continue;
     if (files.length >= MAX_ENV_FILES || total + filtered.content.length > MAX_ENV_TOTAL_BYTES) {

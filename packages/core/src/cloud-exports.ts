@@ -14,6 +14,7 @@ export { startCloudHostFromEnv } from './cloud/host/serve-cloud.js';
 export type { CloudServeHandle } from './cloud/host/serve-cloud.js';
 export { MacCloudAgent } from './cloud/mac-agent.js';
 export type { McpShare, McpShareView } from './cloud/mac-mcp-share.js';
+export { setConnectionMacOnly, type ConnectionShare, type ConnectionShareView } from './cloud/mac-connectors.js';
 export type { CloudAutomationApi, CloudKeyWarning, CloudRunsDraft, CloudRunsView } from './ipc/cloud-automation-types.js';
 export type { PreparedCloudRuns } from './cloud/automation/mac-grant.js';
 export type { CloudResponderApi, CloudResponderView, ResponderDraft, ResponderKeyDraft, ResponderRequestDraft, ResponderToolDraft } from './ipc/cloud-responder-types.js';

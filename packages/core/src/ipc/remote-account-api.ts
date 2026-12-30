@@ -7,6 +7,7 @@ import type { CloudGithub } from '../cloud/client/github-app.js';
 import type { CloudSignIns } from '../cloud/client/sign-in.js';
 import type { SignInService } from '../cloud/sign-in.js';
 import type { PublicAppSettings } from '../store/app-settings.js';
+import type { OptionalServiceId } from '../integrations/optional-services.js';
 
 /** Macs registered on the signed-in relay account. */
 export interface RemoteAccountIpc {
@@ -55,6 +56,10 @@ export interface RemoteAccountIpc {
   shareCloudMcp(serverId: string): Promise<void>;
   skipCloudMcpSignIn(serverId: string): Promise<void>;
   ackCloudMcpNotice(): Promise<void>;
+  /** §28: a connected token's This Mac only switch, Share after removing it, and Got it on the one-time notice. */
+  setCloudConnectionMacOnly(service: OptionalServiceId, macOnly: boolean): Promise<void>;
+  shareCloudConnection(service: OptionalServiceId): Promise<void>;
+  ackCloudConnectionsNotice(): Promise<void>;
   /** Applied only when `confirmed` names exactly what the change widens against the host's current policy version (checked in main). */
   setCloudMcpPolicy(change: CloudMcpPolicyChange, confirmed: PolicyConfirmation): Promise<{ ok: boolean; message: string; review?: true }>;
   /** Phones and Macs on the cloud host's client list, with Remove for a lost one. */

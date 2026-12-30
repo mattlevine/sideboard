@@ -31,7 +31,8 @@ export function withMacLines(cloud: string, dropped: Dropped[]): string {
 
 export type ReturnedResult = { ok: true } | { ok: false; why: LeftOutWhy | 'kept-yours' | 'not-an-env-file' };
 
-export async function writeReturnedEnvFile(checkout: string, path: string, cloud: Buffer): Promise<ReturnedResult> {
+/** `shared`: this Mac's connected tokens (§28). Its lines holding one stay, as they never went up. */
+export async function writeReturnedEnvFile(checkout: string, path: string, cloud: Buffer, shared: readonly string[] = []): Promise<ReturnedResult> {
   const problem = envPathProblem(path);
   if (problem) return { ok: false, why: problem };
   if (!isScrubName(path) && !listedEnvFiles(checkout).includes(path)) return { ok: false, why: 'not-an-env-file' };
@@ -43,7 +44,7 @@ export async function writeReturnedEnvFile(checkout: string, path: string, cloud
   let content = cloud;
   if (stat) {
     if (stat.size > MAX_ENV_FILE_BYTES) return { ok: false, why: 'kept-yours' };
-    const mine = filterEnvFile(path, await readFile(target));
+    const mine = filterEnvFile(path, await readFile(target), path, shared);
     // A file that never went up (a VPN config, a key) is not the cloud's to replace.
     if (!mine.content) return { ok: false, why: 'kept-yours' };
     content = Buffer.from(withMacLines(cloud.toString('latin1'), mine.dropped), 'latin1');

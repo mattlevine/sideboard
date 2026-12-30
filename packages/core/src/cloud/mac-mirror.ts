@@ -9,7 +9,8 @@ import { normalizeWorktreePath } from '../git/worktree-labels.js';
 import { workspaceRowLabel } from '../git/worktree-labels.js';
 import { isGlobalRepoPath } from '../store/global-workspace.js';
 import type { Thread } from '../types/thread.js';
-import { maskTokens } from './github/credentials.js';
+import { chatConnectionTokens } from './connection-tokens.js';
+import { maskSecrets } from './github/credentials.js';
 import { listMac, listProjectId, listProjectName, listWorkspaceId } from './list-ids.js';
 import { MacMirrorEnv, writeEnvSent, type EnvTarget } from './mac-mirror-env.js';
 import { MacMirrorFiles, type FilesTarget } from './mac-mirror-files.js';
@@ -65,9 +66,9 @@ const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const sha = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
 /** A chat as last looked at: it goes again when any of these changed. */
 const signatureOf = (thread: Thread) => `${thread.updatedAt}|${thread.status}|${thread.sessionId ?? ''}`;
-const masked = <T>(value: T): T => JSON.parse(maskTokens(JSON.stringify(value))) as T;
+const masked = <T>(value: T, tokens: readonly string[]): T => JSON.parse(maskSecrets(JSON.stringify(value), tokens)) as T;
 /** Byte for byte: a token is ASCII, and stars are as long as what they replace. */
-const maskedBytes = (bytes: Buffer): Buffer => Buffer.from(maskTokens(bytes.toString('latin1')), 'latin1');
+const maskedBytes = (bytes: Buffer, tokens: readonly string[]): Buffer => Buffer.from(maskSecrets(bytes.toString('latin1'), tokens), 'latin1');
 
 type Sent = { signature: string; have: MirrorHave };
 
@@ -105,6 +106,8 @@ export class MacMirror {
   private missing: NotCopied[] = [];
   /** Of the pass that is running. */
   private check: () => void = () => {};
+  /** Connected tokens starred in what this pass copies (§28). */
+  private tokens: string[] = [];
 
   constructor(
     private readonly opts: {
@@ -255,6 +258,7 @@ export class MacMirror {
       this.progress = { chats: 0, syncedAt: null, error: null };
       return;
     }
+    this.tokens = chatConnectionTokens(dir);
     const chosen = JSON.stringify(settings);
     // Before every send, each chunk included: Keep, Stop and another host end the pass at once.
     this.check = () => {
@@ -382,8 +386,8 @@ export class MacMirror {
   }
 
   private async sendList(workspaces: MirrorWorkspace[], projects: MirrorProject[]): Promise<void> {
-    const clean = masked(workspaces);
-    const offer = masked(projects);
+    const clean = masked(workspaces, this.tokens);
+    const offer = masked(projects, this.tokens);
     const hash = sha(JSON.stringify([clean, offer]));
     if (hash === this.listHash && this.now() - this.listAt < LIST_EVERY_MS) return;
     await this.send({ cmd: 'directory', workspaces: clean, projects: offer });
@@ -397,7 +401,7 @@ export class MacMirror {
       this.returned.delete(thread.id);
     }
     const have = this.chats.get(thread.id)?.have ?? ((await this.send({ cmd: 'have', chatId: thread.id })) as MirrorHave);
-    const record = masked(exportChatRecord(thread));
+    const record = masked(exportChatRecord(thread), this.tokens);
     const hashes = record.messages.map((m) => sha(JSON.stringify(m)));
     let from = 0;
     while (from < hashes.length && from < have.messages.length && hashes[from] === have.messages[from]) from += 1;
@@ -441,12 +445,20 @@ export class MacMirror {
         await giveUp(file.size);
         continue;
       }
-      const bytes = maskedBytes(await readFile(join(root, file.path)));
+      const raw = await readFile(join(root, file.path));
+      const bytes = maskedBytes(raw, this.tokens);
       const lines = file.path.endsWith('.jsonl');
       // A line still being written waits for the next pass.
       const end = lines ? bytes.lastIndexOf(0x0a) + 1 : bytes.length;
       let offset = held[file.path]?.size ?? 0;
       if (offset > end || (offset > 0 && sha(bytes.subarray(0, offset)) !== held[file.path]!.sha256)) {
+        // The host took it before a connected token in it was starred: its session starts over, starred.
+        if (this.tokens.length && offset <= end && sha(maskedBytes(raw, []).subarray(0, offset)) === held[file.path]!.sha256) {
+          await this.send({ cmd: 'reset-session', chatId: thread.id });
+          have.session = null;
+          for (const sent of [...this.sizes.keys()]) if (sent.startsWith(`${thread.id}/`)) this.sizes.delete(sent);
+          return this.sendSession(thread, have, budget);
+        }
         // Rewritten here, so it is no longer an append: the host keeps what it has.
         await giveUp(end);
         continue;

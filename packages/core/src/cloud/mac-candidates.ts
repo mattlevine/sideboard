@@ -1,7 +1,9 @@
 import { loadAppSettings } from '../store/app-settings.js';
 import { listEnvKeys } from '../store/env-vars.js';
 import { connectorKindFor } from './cli/sprites-connectors.js';
-import { isWithheldFromCloud } from './github/credentials.js';
+import { withheldConnectionTokens } from './connection-tokens.js';
+import { CONNECTION_TOKEN_REASON, connectionLeftOutNote } from './connection-item.js';
+import { isWithheldFromCloud, leftOutNote, WITHHELD_CREDENTIAL_REASON } from './github/credentials.js';
 import { cloudMcpServers, mcpLeftOutReason } from './mac-mcp.js';
 import { needsHostSignIn } from './mac-mcp-share.js';
 import { readMacCloudState } from './mac-state.js';
@@ -17,17 +19,34 @@ import type { Pushed } from './mac-pushed.js';
  * unless marked, and a shared key is never released to a launch in preview.
  * An MCP server is never marked: its credentials stay on the cloud host.
  */
-export type CloudCandidate = { id: string; key: string; project: string; pushed: boolean; cloudOnly: boolean; kind?: 'env' | 'mcp'; signIn?: boolean; connector?: boolean; leftOut?: boolean }; // connector: a Sprites Connector key (§21.23); leftOut: a GitHub, Fly or Sprites token, never sent to the cloud (§2.5, S4)
+// connector: a Sprites Connector key (§21.23). leftOut: never sent as this key; a GitHub, Fly or Sprites token
+// (§2.5, S4), or with `connection` a shared Vercel or Supabase token, which goes as its connection (§28).
+export type CloudCandidate = { id: string; key: string; project: string; pushed: boolean; cloudOnly: boolean; kind?: 'env' | 'mcp'; signIn?: boolean; connector?: boolean; leftOut?: boolean; connection?: boolean };
+
+/** The chosen ids that can go, and those left out: refused one by one, and by name with their reason in the note. */
+export function splitLeftOut(all: CloudCandidate[], ids: string[]): { rest: string[]; refused: { id: string; reason: string }[]; note: string } {
+  const out = all.filter((c) => ids.includes(c.id) && c.leftOut);
+  const names = (shared: boolean) => out.filter((c) => Boolean(c.connection) === shared).map((c) => c.key);
+  return {
+    rest: ids.filter((id) => !out.some((c) => c.id === id)),
+    refused: out.map((c) => ({ id: c.id, reason: c.connection ? CONNECTION_TOKEN_REASON : WITHHELD_CREDENTIAL_REASON })),
+    note: leftOutNote(names(false)) + connectionLeftOutNote(names(true)),
+  };
+}
 
 /** Settings → Environment keys and remote MCP servers a project can take to the cloud. Names only. */
 export function cloudCandidates(dir: string): CloudCandidate[] {
   const pushed = (readMacCloudState(dir).stack?.pushed ?? {}) as Pushed;
   const values = loadAppSettings().environment;
+  const tokens = withheldConnectionTokens(dir);
   const env = listEnvKeys()
     .filter((k) => !k.ambiguous && !k.orphaned)
     .map((k): CloudCandidate => {
       const id = `env:${k.repoPath ?? ''}:${k.key}`;
-      return { id, key: k.key, project: k.repoPath ?? '', pushed: id in pushed, cloudOnly: pushed[id]?.cloudOnly === true, kind: 'env', connector: Boolean(connectorKindFor(dir, k.key)), ...(isWithheldFromCloud(k.key, values[k.key] ?? '') ? { leftOut: true } : {}) };
+      const value = values[k.key] ?? '';
+      const withheld = isWithheldFromCloud(k.key, value);
+      const shared = !withheld && tokens.some((token) => value.includes(token));
+      return { id, key: k.key, project: k.repoPath ?? '', pushed: id in pushed, cloudOnly: pushed[id]?.cloudOnly === true, kind: 'env', connector: Boolean(connectorKindFor(dir, k.key)), ...(withheld || shared ? { leftOut: true } : {}), ...(shared ? { connection: true } : {}) };
     });
   const mcp = cloudMcpServers(dir).map((s): CloudCandidate => {
     const id = mcpItemId(s.id);

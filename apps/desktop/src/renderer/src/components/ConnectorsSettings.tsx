@@ -5,8 +5,10 @@ import type {
   OptionalServiceSpec,
   PublicAppSettings,
 } from '@sideboard-ai/core';
+import { useCloudStatus } from '../lib/cloud-status';
 import { errorText } from '../lib/ipc-error';
 import { OPTIONAL_SERVICES, optionalConnected, optionalViewerName } from '../lib/optional-services';
+import { CloudConnectionLine } from './CloudConnectionShare';
 import { McpServersSettings } from './McpServersSettings';
 
 type Draft = { token: string; show: boolean; open: boolean };
@@ -34,6 +36,8 @@ export function ConnectorsSettings({
   >({});
   const [cliBusy, setCliBusy] = useState<OptionalServiceId | null>(null);
   const [cliNote, setCliNote] = useState<Partial<Record<OptionalServiceId, string>>>({});
+
+  const cloud = useCloudStatus();
 
   const patchDraft = (id: OptionalServiceId, patch: Partial<Draft>) =>
     setDrafts((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }));
@@ -171,6 +175,7 @@ export function ConnectorsSettings({
                   ) : null}
                 </div>
               </div>
+              {connected ? <CloudConnectionLine service={spec.id} share={cloud?.connections?.rows[spec.id]} /> : null}
               {!connected && draft.open ? (
                 <div className="row" style={{ gap: 8, marginTop: 12 }}>
                   <input

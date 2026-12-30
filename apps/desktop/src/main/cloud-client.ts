@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import { app, ipcMain, Notification, powerMonitor, shell, type BrowserWindow } from 'electron';
-import { cloudStackView, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudLeadSend, getOrchestrator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setMcpServerMacOnly, setPhoneCloudEnroller, isSignInService, openCloudChat, retryCloudSend, discardCloudSend, cancelCloudSend, signInItemId, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
+import { cloudStackView, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudLeadSend, getOrchestrator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setMcpServerMacOnly, setConnectionMacOnly, isOptionalServiceId, setPhoneCloudEnroller, isSignInService, openCloudChat, retryCloudSend, discardCloudSend, cancelCloudSend, signInItemId, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
 import { holdRestartFor } from './app-menu';
 import { notifyCloudRuns, registerCloudAutomationIpc } from './cloud-automation-ipc';
 
@@ -85,6 +85,10 @@ function start(getWindow: () => BrowserWindow | null): void {
       // §23: told once, even if Needs you is never opened.
       if (status.mcpShare.notice && Notification.isSupported() && agent?.mcp.claimNotification()) {
         new Notification({ title: 'Your MCP servers are shared with your cloud', body: 'See Needs you to keep any on this Mac only.' }).show();
+      }
+      // §28: the same, for the connected Vercel and Supabase tokens.
+      if (status.connections.notice && Notification.isSupported() && agent?.connections.claimNotification()) {
+        new Notification({ title: 'Your Vercel and Supabase connections are shared with your cloud', body: 'See Needs you to keep any on this Mac only.' }).show();
       }
       // F11: an approved host takes nothing over until chats are copied to it.
       if (status.askToCopy && !askedToCopy && Notification.isSupported()) {
@@ -195,6 +199,13 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   ipcMain.handle('shareCloudMcp', (_e, id: unknown) => void agent?.mcp.share(String(id)).catch(() => undefined));
   ipcMain.handle('skipCloudMcpSignIn', (_e, id: unknown) => agent?.mcp.skip(String(id)));
   ipcMain.handle('ackCloudMcpNotice', () => agent?.mcp.ackNotice());
+  ipcMain.handle('setCloudConnectionMacOnly', (_e, service: unknown, macOnly: unknown) => {
+    if (!isOptionalServiceId(service)) return;
+    if (agent) return agent.connections.setMacOnly(service, macOnly === true);
+    setConnectionMacOnly(service, macOnly === true);
+  });
+  ipcMain.handle('shareCloudConnection', (_e, service: unknown) => (isOptionalServiceId(service) ? agent?.connections.share(service).catch(() => undefined) : undefined));
+  ipcMain.handle('ackCloudConnectionsNotice', () => agent?.connections.ackNotice());
   ipcMain.handle('getCloudMcpPolicy', () => (agent ? agent.mcpPolicy().catch(() => null) : null));
   // The agent checks `confirmed` against the host's current policy; a call without it is refused, never applied.
   ipcMain.handle('setCloudMcpPolicy', (_e, change: unknown, confirmed: unknown) =>
