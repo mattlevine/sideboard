@@ -162,7 +162,7 @@ describe('the cloud guide is one the Lead can act on', () => {
   const BUNDLED = "'/Applications/Side board.app/Contents/Resources/node/bin/node' '/Applications/Side board.app/Contents/Resources/sideboard-mcp/cli-dist/index.js'";
   const how = (cli: string | null, id: string) => cloudGuide(cli).steps.find((s) => s.id === id)!.how;
 
-  it('says how the Lead finds the Sprites slug, builds, and writes the stack file', () => {
+  it('says how the Lead finds the Sprites slug, and writes the stack file', () => {
     const init = how(BUNDLED, 'init');
     expect(init).toContain('fly sprites api -o <fly-org> /v1/sprites');
     expect(init).toContain('org.name');
@@ -172,9 +172,19 @@ describe('the cloud guide is one the Lead can act on', () => {
     expect(cloudGuide(BUNDLED).steps.map((s) => s.how).join(' ')).not.toMatch(/dashboard shows|in the Sprites dashboard/);
   });
 
-  it('hands the person one deploy line, with the bundles and this app’s CLI, then checks up after it', () => {
+  it('has the Lead build nothing when the release carries the bundles, and build from source when it does not', () => {
+    const init = how(BUNDLED, 'init');
+    expect(init).toContain('build nothing if `gh release view v<cli version> -R mattlevine/sideboard --json assets`');
+    expect(init).toContain('releases after 0.1.403 that carry them');
+    expect(init).toContain('Otherwise, with Docker running');
+    expect(how(BUNDLED, 'deploy')).toContain(
+      'Source-built bundles: put `SIDEBOARD_SPRITES_BUNDLE=$HOME/sideboard-workspace-bundle.tgz SIDEBOARD_SPRITES_HOST_BUNDLE=$HOME/sideboard-cloud-host-bundle.tgz` in front.',
+    );
+  });
+
+  it('hands the person one deploy line, with this app’s CLI, then checks up after it', () => {
     const deploy = cloudGuide(BUNDLED).steps.find((s) => s.id === 'deploy')!;
-    const line = `SIDEBOARD_SPRITES_BUNDLE=$HOME/sideboard-workspace-bundle.tgz SIDEBOARD_SPRITES_HOST_BUNDLE=$HOME/sideboard-cloud-host-bundle.tgz ${BUNDLED} cloud deploy --workspaces`;
+    const line = `${BUNDLED} cloud deploy --workspaces`;
     expect(deploy.action).toMatchObject({ command: line });
     expect(deploy.how).toContain(`\`${line}\``);
     expect(deploy.how).toContain('cloud status');
