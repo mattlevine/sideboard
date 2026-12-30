@@ -46,6 +46,11 @@ export type ClaimedAutomation = {
   safeToRunTwice: boolean;
   /** How long one run keeps its claim. Unset: `AUTOMATION_TIMES.runLimitMs`, a command's. */
   runLimitMs?: number;
+  /**
+   * The cloud leaves it alone unless the Mac says it claims these (`prompts` on
+   * its messages): an older app runs it without asking.
+   */
+  needsMacClaim?: true;
 };
 
 /** What the person approves on the Mac. It covers the limits, not the file contents. */

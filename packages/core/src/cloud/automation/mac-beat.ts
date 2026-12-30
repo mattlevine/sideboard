@@ -19,6 +19,8 @@ export type MacBeatDeps = {
   dir: () => string;
   /** The automations that are ready to run in the cloud. */
   grants: () => ClaimedAutomation[];
+  /** Whether this app claims prompt automations before it fires them; said on every message. */
+  prompts?: () => boolean;
   /** The approved cloud host, or null. */
   host: () => string | null;
   /** The owner session, while open: whether the host lists `AUTOMATIONS_FEATURE`. */
@@ -267,7 +269,8 @@ export class MacAutomationBeat implements ScheduleGate {
     const seq = ++this.seq;
     const boot = this.ledger.boot;
     if (waitMs <= 0) return { reply: null, seq };
-    const reply = await within(this.deps.request({ ...message, boot, seq }, [automationReplyType(boot, seq), 'held'], waitMs), waitMs);
+    const said = this.deps.prompts?.() ? { ...message, prompts: true } : message;
+    const reply = await within(this.deps.request({ ...said, boot, seq }, [automationReplyType(boot, seq), 'held'], waitMs), waitMs);
     // A held host fires nothing and answers nothing: that is no answer.
     return { reply: reply === 'held' ? null : reply, seq };
   }
