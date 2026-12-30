@@ -21,6 +21,7 @@ import {
 } from './app-settings.js';
 import {
   normalizeAttachments,
+  capRuns,
   normalizeAutonomy,
   normalizeClaim,
   normalizeOptionalBool,
@@ -325,6 +326,25 @@ export function updateSchedule(
   return next;
 }
 
+/**
+ * A chat was archived. Archived by its own turn (the archiving process has that
+ * chat's id), its open runs say so first: the turn did its work (schedule-outcome.ts).
+ */
+export function scheduleChatArchived(threadId: string): void {
+  if (process.env.SIDEBOARD_THREAD_ID?.trim() === threadId) {
+    for (const task of readAll()) {
+      if (!task.runs.some((r) => r.running && r.threadId === threadId)) continue;
+      editScheduleRow(task.id, (prev) => ({
+        ...prev,
+        runs: prev.runs.map((r) =>
+          r.running && r.threadId === threadId ? { ...r, running: { ...r.running, selfArchived: true } } : r,
+        ),
+      }));
+    }
+  }
+  deleteSchedulesForThread(threadId);
+}
+
 /** Drop automations that continue this chat. Global jobs (no chat) stay. */
 export function deleteSchedulesForThread(threadId: string): void {
   const id = threadId.trim();
@@ -397,7 +417,7 @@ export function recordScheduleRun(
     lastThreadId:
       result.lastThreadId !== undefined ? result.lastThreadId : prev.lastThreadId,
     lastError: result.lastError ?? null,
-    runs: [entry, ...prev.runs].slice(0, SCHEDULE_RUN_HISTORY_LIMIT),
+    runs: capRuns([entry, ...prev.runs], SCHEDULE_RUN_HISTORY_LIMIT),
     pendingRun: null,
     updatedAt: at,
   };

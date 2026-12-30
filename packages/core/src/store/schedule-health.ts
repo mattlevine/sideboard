@@ -3,7 +3,7 @@
  * desktop's Needs you row (renderer alias `@sideboard/schedule-health`) share it.
  */
 
-/** Failed or interrupted fires in a row before automatic runs back off and Needs you shows the job. */
+/** Failures in a row before Needs you shows the job, or automatic runs back off (only ones that never started). */
 export const SCHEDULE_FAILURE_STREAK_LIMIT = 3;
 
 const BACKOFF_BASE_MS = 15 * 60_000;
@@ -12,8 +12,10 @@ const BACKOFF_MAX_MS = 6 * 60 * 60_000;
 interface RunLike {
   at: string;
   error?: string;
-  /** Still going: it says nothing about the streak either way. */
+  /** Still going: it says nothing about how the job is doing. */
   running?: object;
+  /** Its prompt went in: an error is the turn's, not a failure to send or start. */
+  promptSent?: boolean;
 }
 
 /** Newest-first runs that failed, up to the first success. */
@@ -22,6 +24,19 @@ export function scheduleFailureStreak(task: { runs?: readonly RunLike[] }): numb
   for (const run of task.runs ?? []) {
     if (run.running) continue;
     if (!run.error?.trim()) break;
+    streak += 1;
+  }
+  return streak;
+}
+
+/**
+ * Newest-first fires whose prompt could not be sent or started: what slows the
+ * timer. A turn that failed does not, and one still running has started.
+ */
+export function scheduleStartFailureStreak(task: { runs?: readonly RunLike[] }): number {
+  let streak = 0;
+  for (const run of task.runs ?? []) {
+    if (run.running || run.promptSent || !run.error?.trim()) break;
     streak += 1;
   }
   return streak;
@@ -43,8 +58,8 @@ export function scheduleBackoffMs(streak: number): number {
 }
 
 /**
- * When the timer may fire this job on its own: its next run, pushed back
- * after repeated failures so a broken job never retries tightly. Run now
+ * When the timer may fire this job on its own: its next run, pushed back after
+ * repeated failures to send or start so it never retries tightly. Run now
  * ignores it. Null when `nextRunAt` is not a date.
  */
 export function scheduleAutoFireAt(task: {
@@ -53,8 +68,7 @@ export function scheduleAutoFireAt(task: {
 }): number | null {
   const next = new Date(task.nextRunAt).getTime();
   if (Number.isNaN(next)) return null;
-  const streak = scheduleFailureStreak(task);
-  const wait = scheduleBackoffMs(streak);
+  const wait = scheduleBackoffMs(scheduleStartFailureStreak(task));
   const newest = task.runs?.[0] ? new Date(task.runs[0].at).getTime() : Number.NaN;
   if (!wait || Number.isNaN(newest)) return next;
   return Math.max(next, newest + wait);

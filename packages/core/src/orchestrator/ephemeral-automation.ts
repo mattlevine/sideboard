@@ -1,5 +1,6 @@
 import { dropSavedCopies } from '../git/worktree-leftovers.js';
 import type { Thread } from '../types/thread.js';
+import { settleScheduleRunsBeforeArchive } from './schedule-outcome.js';
 import { archivedUpdatedMs } from '../store/history-retention.js';
 import {
   deleteThreadRecord,
@@ -67,6 +68,7 @@ export async function archiveEphemeralAutomationIfReady(
     if (!thread || !ephemeralRunReadyToArchive(thread)) return null;
     const automationId = thread.ephemeralAutomationId?.trim();
     if (!automationId) return null;
+    settleScheduleRunsBeforeArchive(thread.id);
     await archive(thread.id);
     // A failover sibling that already archived owns the run. Keeping this chat
     // would delete that sibling on the way out.

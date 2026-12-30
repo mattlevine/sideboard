@@ -17,10 +17,11 @@ import { claimScheduleRun, noteScheduleRunChat, releaseScheduleClaim } from '../
 import { findThreadByRef } from '../store/thread-store.js';
 import { persistPendingFileAttachments } from '../composer/stage-files.js';
 import { armCommandAutomations } from './command-runner.js';
-import { cloudLink } from '../cloud/cloud-led.js';
 import {
   armScheduleRunSweep,
   clearScheduleRunWatch,
+  hasTurnHere,
+  joinedMessageTime,
   recordOpenScheduleRun,
   watchScheduleTurns,
 } from './schedule-outcome.js';
@@ -236,9 +237,9 @@ function settleInterruptedRun(schedule: ScheduledTask, claim: ScheduleRunClaim):
   const chat = claim.threadId ? findChat(claim.threadId) : null;
   const sent = chat != null && !isEmptyChat(chat);
   const firedAt = new Date(claim.at);
-  // One the cloud also runs is over when its turn is, not when its prompt went in.
+  // A run is over when its turn is, not when its prompt went in.
   const running =
-    sent && gateFor(schedule)
+    sent && hasTurnHere(chat)
       ? { pid: process.pid, sent: formatScheduledPrompt(schedule.name, schedule.prompt).trim() }
       : undefined;
   const settled = recordScheduleRun(
@@ -332,11 +333,12 @@ export async function fireSchedule(
   }
   const record = (result: Parameters<typeof recordScheduleRun>[1]): ScheduledTask =>
     current() ? recordScheduleRun(schedule.id, result) : (getSchedule(schedule.id) ?? schedule);
-  /** The prompt is in `chat`. */
-  const sentTo = (chat: Thread, sent: string): ScheduledTask => {
+  /** The prompt is in `chat`; `before` is an existing chat as it was sent to. */
+  const sentTo = (chat: Thread, sent: string, before: Thread | null = null): ScheduledTask => {
     // A chat the cloud already runs, or an outside agent's inbox, has no turn here to wait for.
-    if (claim && current() && !cloudLink(chat.id) && !chat.externalHost) {
-      const open = recordOpenScheduleRun(schedule.id, { chatId: chat.id, sent, firedAt, claim });
+    if (current() && hasTurnHere(chat)) {
+      const from = before ? joinedMessageTime(before, chat, sent.trim()) : undefined;
+      const open = recordOpenScheduleRun(schedule.id, { chatId: chat.id, sent, firedAt, claim, from });
       closed = true;
       armScheduleRunSweep(listenForTurns);
       return open;
@@ -370,7 +372,7 @@ export async function fireSchedule(
         options: scheduleSendOptions(schedule),
         ...(claim ? { followUp: 'queue' as const } : {}),
       });
-      return sentTo(sent, prompt);
+      return sentTo(sent, prompt, target);
     }
     // A Global job (no chat) opens a fresh chat. Archive it when the run
     // finishes unless archiveChat is off, so a morning run can stay open.

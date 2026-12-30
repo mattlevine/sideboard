@@ -264,7 +264,7 @@ import {
   crashStrandedWake,
   dropWakeSteer,
   takeQueuedPrompt,
-  wakeQueueEditPatch,
+  wakeQueueEditPatch, editedPromptPatch,
   wakeSteerGate,
 } from './wake-drain.js';
 import { armSchedules } from './schedule-runner.js'; import { armChatFollowUps } from './chat-follow-up-runner.js';
@@ -1149,7 +1149,7 @@ export class Orchestrator {
       }
       const queue = current.queue.map((p, i) => (i === index ? trimmed : p));
       const queuePerson = takePersonSend() ? queue.map((_, i) => i === index || Boolean(current.queuePerson?.[i])) : current.queuePerson;
-      updateThread(thread.id, { queue, queuePerson, ...wakeQueueEditPatch(current, index) });
+      updateThread(thread.id, { queue, queuePerson, ...editedPromptPatch(current, index, trimmed) });
       this.emit({ type: 'queue_changed', threadId: thread.id, queue });
       return this.requireThread(thread.id);
     });

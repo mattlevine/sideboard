@@ -7,6 +7,7 @@ import { isInjectedNoticeText, isResumeNote } from '../threads/injected-notices.
 import type { MessagePart, OrchestratorEvent, Thread, ThreadAttachment } from '../types/thread.js';
 import { observeChild, readChildSince } from './child-turn-wake.js';
 import { askWakeKey, deliveredByDigest, isTurnEndKind, pruneQueuedWake, type QueuedWake } from './queued-wake.js';
+import { followQueuedEdit } from './schedule-outcome.js';
 import { isUnclaimedSteerRequest } from './steer-request.js';
 
 /**
@@ -64,6 +65,12 @@ export function wakeQueueEditPatch(thread: Thread, index: number): Partial<Threa
   if (!wake || thread.queue[index] !== wake.text) return {};
   const bound = thread.steerRequest?.wakeId === wake.id && isUnclaimedSteerRequest(thread.steerRequest);
   return { queuedWake: null, ...(bound ? { steerRequest: claimed(thread) } : {}) };
+}
+
+/** The person rewrote queue item `index`: a wake there is theirs now, and an automation run follows it. */
+export function editedPromptPatch(thread: Thread, index: number, text: string): Partial<Thread> {
+  followQueuedEdit(thread, index, text);
+  return wakeQueueEditPatch(thread, index);
 }
 
 /** The child is still waiting on the question `askKey` names (not answered, skipped, or replaced). */
