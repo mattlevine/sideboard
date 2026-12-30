@@ -1,6 +1,6 @@
 # Prompt automations in the person's cloud
 
-**Nothing is switched on:** no host lists `prompt-automations` (`PROMPT_AUTOMATIONS_FEATURE`), so no Mac sends anything about a prompt automation and no screen shows the switch. The cloud host's side is built ([The cloud host](#the-cloud-host)); the Mac's and the workspace's are the contract below.
+A host that can run automations lists `prompt-automations` (`PROMPT_AUTOMATIONS_FEATURE`). The cloud host's side is built ([The cloud host](#the-cloud-host)); the Mac's and the workspace's are the contract below. Until the Mac's is built no Mac sends anything about a prompt automation and no screen shows the switch.
 
 Command automations can already run in the person's cloud ([cloud-automations-sandbox.md](cloud-automations-sandbox.md)). This is the same choice for prompt automations: the switch **Continue in cloud when the Mac is closed** (`cloud/automation/cloud-switch.ts`), off by default, on both kinds. The cloud is the backup: the Mac runs an automation while it can.
 
@@ -27,6 +27,8 @@ An app from before this, or one downgraded to it, runs a switched-on schedule an
 ## A host restart during a run
 
 A command's run ends with the host process, so its claim ends as not counted. A prompt's turn goes on in its workspace, so the claim is kept: the claim layer calls `resume(occurrence, run)` with the claim's run id, and the run ends when that promise settles (or at the run limit). Nothing else of that automation fires meanwhile.
+
+While the host cannot tell yet (locked, not serving, or its workspaces not ready), `resume` **throws**: the claim stays pending and it is asked again. A returned promise that rejects ends the run as failed and frees the claim, so `resume` is not an `async` function. If the claim runs out before the host could follow the run, `ended` stops its machine, and the next firing waits for that, so `reset` does not stash under a turn still going.
 
 ## What is where
 
@@ -67,11 +69,14 @@ Ask `hasNoCheckout(kind)`, never whether there is a kind: an `automation` worksp
 
 ## The cloud host
 
-Built, and reached only where the host lists both features.
+Built, and reached where the host lists both features.
 
+- **Listed.** `shippedHostLists()` names both features; a served host without the automations' template and token lists neither.
+- **Switched off during a run.** `holds` stays true until the run's end has been told, so it goes to the prompt side.
+- **Workspace shape.** `workspaceShape` (`host-prompt-automation-workspace.ts`) is the one place a run's kind and repository are chosen. Every prompt automation is to get a shell later: a run with no project is then of kind `automation`, not an orchestration machine.
 - **Ready.** A spec can run when this Mac signed it for this host, the host has a workspace pool, its agent has shipped, it starts a new chat each time and it has a clock trigger. A chat it continues and the ticket trigger are reported in `missing` and never fire. A missing sign-in does not make it unready: the firing fails and says to sign in.
 - **One firing.** The run takes one of the four places command runs share, reads the automations' budget, finds or makes the workspace, wakes it, and forwards `prompt-run`. The operation's id comes from the claim's run id, so a resend after a lost answer is one run. The chat is `auto_<run id>`.
-- **A restart.** What a firing needs to be followed is written down, encrypted: its run id, the time it ends and the workspace it was sent to. `resume` takes the end from the journal if the turn ended meanwhile; otherwise it sends the same operation again (the workspace's receipt runs it once) and waits. A run that never reached a workspace is started. One whose automation was paused since is stopped.
+- **A restart.** What a firing needs to be followed is written down, encrypted: its run id, the time it ends and the workspace it was sent to. `resume` takes the end from the journal if the turn ended meanwhile; otherwise it wakes the workspace, sends the same operation again (its receipt runs it once) and waits. A run that never reached a workspace is started. One whose automation was paused since is stopped.
 - **No overlap.** A kept workspace that still has a turn going is left alone, and the firing fails.
 - **Time limit.** The host ends a run a minute before its claim would. With a question open it records `it is still waiting for your answer`, leaves the machine to be answered, and raises no failure alert. Otherwise it stops the machine.
 - **Questions** asked in a run workspace push.

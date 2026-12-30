@@ -336,11 +336,13 @@ export class HostAutomationLead {
    * are moved past, so an app that does claim them does not run them again.
    */
   private leaveToMac(id: string, tracked: Tracked, grant: ClaimedAutomation, now: number): void {
+    // Not known yet (a Mac may only just have connected): what is owed stays owed.
+    if (this.file.prompts !== false && this.unprovenFor < this.times.missedAfterMs) return;
+    const owed = tracked.owed !== undefined;
     delete tracked.owed;
-    const older = this.file.prompts === false || this.unprovenFor >= this.times.missedAfterMs;
-    if (!older || tracked.due === null || tracked.unsure === tracked.due || now - tracked.due < this.times.missedAfterMs) return;
-    advance(this.times, tracked, grant.when, tracked.due, now);
-    this.opts.audit('automation-left-to-mac', { automation: id });
+    const late = tracked.due !== null && tracked.unsure !== tracked.due && now - tracked.due >= this.times.missedAfterMs;
+    if (late) advance(this.times, tracked, grant.when, tracked.due!, now);
+    if (owed || late) this.opts.audit('automation-left-to-mac', { automation: id });
   }
 
   private settle(id: string, run: string, outcome: AutomationRunEnd, result?: AutomationRunResult, reason?: string): void {

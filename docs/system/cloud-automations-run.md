@@ -11,7 +11,8 @@ How a claim becomes a run and a run becomes a record. The parts are in
 `CloudHostOptions.lists` names `automations`, or nothing of this runs: no
 message is answered, no machine is made, no key is lent, and `deploy` builds no
 template, token or grant for it. A release takes `shippedHostLists()`, which
-names it. `serve --cloud` leaves it out on a host that was not deployed with
+names it, and `prompt-automations` with it
+([cloud-automations-prompts.md](cloud-automations-prompts.md)). `serve --cloud` leaves both out on a host that was not deployed with
 the automation template, its token and the Sprites host and fork tokens (a
 Machines stack, or a template that failed to build), and that host shows
 nothing either (`cloud/host/serve-cloud.ts`).

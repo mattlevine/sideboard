@@ -11,7 +11,7 @@ import type { CloudHarnessId } from '../harnesses.js';
 
 /**
  * The host lists this, with `AUTOMATIONS_FEATURE`, once it can run prompt
- * automations. Until a release ships it nothing about them shows or is sent.
+ * automations. To a host that does not, nothing about them shows or is sent.
  */
 export const PROMPT_AUTOMATIONS_FEATURE = 'prompt-automations';
 

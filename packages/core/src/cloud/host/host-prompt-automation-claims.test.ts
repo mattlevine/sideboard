@@ -13,6 +13,10 @@ import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { HostAutomationLead, type AutomationClaimsFile, type AutomationOutcome, type HostAutomationOptions } from './host-automation-lead.js';
 import { automationLeadOf, handleAutomationOp, welcomeFeatures, type HostPromptAutomations } from './host-automation-wiring.js';
 
+/** Stands for the mirror's word that a Mac is connected, which the stand-in host has no way to give. */
+const mac = vi.hoisted(() => ({ online: false }));
+vi.mock('./host-mirror-ops.js', async (original) => ({ ...(await original<typeof import('./host-mirror-ops.js')>()), ownerMacOnline: () => mac.online }));
+
 const MIN = 60_000;
 const T0 = Date.UTC(2027, 0, 4, 12, 0, 0);
 const every = { kind: 'every', every: '5m' } as const;
@@ -22,6 +26,7 @@ const turn = () => new Promise<void>((resolve) => void setImmediate(resolve));
 
 const dirs: string[] = [];
 afterEach(() => {
+  mac.online = false;
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -136,6 +141,27 @@ describe('a Mac that does not claim prompt automations', () => {
     expect(h.fired).toHaveLength(1);
   });
 
+  it('keeps an owed run through a reconnect, until it knows what the Mac is', async () => {
+    let unproven = false;
+    const h = leadOn({ unprovenMac: () => unproven });
+    h.beat(true);
+    const due = T0 + 5 * MIN;
+    h.clock.now = due;
+    expect(h.claim(due).claim).toEqual({ granted: true });
+    // The Mac never starts it: the next beat leaves it off, so it is owed.
+    h.clock.now += 2 * MIN;
+    h.beat(true);
+    expect(h.disk.file!.automations.p1!.owed).toBe(due);
+    // A reconnect, a tick before the new session's first beat.
+    unproven = true;
+    h.lead.tick(1_000, true, true);
+    expect(h.disk.file!.automations.p1!.owed).toBe(due);
+    unproven = false;
+    h.lead.tick(1_000, true, true);
+    await turn();
+    expect(h.fired).toHaveLength(1);
+  });
+
   it('costs a Mac that has only just connected nothing', () => {
     let silent = false;
     const h = leadOn({ unprovenMac: () => silent });
@@ -167,10 +193,11 @@ describe('a list that cannot be read', () => {
 });
 
 describe('the host’s seam', () => {
-  const hostWith = (lists: string[], over: Partial<HostPromptAutomations> = {}) => {
-    const dir = mkdtempSync(join(tmpdir(), 'sb-prompt-seam-'));
-    dirs.push(dir);
-    const clock = { now: T0 };
+  /** `disk`: the folder and clock of an earlier host, as a restart finds them. */
+  const hostWith = (lists: string[], over: Partial<HostPromptAutomations> = {}, disk?: { dir: string; clock: { now: number } }) => {
+    const dir = disk?.dir ?? mkdtempSync(join(tmpdir(), 'sb-prompt-seam-'));
+    if (!disk) dirs.push(dir);
+    const clock = disk?.clock ?? { now: T0 };
     const prompts = {
       holds: (id: string) => id === 'p1',
       list: vi.fn(() => [claimedPrompt({ id: 'p1', when: every })]),
@@ -201,8 +228,71 @@ describe('the host’s seam', () => {
       await turn();
       await turn();
     };
-    return { host, prompts, commandRun, fire };
+    /** A connection of the owner Mac, and a beat from it that says it claims prompt automations. */
+    const connect = (channel: string) => {
+      const session = { client: 'mac', session: { closed: false } } as unknown as HostSessionRow;
+      host.sessions.set(channel, session);
+      let seq = 0;
+      const beat = () => handleAutomationOp(host, channel, session, { type: 'automation-beat', boot: channel, seq: ++seq, runs: [], prompts: true });
+      const drop = () => void host.sessions.delete(channel);
+      return { beat, drop };
+    };
+    const pass = async (ms: number) => {
+      clock.now += ms;
+      automationLeadOf(host)!.tick(ms, true, true);
+      await turn();
+      await turn();
+    };
+    return { host, prompts, commandRun, fire, connect, pass, disk: { dir, clock } };
   };
+
+  const both = [AUTOMATIONS_FEATURE, PROMPT_AUTOMATIONS_FEATURE];
+
+  it('asks its own side to follow the run a restart left going, until it can say', async () => {
+    const before = hostWith(both, { run: vi.fn(() => new Promise<void>(() => undefined)) });
+    await before.fire();
+    const run = vi.mocked(before.prompts.run).mock.calls[0]![1];
+
+    let finish!: () => void;
+    const resume = vi
+      .fn<HostPromptAutomations['resume']>()
+      .mockImplementationOnce(() => {
+        throw new Error('cannot say yet');
+      })
+      .mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)));
+    const after = hostWith(both, { resume }, before.disk);
+    await after.pass(15_000);
+    await after.pass(15_000);
+    await after.pass(15_000);
+    expect(resume.mock.calls).toEqual([
+      [{ id: 'p1', due: T0 + 5 * MIN }, run],
+      [{ id: 'p1', due: T0 + 5 * MIN }, run],
+    ]);
+    expect(after.prompts.ended).not.toHaveBeenCalled();
+
+    finish();
+    await turn();
+    await turn();
+    expect(after.prompts.ended).toHaveBeenCalledWith(expect.objectContaining({ run, outcome: 'counted', by: 'cloud' }));
+    expect(after.prompts.run).not.toHaveBeenCalled();
+  });
+
+  it('takes a session’s word that its Mac claims them, and fires for none that has not said so', async () => {
+    mac.online = true;
+    const h = hostWith(both);
+    const earlier = h.connect('earlier');
+    earlier.beat();
+    earlier.drop();
+    // The same app, or an older one, connected again and not heard from yet.
+    const now = h.connect('now');
+    await h.pass(6 * MIN);
+    expect(h.commandRun).toHaveBeenCalled();
+    expect(h.prompts.run).not.toHaveBeenCalled();
+
+    now.beat();
+    await h.pass(6 * MIN);
+    expect(h.prompts.run).toHaveBeenCalledTimes(1);
+  });
 
   it('fires a prompt automation through its own side, only where the host lists it', async () => {
     const on = hostWith([AUTOMATIONS_FEATURE, PROMPT_AUTOMATIONS_FEATURE]);

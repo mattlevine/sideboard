@@ -7,6 +7,7 @@
  */
 import { GLOBAL_WORKSPACE_ID } from '../../store/orchestrator-thread.js';
 import type { PromptAutomationSpec } from '../automation/prompt-types.js';
+import type { WorkspaceKind } from '../workspace/wire.js';
 import type { CloudHost } from './cloud-host.js';
 import { hashName } from './host-mirror-store.js';
 import { poolOf } from './host-takeover.js';
@@ -35,16 +36,28 @@ export async function retireWorkspace(host: CloudHost, workspaceId: string): Pro
   workspaces.journalRow(workspaceId, { final: true }, 'archived');
 }
 
+/**
+ * The one place a spec's workspace kind and repository are chosen. Every prompt
+ * automation is to get a shell later: a run with no project is then of kind
+ * `automation` too, not an orchestration machine.
+ */
+export function workspaceShape(spec: PromptAutomationSpec): { kind: WorkspaceKind; repo: string; projectId: string | null } {
+  return spec.project
+    ? { kind: 'automation', repo: spec.project.repo, projectId: spec.project.projectId }
+    : { kind: 'orchestration', repo: '', projectId: null };
+}
+
 /** Whether a kept workspace is still the one this spec describes, on this release. */
 function fits(row: WorkspaceRow, spec: PromptAutomationSpec, image: string): boolean {
-  const project = spec.project
-    ? row.project === spec.project.projectId || hashName(row.project) === spec.project.projectId
+  const { kind, repo, projectId } = workspaceShape(spec);
+  const project = projectId
+    ? row.project === projectId || hashName(row.project) === projectId
     : row.project === GLOBAL_WORKSPACE_ID;
   return (
     project &&
     row.state !== 'failed' &&
-    row.kind === (spec.project ? 'automation' : 'orchestration') &&
-    row.repo === (spec.project?.repo ?? '') &&
+    row.kind === kind &&
+    row.repo === repo &&
     row.promptAutomation?.macPath === (spec.project?.path ?? null) &&
     row.harness === spec.agent &&
     row.image === image &&
@@ -71,13 +84,14 @@ export async function runWorkspace(host: CloudHost, spec: PromptAutomationSpec, 
   if (kept) return { workspaceId: kept.workspaceId, fresh: false };
 
   const opId = unconfirmed?.createOpId ?? `pa-${run.replace(/^cloud-/, '').slice(0, 24)}`;
+  const { kind, repo, projectId } = workspaceShape(spec);
   for (;;) {
     const made = await pool.create(opId, {
       promptAutomation: { id: spec.id, macPath: spec.project?.path ?? null },
-      kind: spec.project ? 'automation' : 'orchestration',
-      project: spec.project ? (heldProjectPath(host, spec.project.projectId) ?? spec.project.projectId) : GLOBAL_WORKSPACE_ID,
-      ...(spec.project ? { projectId: spec.project.projectId } : {}),
-      repo: spec.project?.repo ?? '',
+      kind,
+      project: projectId ? (heldProjectPath(host, projectId) ?? projectId) : GLOBAL_WORKSPACE_ID,
+      ...(projectId ? { projectId } : {}),
+      repo,
       branch: '',
       title: spec.name,
       harness: spec.agent,

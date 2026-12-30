@@ -13,6 +13,7 @@ import { SIGN_IN_LABELS, isSignInService } from '../sign-in.js';
 import { PROMPT_RUN_OP, PROMPT_RUN_PRINCIPAL, promptRunEndOf, type PromptRunPayload } from '../workspace/prompt-run-wire.js';
 import type { CloudHost } from './cloud-host.js';
 import { onJournaled } from './host-asks.js';
+import type { AutomationOutcome } from './host-automation-lead.js';
 import type { AutomationSandboxes } from './host-automation-run.js';
 import { promptStore, type PromptRunNote } from './host-prompt-automation-store.js';
 import { retireWorkspace, runWorkspace, workspacesOf } from './host-prompt-automation-workspace.js';
@@ -64,6 +65,10 @@ export class PromptRuns {
   /** By automation: one firing of each at a time. */
   private readonly active = new Map<string, Active>();
   private budgetRead = Number.NEGATIVE_INFINITY;
+  /** Runs this process saw to their end: what one left going, it left on purpose. */
+  private readonly seen = new Set<string>();
+  /** By automation: the machine of a run nobody saw to its end, being stopped. */
+  private readonly stopping = new Map<string, Promise<void>>();
 
   constructor(
     private readonly host: CloudHost,
@@ -74,9 +79,10 @@ export class PromptRuns {
     runner.stopHooks.add((reason) => void this.stopAll(reason));
   }
 
-  /** Held by the host, or going now. */
+  /** Held by the host, or with a run whose end is still to be told, switched off meanwhile or not. */
   holds(automationId: string): boolean {
-    return this.active.has(automationId) || promptStore(this.host).holds(automationId);
+    const store = promptStore(this.host);
+    return this.active.has(automationId) || store.holds(automationId) || store.runNote(automationId) !== null;
   }
 
   /** Resolves when the turn counts; throws with why when it does not. */
@@ -90,19 +96,43 @@ export class PromptRuns {
   /**
    * The same firing for a claim an earlier process made: followed where it was
    * sent, or started where it never got that far. One turned off since is stopped.
+   * Not `async`: a throw means it cannot say yet, so the claim stays and this is
+   * asked again, where a rejection would end the run.
    */
-  async resume({ id }: AutomationOccurrence, run: string): Promise<void> {
+  resume({ id }: AutomationOccurrence, run: string): Promise<void> {
+    if (this.host.locked || this.host.hostState !== 'serving' || !poolOf(this.host)?.pool.ready) {
+      throw new Error('your cloud cannot say yet how the run ended');
+    }
     const store = promptStore(this.host);
     const note = store.runNote(id);
-    if (note?.run !== run) throw new Error('your cloud host restarted before the run started');
+    if (note?.run !== run) return Promise.reject(new Error('your cloud host restarted before the run started'));
     const ended = note.workspaceId !== null && this.journaledEnd(note.workspaceId, run) !== null;
     const spec = ended ? store.spec(id) : store.ready(id);
-    if (!spec) {
-      const why = store.paused(id) ? 'paused' : NOT_READY;
-      await this.stop(id, why);
-      throw new Error(why);
-    }
-    await this.go(spec, note);
+    if (spec) return this.go(spec, note);
+    const why = !store.holds(id) ? 'deleted' : store.paused(id) ? 'paused' : NOT_READY;
+    return this.stop(id, why).then(() => Promise.reject(new Error(why)));
+  }
+
+  /**
+   * A claim's end. One whose run this process never saw to its end (the claim ran
+   * out while the host could not say) may still have its turn going: it is stopped,
+   * and the next firing waits for that, so `reset` does not stash under it.
+   */
+  ended({ id, run }: AutomationOutcome): void {
+    const saw = this.seen.delete(run);
+    const store = promptStore(this.host);
+    const note = store.runNote(id);
+    if (note?.run !== run) return;
+    if (note.workspaceId && !saw && !this.active.has(id)) this.stopAbandoned(id, note.workspaceId);
+    store.clearRunNote(id);
+  }
+
+  private stopAbandoned(automationId: string, workspaceId: string): void {
+    const stopped = Promise.resolve(poolOf(this.host)?.pool.stop(workspaceId, 'the automation run reached its time limit'))
+      .then(() => {})
+      .catch((err: unknown) => this.say('an automation’s workspace was not stopped', err))
+      .finally(() => this.stopping.delete(automationId));
+    this.stopping.set(automationId, stopped);
   }
 
   private async go(spec: PromptAutomationSpec, from: PromptRunNote): Promise<void> {
@@ -127,6 +157,7 @@ export class PromptRuns {
       a.over = true;
       release?.();
       await this.rest(a).catch((err: unknown) => this.say('an automation’s workspace was not stopped', err));
+      this.seen.add(run);
       this.active.delete(id);
     }
   }
@@ -150,6 +181,7 @@ export class PromptRuns {
     // Read before a machine is made or woken: an unreadable or spent budget starts nothing.
     const refusal = await this.runner.budget.refusal(workspacesOf(this.host, spec.id)[0]?.machineId ?? '');
     if (refusal) throw new Error(refusal.reason);
+    await this.stopping.get(spec.id);
     this.check(a);
     const made = await runWorkspace(this.host, spec, a.run, () => this.pause(a));
     a.workspaceId = made.workspaceId;
@@ -213,8 +245,8 @@ export class PromptRuns {
 
   /**
    * Sent again, under the same id, until the workspace says it has it: its
-   * receipt runs it once. `again`, after a restart: the machine is not woken,
-   * and a refusal may only mean the pool is not ready, so it is asked again.
+   * receipt runs it once. `again`, after a restart: the workspace may have the
+   * run already, so a refusal is asked again rather than ending it.
    */
   private async send(a: Active, spec: PromptAutomationSpec, workspaceId: string, again: boolean): Promise<void> {
     const id = a.run.replace(/^cloud-/, '');
@@ -234,7 +266,7 @@ export class PromptRuns {
     const op = { opId: `pr-${id}`, ...asked, fp: opFingerprint(asked), createdAt: this.host.now() };
     for (;;) {
       this.check(a);
-      const answer = await poolOf(this.host)!.workspaces.forward(workspaceId, op, { wake: !again });
+      const answer = await poolOf(this.host)!.workspaces.forward(workspaceId, op, { wake: true });
       if (answer.state === 'applied') return;
       const reason = (answer.outcome as { reason?: unknown } | undefined)?.reason;
       if (answer.state === 'refused' && !again) throw new Error(String(reason ?? 'your cloud workspace would not take the run'));

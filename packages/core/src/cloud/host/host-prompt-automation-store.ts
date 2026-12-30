@@ -51,6 +51,10 @@ export class HostPromptStore {
     automationStore(this.host).setNote(this.runName(id), note);
   }
 
+  clearRunNote(id: string): void {
+    if (!this.host.locked && !this.host.store.stopped) automationStore(this.host).setNote(this.runName(id), null);
+  }
+
   /** Turned off, from the Mac or a phone. */
   paused(id: string): boolean {
     const record = this.at(id)?.record;
@@ -157,7 +161,6 @@ export class HostPromptStore {
       const floor = this.floor(command.id);
       this.setFloor(command.id, { at: Math.max(floor?.at ?? 0, command.at), removed: true });
       automationStore(this.host).setNote(this.noteName(command.id), null);
-      automationStore(this.host).setNote(this.runName(command.id), null);
       this.host.audit('automation-removed', { id: command.id });
       return null;
     }
