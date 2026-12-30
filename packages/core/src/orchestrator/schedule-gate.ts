@@ -1,8 +1,8 @@
 /**
  * The owner Mac's side of "each firing happens once"
- * (docs/system/cloud-automations-claims.md). A command automation that also
- * runs in the person's cloud asks before it fires, and fires at the cloud
- * host's time. Every other automation has no gate and waits for nothing.
+ * (docs/system/cloud-automations-claims.md). An automation that also runs in
+ * the person's cloud, command or prompt, asks before it fires, and fires at the
+ * cloud host's time. Every other automation has no gate and waits for nothing.
  */
 
 export const GATE_ENDED_ERROR = 'This run lasted past its limit, or past a sleep that handed it to your cloud.';
@@ -10,9 +10,12 @@ export const GATE_ENDED_ERROR = 'This run lasted past its limit, or past a sleep
 export type GateRun = {
   /** Aborted when the claim on this run has ended: it must not go on. */
   ended: AbortSignal;
-  /** It ran to its end. `counted`: the last attempt exited 0. */
+  /** It ran to its end. `counted`: a command's last attempt exited 0; a prompt's turn ended normally. */
   done(counted: boolean): void;
 };
+
+/** A prompt's run is never safe to run twice, so there is no tick to mention. */
+export const PROMPT_GATE_WAITING_ERROR = 'Not run. This Mac cannot reach your cloud, so it cannot tell whether your cloud is running it. Its scheduled runs wait here too until the two can talk.';
 
 export const GATE_WAITING_ERROR = 'Not run. This Mac cannot reach your cloud, so it cannot tell whether your cloud is running it, and this automation is not ticked safe to run twice. Its scheduled runs wait here too until the two can talk.';
 

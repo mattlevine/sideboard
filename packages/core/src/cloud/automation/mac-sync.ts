@@ -24,8 +24,10 @@ import { cloudHostApproved, readMacCloudState } from '../mac-state.js';
 import { MIRROR_PART_CHARS } from '../mirror-wire.js';
 import { grantHash, hashOfFile, signSet, verifyGrant, versionOf } from './grant.js';
 import { asUpload, privateDirs, readGrantFiles } from './mac-grant.js';
+import { rememberPromptRows } from './mac-prompt-source.js';
 import { MacStateFiles, type MacStateDeps, type StateLink, type StateTurn } from './mac-state-files.js';
 import { namedFileStamp } from './named-files.js';
+import type { HostPromptRow } from './prompt-types.js';
 import { AUTOMATIONS_FEATURE, type AutomationFile, type AutomationGrant } from './types.js';
 import {
   NEWER_SET,
@@ -335,6 +337,7 @@ export class MacAutomationSync {
     this.rows = new Map((reply.rows as HostAutomationRow[]).map((row) => [row.id, row]));
     this.saw(Number(reply.newest));
     this.deps.also?.listed(reply.responders);
+    if (this.manages()) rememberPromptRows((reply.prompts ?? []) as HostPromptRow[]);
     this.listed = true;
     this.deps.changed?.();
   }

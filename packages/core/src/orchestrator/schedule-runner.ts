@@ -14,10 +14,19 @@ import {
   type ScheduledTask,
 } from '../store/schedules.js';
 import { claimScheduleRun, noteScheduleRunChat, releaseScheduleClaim } from '../store/schedule-claim.js';
-import { scheduleAutoFireAt } from '../store/schedule-health.js';
 import { findThreadByRef } from '../store/thread-store.js';
 import { persistPendingFileAttachments } from '../composer/stage-files.js';
 import { armCommandAutomations } from './command-runner.js';
+import { cloudLink } from '../cloud/cloud-led.js';
+import {
+  armScheduleRunSweep,
+  clearScheduleRunWatch,
+  recordOpenScheduleRun,
+  watchScheduleTurns,
+} from './schedule-outcome.js';
+import type { GateRun } from './schedule-gate.js';
+import { claimFromGate, gateFor, timerAt } from './schedule-gated.js';
+import { scheduleOptionsAfterRefusedAgentSwitch, scheduleSendOptions } from './schedule-send-options.js';
 import type { AgentKind, Thread, ThreadOptionsPatch } from '../types/thread.js';
 import { fireTicketAssigned, resetTicketAssignWatch } from './ticket-assign-watch.js';
 
@@ -54,10 +63,15 @@ export const SCHEDULE_FIRE_STALE_MS = 30 * 60_000;
 
 export const INTERRUPTED_RUN_ERROR = 'Sideboard quit or stalled while this run was starting.';
 
+export { PROMPT_GATE_BUSY_ERROR } from './schedule-gated.js';
+export { scheduleOptionsAfterRefusedAgentSwitch, scheduleSendOptions } from './schedule-send-options.js';
+
 export interface ScheduleSendOpts {
   attachments?: Thread['attachments'];
   /** Applied to an existing chat before the prompt is queued. */
   options?: ThreadOptionsPatch;
+  /** A shared run waits behind the open turn: joined onto it, its end could not be told apart. */
+  followUp?: 'queue';
 }
 
 export interface ScheduleFireDeps {
@@ -112,6 +126,7 @@ export function clearScheduleTimers(): void {
   firing.clear();
   if (rearmTimer) clearTimeout(rearmTimer);
   rearmTimer = null;
+  clearScheduleRunWatch();
   resetTicketAssignWatch();
 }
 
@@ -119,6 +134,7 @@ export function clearScheduleTimers(): void {
 async function defaultDeps(): Promise<ScheduleFireDeps> {
   const { getOrchestrator, startOrchestration } = await import('./orchestrator.js');
   const orch = getOrchestrator();
+  watchScheduleTurns(orch);
   return {
     findThread: (id) => findThreadByRef(id),
     send: async (id, prompt, opts) => {
@@ -141,39 +157,11 @@ async function defaultDeps(): Promise<ScheduleFireDeps> {
       const attachments = thread
         ? persistPendingFileAttachments(thread.worktreePath, opts?.attachments ?? [])
         : (opts?.attachments ?? []);
-      return orch.send(id, prompt, { attachments });
+      return orch.send(id, prompt, { attachments, followUp: opts?.followUp });
     },
     startOrchestration: (opts) => startOrchestration(opts),
     discardChat: (id) => orch.purge(id),
   };
-}
-
-/**
- * Drop agent and model after a mid-chat provider switch is refused.
- * Model ids are agent-specific; Auto (`null`) would still reset the chat.
- */
-export function scheduleOptionsAfterRefusedAgentSwitch(
-  options: ThreadOptionsPatch,
-): ThreadOptionsPatch {
-  const { agent: _agent, model: _model, ...rest } = options;
-  return rest;
-}
-
-/** Composer choices to apply on an existing chat. Omitted fields stay as they are. */
-export function scheduleSendOptions(schedule: ScheduledTask): ThreadOptionsPatch | undefined {
-  const patch: ThreadOptionsPatch = {};
-  if (schedule.agent) {
-    patch.agent = schedule.agent;
-    // Null model is Auto, and only when the composer saved an agent.
-    patch.model = schedule.model;
-  } else if (schedule.model) {
-    patch.model = schedule.model;
-  }
-  if (schedule.effort) patch.effort = schedule.effort;
-  if (schedule.fast != null) patch.fast = schedule.fast;
-  if (schedule.planMode != null) patch.planMode = schedule.planMode;
-  if (schedule.autonomy) patch.autonomy = schedule.autonomy;
-  return Object.keys(patch).length > 0 ? patch : undefined;
 }
 
 function pickAgent(schedule: ScheduledTask): OrchestratorAgentKind {
@@ -248,14 +236,27 @@ function settleInterruptedRun(schedule: ScheduledTask, claim: ScheduleRunClaim):
   const chat = claim.threadId ? findChat(claim.threadId) : null;
   const sent = chat != null && !isEmptyChat(chat);
   const firedAt = new Date(claim.at);
+  // One the cloud also runs is over when its turn is, not when its prompt went in.
+  const running =
+    sent && gateFor(schedule)
+      ? { pid: process.pid, sent: formatScheduledPrompt(schedule.name, schedule.prompt).trim() }
+      : undefined;
   const settled = recordScheduleRun(
     schedule.id,
     sent
-      ? { lastThreadId: chat.id, lastError: null, firedAt }
+      ? { lastThreadId: chat.id, lastError: null, firedAt, running }
       : { lastThreadId: null, lastError: INTERRUPTED_RUN_ERROR, firedAt },
   );
+  if (running) armScheduleRunSweep(listenForTurns);
   if (!sent && claim.threadId) void discardEmptyChat(null, claim.threadId);
   return settled;
+}
+
+/** Hear turns end, for the runs still open. */
+async function listenForTurns(): Promise<void> {
+  if (fireHooks) return;
+  const { getOrchestrator } = await import('./orchestrator.js');
+  watchScheduleTurns(getOrchestrator());
 }
 
 /** Re-arm on a timer after a fire, never from its result inline. One pending re-arm at a time. */
@@ -294,18 +295,59 @@ export async function fireSchedule(
   /** False once the watchdog expired this fire: its late result writes nothing. */
   const current = () => firing.get(fresh.id) === fire;
   let schedule: ScheduledTask;
-  const firedAt = new Date();
+  let firedAt = new Date();
+  /** The cloud's claim on this run, when it shares the automation. Closed once, here or at the turn's end. */
+  let claim: GateRun | null = null;
+  let closed = false;
+  let gated = false;
+  const drop = () => {
+    clearTimeout(fire.watchdog);
+    firing.delete(fresh.id);
+  };
   try {
     if (fresh.pendingRun) settleInterruptedRun(fresh, fresh.pendingRun);
     const dueAt = opts.dueAt != null ? new Date(opts.dueAt) : null;
+    const gate = gateFor(fresh);
+    gated = gate != null;
+    if (gate) {
+      claim = await claimFromGate(gate, fresh.id, opts.dueAt);
+      const live = getSchedule(fresh.id);
+      // Deleted, turned off, or taken by another process while it asked: nothing runs here.
+      const taken = live?.pendingRun && live.pendingRun.pid !== process.pid && claimIsLive(live.id, live.pendingRun);
+      if (!claim || !current() || !live || taken || (dueAt && !live.enabled)) {
+        claim?.done(false);
+        drop();
+        scheduleRearm();
+        return live ?? fresh;
+      }
+      firedAt = new Date();
+    }
     schedule = claimScheduleRun(fresh.id, firedAt, process.pid, dueAt);
   } catch (err) {
-    clearTimeout(fire.watchdog);
-    firing.delete(fresh.id);
+    claim?.done(false);
+    drop();
+    // Timers armed while it asked left this one out, so a refusal arms it again.
+    if (gated) scheduleRearm();
     throw err;
   }
   const record = (result: Parameters<typeof recordScheduleRun>[1]): ScheduledTask =>
     current() ? recordScheduleRun(schedule.id, result) : (getSchedule(schedule.id) ?? schedule);
+  /** The prompt is in `chat`. */
+  const sentTo = (chat: Thread, sent: string): ScheduledTask => {
+    // A chat the cloud already runs, or an outside agent's inbox, has no turn here to wait for.
+    if (claim && current() && !cloudLink(chat.id) && !chat.externalHost) {
+      const open = recordOpenScheduleRun(schedule.id, { chatId: chat.id, sent, firedAt, claim });
+      closed = true;
+      armScheduleRunSweep(listenForTurns);
+      return open;
+    }
+    const task = record({ lastThreadId: chat.id, lastError: null, firedAt });
+    if (claim && current()) {
+      closed = true;
+      claim.done(true);
+    }
+    return task;
+  };
   let deps: ScheduleFireDeps | null = null;
   const opened: { chat: string | null } = { chat: null };
   try {
@@ -326,12 +368,9 @@ export async function fireSchedule(
       const sent = await deps.send(target.id, prompt, {
         attachments: schedule.attachments,
         options: scheduleSendOptions(schedule),
+        ...(claim ? { followUp: 'queue' as const } : {}),
       });
-      return record({
-        lastThreadId: sent.id,
-        lastError: null,
-        firedAt,
-      });
+      return sentTo(sent, prompt);
     }
     // A Global job (no chat) opens a fresh chat. Archive it when the run
     // finishes unless archiveChat is off, so a morning run can stay open.
@@ -352,11 +391,7 @@ export async function fireSchedule(
         noteScheduleRunChat(schedule.id, threadId);
       },
     });
-    return record({
-      lastThreadId: created.id,
-      lastError: null,
-      firedAt,
-    });
+    return sentTo(created, prompt);
   } catch (err) {
     // A fresh chat whose prompt never went in is removed, not left empty.
     const kept = opened.chat && !(await discardEmptyChat(deps, opened.chat)) ? opened.chat : null;
@@ -364,6 +399,8 @@ export async function fireSchedule(
     if (!getSchedule(schedule.id)) return { ...schedule, pendingRun: null, lastError };
     return record({ lastThreadId: kept, lastError, firedAt });
   } finally {
+    // The prompt never went in: the run did not count.
+    if (!closed) claim?.done(false);
     if (current()) {
       clearTimeout(fire.watchdog);
       firing.delete(schedule.id);
@@ -414,12 +451,12 @@ function armOne(schedule: ScheduledTask): void {
     task = settleInterruptedRun(task, claim);
   }
   if (!task.enabled) return;
-  const at = scheduleAutoFireAt(task);
+  const at = timerAt(task);
   if (at == null) return;
   setTimer(task.id, at - Date.now(), () => {
     const live = getSchedule(task.id);
     if (!live?.enabled) return;
-    const due = scheduleAutoFireAt(live);
+    const due = timerAt(live);
     if (due == null) return;
     if (due > Date.now() + 1_000 || live.pendingRun || firingHere(live.id)) {
       armOne(live);
@@ -439,6 +476,7 @@ function armOne(schedule: ScheduledTask): void {
 export function armSchedules(): void {
   if (!isThisProcessDesktopHost()) return;
   armCommandAutomations();
+  armScheduleRunSweep(listenForTurns);
   const rows = listSchedules();
   const live = new Set(rows.map((row) => row.id));
   for (const id of [...timers.keys()]) {
