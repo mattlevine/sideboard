@@ -10,6 +10,8 @@ import { createAsked } from './orchestration.js';
 import type { PromptAutomationRef, WorkspaceKind } from '../workspace/wire.js';
 import { createOnce, UNKNOWN_PROJECT, type CreateResult, type KeptMode } from './pool-create.js';
 import { createRefusal, startRefusal } from './pool-room.js';
+import { isRunMachine, isRunRow, placesTaken, runRefusal } from './pool-runs.js';
+import { recordTaint, snapshotUntainted } from './pool-taint.js';
 import { noteFlyState, wakeOf } from './pool-start.js';
 import { adoptMachines, type AdoptList } from './pool-adopt.js';
 import { acknowledgeArchive, destroyWorkspaceOf, recreateWorkspaceOf, requestArchive, serveArchive } from './pool-archive.js';
@@ -192,20 +194,22 @@ export class WorkspacePoolManager {
     if (no) return no.cap ? this.refuse(no.cap, { workspace: row.workspaceId, ...no.data }, no.title) : { ok: false, reason: no.title };
     const running = this.runningIds();
     if (running.has(machineId)) return { ok: true };
-    this.reservations.set(machineId, { key: machineId, machineId, workspaceId: row.workspaceId, opId: null, at: this.now(), unknown: false });
+    const run = isRunRow(row);
+    this.reservations.set(machineId, { key: machineId, machineId, workspaceId: row.workspaceId, opId: null, at: this.now(), unknown: false, ...(run ? { run } : {}) });
     this.persist();
     this.host.audit('start-admitted', { workspace: row.workspaceId, machine: machineId, running: running.size + 1 });
-    closeCapNotices(this.host, ['max_machine_hours', 'max_running']);
+    // A prompt run says nothing of the room for workspaces.
+    if (!run) closeCapNotices(this.host, ['max_machine_hours', 'max_running']);
     return { ok: true };
   }
 
   /** One synchronous step, like a start: decide, and reserve the new machine's slot under `key` before any Fly call. */
-  admitCreate(size: string, key: string, opId: string, workspaceId: string | null): { ok: true } | { ok: false; reason: string } {
-    const no = createRefusal(this, size, key, (r) => r.workspaceId === workspaceId);
+  admitCreate(size: string, key: string, opId: string, workspaceId: string | null, run = false): { ok: true } | { ok: false; reason: string } {
+    const no = createRefusal(this, size, key, (r) => r.workspaceId === workspaceId, 0, undefined, run);
     if (no) return no.cap ? this.refuse(no.cap, no.data, no.title) : { ok: false, reason: no.title };
-    this.reservations.set(key, { key, machineId: null, workspaceId: workspaceId ?? '', opId, at: this.now(), unknown: false });
+    this.reservations.set(key, { key, machineId: null, workspaceId: workspaceId ?? '', opId, at: this.now(), unknown: false, ...(run ? { run } : {}) });
     this.persist();
-    closeCapNotices(this.host, ['sizes', 'max_machines', 'max_creates_per_hour', 'max_machine_hours', 'max_running']);
+    if (!run) closeCapNotices(this.host, ['sizes', 'max_machines', 'max_creates_per_hour', 'max_machine_hours', 'max_running']);
     return { ok: true };
   }
 
@@ -276,11 +280,11 @@ export class WorkspacePoolManager {
     return true;
   }
 
-  /** Lock and the budget: every running machine, at once. Returns how many were stopped. */
-  async stopAll(reason: string): Promise<number> {
+  /** Lock and the budget: every running machine, at once. A budget of the workspaces keeps prompt runs, which have their own. */
+  async stopAll(reason: string, keepRuns = false): Promise<number> {
     this.stopEpoch++; // before the list: a wake waiting now never starts, and one that raced in stops itself
     const machines = await this.fly.listMachines(this.config.app).catch(() => []);
-    const running = machines.filter((m) => RUNNING.includes(m.state) && m.metadata[LABELS.stack] === this.config.stack);
+    const running = machines.filter((m) => RUNNING.includes(m.state) && m.metadata[LABELS.stack] === this.config.stack && !(keepRuns && isRunMachine(this, m.id)));
     const stopped: string[] = [];
     await Promise.all(
       running.map(async (m) => {
@@ -316,18 +320,8 @@ export class WorkspacePoolManager {
     }
   }
 
-  /**
-   * At most one on-demand snapshot per idle stop, only from S4 and only for an
-   * untainted volume (§7). In preview this never snapshots.
-   */
-  async snapshotAtIdleStop(row: WorkspaceRow): Promise<boolean> {
-    if (this.config.preview || !row.volumeId || !row.machineId) return false;
-    const meta = await this.fly.getMetadata(this.config.app, row.machineId).catch(() => null);
-    const tainted = meta === null ? null : meta[LABELS.tainted] === '1';
-    if (!this.workspaces.eligibleForSnapshot(row, tainted)) return false;
-    await this.fly.createSnapshot(this.config.app, row.volumeId);
-    this.host.audit('snapshot-taken', { workspace: row.workspaceId, volume: row.volumeId });
-    return true;
+  snapshotAtIdleStop(row: WorkspaceRow): Promise<boolean> {
+    return snapshotUntainted(this, row);
   }
 
   /** Restore is S4's, for untainted volumes; in preview recovery is re-cloning (§7, S2 check 13). */
@@ -338,15 +332,8 @@ export class WorkspacePoolManager {
 
   // ── Taint metadata (§7) ──────────────────────────────────────────────────
 
-  async recordTaintMetadata(row: WorkspaceRow): Promise<boolean> {
-    if (!row.machineId) return false;
-    try {
-      await this.fly.setMetadata(this.config.app, row.machineId, LABELS.tainted, '1');
-      const meta = await this.fly.getMetadata(this.config.app, row.machineId);
-      return meta[LABELS.tainted] === '1';
-    } catch {
-      return false;
-    }
+  recordTaintMetadata(row: WorkspaceRow): Promise<boolean> {
+    return recordTaint(this, row);
   }
 
   // ── Metering, budget and leases (§2.4) ───────────────────────────────────
@@ -355,6 +342,7 @@ export class WorkspacePoolManager {
     if (this.host.locked || !this.ready) return false;
     // In hold the host has not been attested since it booted; leases wait like everything else (§2.7).
     if (this.host.hostState !== 'serving') return false;
+    if (isRunMachine(this, machineId)) return !this.unreconciled.has('spend') && !runRefusal(this, machineId);
     if (this.budgetStopped === monthStart(this.now()) || overWorkspaceLimit(this, machineId, monthStart(this.now()))) return false;
     if (this.unreconciled.size > 0) return false;
     return Boolean(machineId);
@@ -388,6 +376,7 @@ export class WorkspacePoolManager {
     for (const row of this.host.machines.all()) {
       if (!row.machineId) continue;
       const cp = checkpoints.get(row.machineId);
+      const run = isRunRow(row); // its time is the automations': read for its state only
       if (row.state === 'archived') {
         // Destroyed: its events are gone with it; its last checkpoint holds its time.
         this.usageMs.set(row.machineId, cp && cp.month === since ? cp.ms : 0);
@@ -397,22 +386,22 @@ export class WorkspacePoolManager {
       try {
         events = await this.fly.machineEvents(this.config.app, row.machineId, FLY_EVENTS_LIMIT);
       } catch {
-        unreconciled.add(row.machineId);
+        if (!run) unreconciled.add(row.machineId);
         continue;
       }
-      const ms = meteredMs(events, cp, since, now);
+      const ms = run ? 0 : meteredMs(events, cp, since, now);
       if (ms === null) {
         unreconciled.add(row.machineId);
         continue;
       }
-      this.usageMs.set(row.machineId, ms);
+      if (!run) this.usageMs.set(row.machineId, ms);
       // Fly's newest event is the machine's state, unless an admitted start is still in flight.
       const ordered = orderEvents(events);
       const latest = ordered.at(-1);
       if (latest && !this.reservations.has(row.machineId)) await noteFlyState(this, row, latest.status as FlyMachineState);
       // One checkpoint per finished run: its last stop, and the month's started time up to it.
       const lastStop = ordered[lastIndex(ordered, isStopEvent)];
-      if (lastStop && (!cp || lastStop.timestamp > cp.at)) {
+      if (!run && lastStop && (!cp || lastStop.timestamp > cp.at)) {
         const month = monthStart(lastStop.timestamp);
         this.host.appendLedger('usage', { m: row.machineId, at: lastStop.timestamp, ms: Math.round(meteredMs(events, cp, month, lastStop.timestamp) ?? 0), month });
       }
@@ -438,8 +427,8 @@ export class WorkspacePoolManager {
     if (hours >= this.limits.maxMachineHours && this.budgetStopped !== since) {
       this.budgetStopped = since;
       this.persist();
-      const before = [...this.runningIds()];
-      const stopped = await this.stopAll('Monthly machine-hour budget reached');
+      const before = [...placesTaken(this)];
+      const stopped = await this.stopAll('Monthly machine-hour budget reached', true);
       this.host.audit('budget-stop', { minutes: Math.round(hours * 60), maxMinutes: Math.round(this.limits.maxMachineHours * 60), machines: before, stopped });
       raiseCard(this.host, { askId: `budget-100-${since}`, kind: 'notice', fields: { title: 'Monthly machine-hour budget reached', machines: before } });
     }

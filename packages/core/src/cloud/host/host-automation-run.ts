@@ -113,6 +113,8 @@ export class AutomationSandboxes {
   private readonly stopping = new Map<string, Promise<boolean>>();
   private slots = 0;
   private readonly waiting = new Set<() => void>();
+  /** Told of the budget stop and of Lock: what else runs on this budget stops too. */
+  readonly stopHooks = new Set<(reason: string) => void>();
   private readonly now: () => number;
   private timer: NodeJS.Timeout | null = null;
 
@@ -171,12 +173,11 @@ export class AutomationSandboxes {
     const since = opts.since ?? this.mark(id);
     this.deleted.delete(id);
     let started = false;
-    let slot = false;
+    let release: (() => void) | null = null;
     let cleanup: void | (() => Promise<void> | void) = undefined;
     try {
       this.gate(id, since);
-      await this.takeSlot(id, since);
-      slot = true;
+      release = await this.place(() => this.gate(id, since));
       await this.stopping.get(name);
       const refusal = await this.budget.refusal(name);
       if (refusal) throw new AutomationRunRefused(refusal.code, refusal.reason);
@@ -214,26 +215,29 @@ export class AutomationSandboxes {
       if (started) await this.stopSprite(name);
       if (this.deleted.has(id)) await this.removeSprite(name).catch((err: unknown) => this.audit('automation-delete-failed', name, err));
       this.running.delete(id);
-      if (slot) this.freeSlot();
+      release?.();
       if (started) void this.budget.read().catch(() => {});
     }
   }
 
-  /** A place among the runs going; one that is stopped while it waits leaves the line. */
-  private async takeSlot(id: string, since: number): Promise<void> {
+  /**
+   * A place among the runs going, shared with prompt runs. `check` is asked after
+   * each wait and throws for one that may no longer wait. Returns its release.
+   */
+  async place(check: () => void): Promise<() => void> {
     while (this.slots >= AUTOMATION_RUNS_AT_ONCE) {
       await new Promise<void>((resolve) => this.waiting.add(resolve));
-      this.gate(id, since);
+      check();
     }
     this.slots++;
+    return () => {
+      this.slots--;
+      this.wake();
+    };
   }
 
-  private freeSlot(): void {
-    this.slots--;
-    this.wake();
-  }
-
-  private wake(): void {
+  /** Those waiting for a place look again. */
+  wake(): void {
     const waiting = [...this.waiting];
     this.waiting.clear();
     for (const next of waiting) next();
@@ -305,6 +309,7 @@ export class AutomationSandboxes {
   /** Lock and the automations' own budget: every automation Sprite that is running, at once. Returns how many. */
   async stopAll(reason: string): Promise<number> {
     for (const id of this.running.keys()) this.halt(id, reason);
+    for (const hook of this.stopHooks) hook(reason);
     this.wake();
     const listed = await this.automationSprites().catch(() => []);
     const names = new Set([...this.running.values(), ...listed.filter((s) => s.status === 'running').map((s) => s.name)]);

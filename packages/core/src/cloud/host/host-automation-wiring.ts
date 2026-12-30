@@ -35,6 +35,8 @@ export type HostPromptAutomations = {
   run: (occurrence: AutomationOccurrence) => Promise<void>;
   /** Each firing's end, on either side, for history and alerts. */
   ended?: (outcome: AutomationOutcome) => void;
+  /** Each tick of the automations' clock. */
+  tick?: () => void;
 };
 
 /** What the claim layer is told of a prompt run that counted: it prints nothing and keeps no state. */
@@ -108,6 +110,7 @@ export function tickAutomations(host: CloudHost, elapsed: number): void {
   try {
     const lead = automationLeadOf(host);
     if (!lead) return;
+    if (promptAutomationsListed(hostListsOf(host.opts))) (provided.get(host) ?? host.opts.automations)?.prompts?.tick?.();
     lead.tick(elapsed, host.hostState === 'serving', host.relayLive());
     tickAlerts(host);
     retryLostRuns(host);

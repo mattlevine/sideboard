@@ -16,6 +16,8 @@ import { computeNextRunAt, parseDurationMs, type ScheduleWhen } from '../../stor
 import type { CloudAlertKind } from '../automation/alert-wire.js';
 import { grantHash } from '../automation/grant.js';
 import type { ResponderActionRecord, ResponderReport } from '../automation/responder-types.js';
+import { promptSpecHash } from '../automation/prompt-spec.js';
+import type { PromptAutomationSpec } from '../automation/prompt-types.js';
 import type { AutomationGrant, AutomationOccurrence, AutomationRunResult } from '../automation/types.js';
 import { isBehind } from '../automation/upload-wire.js';
 import type { CloudHost } from './cloud-host.js';
@@ -23,6 +25,8 @@ import { ALERT_TEXT_BYTES, HostAlertStore, newAlertId, type AlertIndex, type Ale
 import type { AutomationOutcome } from './host-automation-lead.js';
 import { automationStore, type WatchedAutomation } from './host-automation-store.js';
 import { testedVersions } from './host-automation-version.js';
+import { STILL_WAITING } from './host-prompt-automation-run.js';
+import { promptStore } from './host-prompt-automation-store.js';
 import { pushOf } from './host-push.js';
 
 export type AlertTimes = {
@@ -96,6 +100,15 @@ const clock = (ms: number): string => `${new Date(ms).toISOString().slice(0, 16)
 /** A refusal the person has to act on: said at once, not after three intervals. */
 const NEEDS_PERSON = /budget|spend limit/i;
 
+/** What the alerts need of one automation, of either kind. */
+type Alerted = Pick<AutomationGrant, 'id' | 'name' | 'when'> & { chatId: string | null };
+
+/** `command` is a command automation's own, for what only it has: files, versions and tests. */
+type Watched = { grant: Alerted; paused: boolean; phonePaused: boolean; command?: WatchedAutomation };
+
+/** A run ended for a reason the person gave, or already knows of. */
+const EXPECTED = new Set([STILL_WAITING, 'paused', 'deleted', 'its approval changed']);
+
 class HostAlerts {
   readonly store: HostAlertStore;
   private checked = Number.NEGATIVE_INFINITY;
@@ -123,10 +136,21 @@ class HostAlerts {
     return out;
   }
 
+  private watched(): Watched[] {
+    return [
+      ...automationStore(this.host)
+        .watched()
+        .map((w) => ({ grant: w.grant, paused: w.paused, phonePaused: w.phonePaused, command: w })),
+      ...promptStore(this.host)
+        .watched()
+        .map((w) => ({ grant: w.spec, paused: w.paused, phonePaused: w.phonePaused })),
+    ];
+  }
+
   /** A new alert, or the same key raised again. Returns its id. */
   private raise(
     index: AlertIndex,
-    input: { key: string; kind: CloudAlertKind; grant: AutomationGrant; title: string; text: string; repeatMs?: number; again?: boolean },
+    input: { key: string; kind: CloudAlertKind; grant: Alerted; title: string; text: string; repeatMs?: number; again?: boolean },
   ): string {
     const now = this.host.now();
     const held = index.alerts.find((a) => a.key === input.key);
@@ -146,7 +170,7 @@ class HostAlerts {
       key: input.key,
       kind: input.kind,
       automationId: input.grant.id,
-      chatId: input.grant.chatId,
+      chatId: input.grant.chatId ?? '',
       name: input.grant.name,
       title: input.title,
       at: now,
@@ -168,14 +192,14 @@ class HostAlerts {
     index.alerts = index.alerts.filter((a) => a.automationId !== automationId || a.kind !== kind);
   }
 
-  private counted(index: AlertIndex, automationId: string, grant: AutomationGrant | undefined): void {
+  private counted(index: AlertIndex, automationId: string, grant: Alerted | undefined): void {
     const watch = index.watch[automationId];
     const ran = grant?.when.kind === 'once' ? { ran: grant.when.at } : {};
     index.watch[automationId] = { ...watch, ...ran, since: this.host.now(), down: 0, counted: true, problem: null };
     this.clear(index, automationId, 'stopped');
   }
 
-  private stopped(index: AlertIndex, grant: AutomationGrant, why: string, repeatMs: number): void {
+  private stopped(index: AlertIndex, grant: Alerted, why: string, repeatMs: number): void {
     const watch = index.watch[grant.id];
     const last = watch?.counted ? `No run has succeeded since ${clock(watch.since)}.` : 'No run has succeeded.';
     this.raise(index, { key: `stopped:${grant.id}`, kind: 'stopped', grant, title: `${grant.name} stopped running`, text: `${last} ${why}`, repeatMs });
@@ -220,9 +244,7 @@ class HostAlerts {
   }
 
   onOutcome(outcome: AutomationOutcome): void {
-    const found = automationStore(this.host)
-      .watched()
-      .find((w) => w.grant.id === outcome.id);
+    const found = this.watched().find((w) => w.grant.id === outcome.id);
     this.update((index) => {
       if (outcome.outcome === 'counted') return this.counted(index, outcome.id, found?.grant);
       const watch = (index.watch[outcome.id] ??= { since: this.host.now() });
@@ -232,6 +254,29 @@ class HostAlerts {
       const key = `${outcome.id}:${outcome.due ?? outcome.run}`;
       const text = 'Nobody can say whether this run happened. It is not marked safe to run twice, so it is not run again.';
       this.raise(index, { key, kind: 'alert', grant: found.grant, title: `${found.grant.name} has an alert`, text });
+    });
+  }
+
+  /**
+   * The cloud's record of a prompt run it made, after the claim's own report. One
+   * that did not count is said at once: its chat has no alert of its own.
+   */
+  onPromptRunEnded(spec: PromptAutomationSpec, outcome: AutomationOutcome): void {
+    if (outcome.by !== 'cloud') return;
+    const key = `${spec.id}:${outcome.due ?? outcome.run}`;
+    this.update((index) => {
+      if (index.runs.some((r) => r.run === key)) return;
+      const now = this.host.now();
+      const ok = outcome.outcome === 'counted';
+      const why = ok ? null : outcome.alert ? 'Whether it ran is not known.' : (outcome.reason ?? 'It did not run.');
+      const watch = (index.watch[spec.id] ??= { since: now });
+      let alertId = index.alerts.find((a) => a.key === key)?.id ?? null;
+      if (why && !EXPECTED.has(why)) {
+        watch.problem = why;
+        if (NEEDS_PERSON.test(why)) this.stopped(index, spec, why, this.times.repeatMs);
+        else alertId ??= this.raise(index, { key, kind: 'alert', grant: spec, title: `${spec.name} did not run`, text: why });
+      }
+      index.runs.unshift({ run: key, automationId: spec.id, at: now, ok, quiet: ok, error: why, alertId, loud: 0, approved: promptSpecHash(spec) });
     });
   }
 
@@ -295,8 +340,7 @@ class HostAlerts {
 
   private check(now: number, resumed: boolean): void {
     const times = this.times;
-    const store = automationStore(this.host);
-    const rows = store.watched();
+    const rows = this.watched();
     this.update((index) => {
       const gap = index.checked === undefined ? 0 : now - index.checked;
       // After a start or a hold, all of it; otherwise only a gap no tick of its own leaves.
@@ -339,8 +383,9 @@ class HostAlerts {
         const due = at === null || once === null ? at : at + lost;
         if (due !== null && now >= due) this.stopped(index, grant, watch.problem ?? 'Nothing has reported a run.', times.repeatMs);
 
-        this.behind(index, watch, row);
-        this.version(index, grant);
+        if (!row.command) continue;
+        this.behind(index, watch, row.command);
+        this.version(index, row.command.grant);
       }
     });
     // A dead host cannot say so: the relay does, when this stops arriving. Null when there is nothing to watch.
@@ -409,6 +454,9 @@ export const responderHooks = (host: CloudHost, alertId: string) => ({
   onRecord: (record: ResponderActionRecord): void => alertsOf(host).record(alertId, record),
   onChange: (record: ResponderActionRecord): void => alertsOf(host).record(null, record),
 });
+
+export const onPromptRunEnded = (host: CloudHost, spec: PromptAutomationSpec, outcome: AutomationOutcome): void =>
+  alertsOf(host).onPromptRunEnded(spec, outcome);
 
 /** Called each tick of a host that runs automations. */
 export const tickAlerts = (host: CloudHost): void => alertsOf(host).tick();

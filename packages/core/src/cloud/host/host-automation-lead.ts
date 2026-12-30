@@ -121,6 +121,12 @@ export class HostAutomationLead {
     this.limit = this.times.silentMs;
   }
 
+  /** The run id of the cloud's claim on this automation now, or null. */
+  cloudRun(id: string): string | null {
+    const claim = this.file.automations[id]?.claim;
+    return claim?.by === 'cloud' ? claim.run : null;
+  }
+
   /** Before the Mac fires. Null: not a message this host reads. */
   claim(message: unknown): AutomationReply | null {
     const command = parseAutomationClaim(message);

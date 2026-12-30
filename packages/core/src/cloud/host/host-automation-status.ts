@@ -6,11 +6,13 @@
  */
 import type { CloudAutomationState } from '../automation/alert-wire.js';
 import { grantHash } from '../automation/grant.js';
+import { promptSpecHash } from '../automation/prompt-spec.js';
 import type { CloudHost } from './cloud-host.js';
 import type { RunRecord } from './host-alert-store.js';
 import { automationStore, type WatchedAutomation } from './host-automation-store.js';
 import { testedVersions } from './host-automation-version.js';
 import { hashName } from './host-mirror-store.js';
+import { promptStore } from './host-prompt-automation-store.js';
 import { responderSetups } from './host-responder-store.js';
 
 const keyNote = (id: string) => `a/${hashName(id)}/key-refused`;
@@ -24,6 +26,17 @@ export function noteModelKey(host: CloudHost, id: string, refusedUnder: number |
   } catch {
     // No room: the alert still says why there was no response.
   }
+}
+
+/** A prompt automation has no files to have versions or tests of. `runs`: newest first. */
+export function promptStates(host: CloudHost, runs: readonly RunRecord[]): CloudAutomationState[] {
+  return promptStore(host)
+    .watched()
+    .map(({ spec }) => {
+      const approved = promptSpecHash(spec);
+      const last = runs.find((r) => r.automationId === spec.id && r.approved === approved);
+      return { automationId: spec.id, grantHash: approved, version: null, test: 'none', earlier: false, last: last ? { at: last.at, ok: last.ok, error: last.error } : null };
+    });
 }
 
 /** `runs`: newest first. */

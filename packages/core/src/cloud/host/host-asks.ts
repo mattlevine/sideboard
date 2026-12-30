@@ -1,5 +1,6 @@
 import { readTurnAsk } from '../turn-ask.js';
 import { applyWorkspaceEntry, type CloudRow } from '../workspace-rows.js';
+import type { CloudHost } from './cloud-host.js';
 import { noteChatEvent } from './host-chats.js';
 import { resolveWorkspaceCards } from './host-journal-ops.js';
 import type { JournalEntry, JournalKind } from './host-journal.js';
@@ -59,6 +60,8 @@ export function sealAsks(w: HostWorkspaces, workspaceId: string, kind: string, b
   if (kind === 'archived') filesOf(w).remove(chatId ? fileOf(workspaceId, chatId) : dirOf(workspaceId));
   if (kind === 'note') return sealNote(w, workspaceId, body);
   if (kind === 'row') return sealTitle(w, workspaceId, body);
+  // Why a prompt run could not be made is a model's words; which run it was is all the journal needs.
+  if (kind === 'turn' && body.promptRun) return { ...body, promptRun: { run: (body.promptRun as { run?: unknown }).run } };
   if (kind !== 'ask' && kind !== 'ask-resolved') return body;
   const askId = str(body.askId, 64);
   const file = fileOf(workspaceId, chatId);
@@ -110,6 +113,15 @@ export function sealOldAsks(w: HostWorkspaces): void {
   w.host.audit('journal-asks-sealed', {});
 }
 
+type Listener = (workspaceId: string, kind: JournalKind, body: Record<string, unknown>) => void;
+
+const listeners = new WeakMap<CloudHost, Set<Listener>>();
+
+/** Hear each fact as it is journaled, with its body as the workspace sent it. */
+export function onJournaled(host: CloudHost, listener: Listener): void {
+  listeners.set(host, (listeners.get(host) ?? new Set()).add(listener));
+}
+
 /**
  * One fact about a workspace into the journal (an ask as ids), then onto the
  * host's rows and its copies of the chats. The one way such a fact is written.
@@ -118,6 +130,7 @@ export function journalSealed(w: HostWorkspaces, workspaceId: string, kind: Jour
   const entry = w.host.journal.append(kind, { ...sealAsks(w, workspaceId, kind, body), workspace: workspaceId }, id);
   applyWorkspaceEntry(w.rows, entry);
   noteChatEvent(w, workspaceId, kind, body); // an archived workspace keeps no chat copy
+  for (const listener of listeners.get(w.host) ?? []) listener(workspaceId, kind, body);
   if (kind !== 'archived') return;
   // Not in `sealAsks`: a lost machine's replacement keeps its notes for the Mac, which point at pushed commits.
   forgetNotes(w, workspaceId, str(body.chatId, 64));

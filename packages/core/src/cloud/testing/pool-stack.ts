@@ -17,7 +17,7 @@ import type { CloudStack } from './cloud-stack.js';
  * Machines API `files` carried (the pin, the machine token, workspace.json).
  * A volume is a directory kept across stops, as a Fly volume is.
  */
-export async function startPool(stack: CloudStack, opts: { limits?: Partial<PoolLimits>; harness?: HarnessCommand; spawner?: AgentSpawner; now?: () => number; boot?: boolean; gitBase?: string; handoffArgv?: string[]; handbackArgv?: string[] } = {}) {
+export async function startPool(stack: CloudStack, opts: { limits?: Partial<PoolLimits>; harness?: HarnessCommand; spawner?: AgentSpawner; now?: () => number; boot?: boolean; gitBase?: string; handoffArgv?: string[]; handbackArgv?: string[]; /** With `boot: false`: stands in for a machine's workspace host. */ standIn?: { boot(machine: { id: string }, spec: WorkspaceMachineSpec, port: number): void; stop(machine: { id: string }): void } } = {}) {
   const app = workspacesAppName('test');
   const root = mkdtempSync(join(tmpdir(), 'cloud-pool-'));
   const hosts = new Map<string, WorkspaceHost>();
@@ -28,7 +28,7 @@ export async function startPool(stack: CloudStack, opts: { limits?: Partial<Pool
   const fly = new FakeFly({
     now: opts.now,
     bootWorkspace: (_app, machine, spec: WorkspaceMachineSpec) => {
-      if (opts.boot === false) return;
+      if (opts.boot === false) return opts.standIn?.boot(machine, spec, port);
       const file = (p: string) => spec.files.find((f) => f.guestPath === p)!.rawValue;
       const parsed = JSON.parse(file(WORKSPACE_PATHS.workspace)) as WorkspaceBoot;
       // Without a local git base there is nothing to clone from: the host starts with an empty checkout.
@@ -63,6 +63,7 @@ export async function startPool(stack: CloudStack, opts: { limits?: Partial<Pool
       host.start();
     },
     stopWorkspace: async (_app, machine) => {
+      opts.standIn?.stop(machine);
       await hosts.get(machine.id)?.stop();
       hosts.delete(machine.id);
     },
