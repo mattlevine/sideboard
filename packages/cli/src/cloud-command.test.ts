@@ -135,7 +135,7 @@ describe('what a deploy leaves behind, and how it says it ended', () => {
   it('a failed deploy revokes the host-access token it minted', async () => {
     const c = await cliOnSprites(track);
     let reads = 0;
-    // The host is created (which mints the token), then the bundle cannot be read.
+    // Looking for the host mints the token, then the bundle cannot be read.
     const r = await cli(c, ['deploy'], [], {
       hostBundle: () => {
         reads += 1;
@@ -379,16 +379,16 @@ describe('the release bundles deploy and upgrade fetch', () => {
     await running;
   }, 40_000);
 
-  it('deploy puts nothing on the host when the download does not match', async () => {
+  it('deploy creates and enrolls nothing when the download does not match', async () => {
     noBundleEnv();
     const c = await cliOnSprites(track);
     const from = await releaseServer({ [`0.1.392/${HOST_ASSET}`]: { asset: Buffer.from('swapped'), label: sha('released host bundle') } });
     const r = await cli(c, ['deploy'], [], { hostBundle: defaultCloudCliIo(from).hostBundle });
     expect(r.exitCode).toBe(1);
     expect(r.err).toContain('does not match the digest its image records');
-    // The Sprite and its settings are made by then; the refused code is never uploaded or set up.
-    expect(uploads(c)).toEqual([]);
-    expect(readMacCloudState(c.dir).stack?.image).toBeUndefined();
+    expect([r.changing, r.ran, uploads(c)]).toEqual([[], [], []]);
+    expect(c.server.fake.sprites.has('matt-host')).toBe(false);
+    expect(readMacCloudState(c.dir).relay).toBeUndefined();
     expect(await liveAccess(c)).toEqual([]);
   });
 });
