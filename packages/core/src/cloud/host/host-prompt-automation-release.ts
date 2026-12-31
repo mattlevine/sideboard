@@ -1,0 +1,24 @@
+/**
+ * What a launch in a prompt automation's workspace may have besides the sign-in
+ * (docs/system/cloud-automations-prompts.md): the project keys and MCP servers
+ * its approval names, and no other.
+ */
+import type { CloudHost } from './cloud-host.js';
+import { promptStore } from './host-prompt-automation-store.js';
+import { isProjectOf } from './host-prompt-automation-workspace.js';
+import type { WorkspaceRow } from './machine-registry.js';
+
+export type RunAllowance = { projectKeys: readonly string[]; mcp: readonly string[] };
+
+const NOTHING: RunAllowance = { projectKeys: [], mcp: [] };
+
+/**
+ * Null: not an automation's workspace, so nothing is narrowed. One whose
+ * approval is gone, or names another project than the workspace is of, gets
+ * nothing.
+ */
+export function runAllowance(host: CloudHost, row: WorkspaceRow): RunAllowance | null {
+  if (!row.promptAutomation) return null;
+  const spec = promptStore(host).spec(row.promptAutomation.id);
+  return spec && isProjectOf(row, spec) ? spec.uses : NOTHING;
+}

@@ -29,20 +29,21 @@ export function slotOwnerOf(row: WorkspaceRow, req: LaunchEnvRequest): { owner: 
  * The values one launch may have now: the project's (and shared) env, CLI keys and the credential slot of
  * `owner`'s harness (and no other's, nor any when the owner is unknown), not revoked, never a GitHub
  * credential (S4), and in preview only those confirmed as cloud-only on S2b's approval sheet (§2.5 condition 1). A prompt
- * automation's run, which nobody watches, gets only confirmed ones on any host, and never the Vercel or
- * Supabase token (cloud-automations-prompts.md).
+ * automation's run, which nobody watches, gets only confirmed ones on any host, only the project keys its
+ * approval names (`named`; none when unsaid), and never the Vercel or Supabase token (cloud-automations-prompts.md).
  * A Claude or Codex launch also gets the person's subscription sign-in (§22.3), which is the only thing released
  * under its name: a key of that name from anywhere else reaches no launch.
  * Nor is a raw copy of a connected Vercel or Supabase token, held or once held (`retired`, §28.3).
  */
-export function releasableItems(items: VaultItem[], row: WorkspaceRow, owner: string | null, revoked: ReadonlySet<string>, preview: boolean, asked?: string, retired?: readonly string[]): { env: Record<string, string>; withheld: string[] } {
+export function releasableItems(items: VaultItem[], row: WorkspaceRow, owner: string | null, revoked: ReadonlySet<string>, preview: boolean, asked?: string, retired?: readonly string[], named: readonly string[] = []): { env: Record<string, string>; withheld: string[] } {
   // An orchestration chat (§26.6), and a prompt automation with no project, get the sign-in and nothing else: no project's keys, and not the shared ones.
   const own = hasNoCheckout(row.kind) || row.project === GLOBAL_WORKSPACE_ID ? [] : items.filter((i) => i.project === row.project || i.project === '');
   const candidates = own.filter((i) => (i.kind === 'env' || i.kind === 'cli' || (i.kind === 'harness' && i.harness !== undefined && i.harness === owner)) && !revoked.has(`${i.id}@${i.version}`));
   const confirmedOnly = preview || Boolean(row.promptAutomation);
   const proxied: string[] = row.promptAutomation ? Object.values(CLOUD_KEY_FOR) : [];
+  const unnamed = (i: VaultItem) => Boolean(row.promptAutomation) && i.kind !== 'harness' && !named.includes(i.name);
   const held = heldConnections(items, revoked);
-  const ok = (i: VaultItem) => !isRawConnectionCopy(i, held, retired) && i.name !== CLAUDE_TOKEN_ENV && i.name !== CODEX_AUTH_ENV && !isWithheldFromCloud(i.name, i.value) && (!confirmedOnly || (i.cloudOnly && i.cloudOnlyConfirmed === true)) && !proxied.includes(i.name);
+  const ok = (i: VaultItem) => !unnamed(i) && !isRawConnectionCopy(i, held, retired) && i.name !== CLAUDE_TOKEN_ENV && i.name !== CODEX_AUTH_ENV && !isWithheldFromCloud(i.name, i.value) && (!confirmedOnly || (i.cloudOnly && i.cloudOnlyConfirmed === true)) && !proxied.includes(i.name);
   const env: Record<string, string> = {};
   for (const item of candidates) if (ok(item) && ENV_NAME.test(item.name)) env[item.name] = item.value;
   // Every cloud workspace gets the sign-in (D5): also one whose row names no harness, asking as Claude.

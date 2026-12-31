@@ -1,10 +1,11 @@
 /**
  * One firing of a prompt automation on the cloud host
  * (docs/system/cloud-automations-prompts.md): the claim asks for the run, the
- * automation's workspace is found or made and woken, it is sent one
- * `prompt-run` operation, and the turn's own event says how it ended. A firing
- * shares the command automations' places, money and stops. A restarted host
- * follows the run it left (`resume`).
+ * automation's workspace is found or made and woken, it is sent the run's files
+ * and one `prompt-run` operation, and the turn's own event says how it ended. A
+ * run that counted gives its state back. A firing shares the command
+ * automations' places, money and stops. A restarted host follows the run it left
+ * (`resume`).
  */
 import { opFingerprint } from '../op-envelope.js';
 import { promptRunLimitMs, promptSpecHash } from '../automation/prompt-spec.js';
@@ -16,6 +17,7 @@ import type { CloudHost } from './cloud-host.js';
 import { onJournaled } from './host-asks.js';
 import type { AutomationOutcome } from './host-automation-lead.js';
 import type { AutomationSandboxes } from './host-automation-run.js';
+import { sendRunFiles, takeRunReturn } from './host-prompt-automation-folder.js';
 import { promptStore, type PromptRunNote } from './host-prompt-automation-store.js';
 import { retireWorkspace, runWorkspace, workspacesOf } from './host-prompt-automation-workspace.js';
 import { pushOf } from './host-push.js';
@@ -40,6 +42,8 @@ export type PromptRunOptions = {
   limitMs?: number;
   /** Tests: how long before a lost answer is asked for again. */
   retryMs?: number;
+  /** A run counted and its state could not be kept, so the next starts from the older one. */
+  stateNotKept?: (spec: PromptAutomationSpec, reason: string) => void;
 };
 
 /** How a run's turn ended. `said`: the reason is the model's words, not the host's. */
@@ -55,12 +59,17 @@ function endOf(body: Record<string, unknown>): End | null {
 /** The chat a run's firing talks in, new each time. */
 const chatOf = (run: string) => `auto_${run.replace(/^cloud-/, '')}`;
 
+/** The operation's id, the same however often it is sent. */
+const opOf = (run: string) => `pr-${run.replace(/^cloud-/, '')}`;
+
 type Active = {
   run: string;
   deadline: number;
   workspaceId: string | null;
   /** The workspace has the operation: its machine going now ends the run. */
   sent: boolean;
+  /** The turn has ended: the time limit no longer says anything of it. */
+  done: boolean;
   /** When the machine was last found unheard. */
   awayAt: number | null;
   /** The firing is over: nothing of it is sent again. */
@@ -140,7 +149,12 @@ export class PromptRuns {
     this.seen.add(run);
     if (end.said) this.said.add(run);
     const { workspaceId } = note;
-    this.whileStopping(id, () => this.stopIfIdle(workspaceId));
+    const spec = promptStore(this.host).spec(id);
+    // Its state is asked for before the machine stops; the next firing waits for both.
+    this.whileStopping(id, async () => {
+      if (spec && end.counted) await this.keepState(spec, workspaceId, note);
+      await this.stopIfIdle(workspaceId);
+    });
     return end;
   }
 
@@ -189,7 +203,7 @@ export class PromptRuns {
     halted.catch(() => {});
     let settle!: (end: End) => void;
     const ended = new Promise<End>((resolve) => (settle = resolve));
-    const a: Active = { run, deadline, workspaceId, sent: workspaceId !== null, awayAt: null, over: false, halted: null, leave: false, fail, settle };
+    const a: Active = { run, deadline, workspaceId, sent: workspaceId !== null, done: false, awayAt: null, over: false, halted: null, leave: false, fail, settle };
     this.active.set(id, a);
     let release: (() => void) | null = null;
     try {
@@ -197,7 +211,11 @@ export class PromptRuns {
       promptStore(this.host).setRunNote(id, from);
       // Not raced: one that stops waiting must not take a place afterwards.
       release = await this.runner.place(() => this.check(a));
-      await Promise.race([workspaceId === null ? this.fire(a, spec, ended) : this.follow(a, spec, workspaceId, ended), halted]);
+      const end = await Promise.race([workspaceId === null ? this.fire(a, spec, ended) : this.follow(a, spec, workspaceId, ended), halted]);
+      a.done = true;
+      // Not raced: the turn is over, so only its state is left to ask for.
+      if (end.counted) await this.keepState(spec, a.workspaceId!, promptStore(this.host).runNote(id));
+      this.counted(end);
     } finally {
       a.over = true;
       release?.();
@@ -219,7 +237,7 @@ export class PromptRuns {
     this.check(a);
   }
 
-  private async fire(a: Active, spec: PromptAutomationSpec, ended: Promise<End>): Promise<void> {
+  private async fire(a: Active, spec: PromptAutomationSpec, ended: Promise<End>): Promise<End> {
     this.check(a);
     this.checkSignIn(spec);
     const attached = poolOf(this.host)!;
@@ -243,12 +261,16 @@ export class PromptRuns {
       throw new Error('an earlier run there has not finished');
     }
     this.check(a);
+    const carried = promptStore(this.host).files.bundle(spec, a.run);
+    const files = carried && { digest: carried.digest, stateSeq: carried.stateSeq, sources: carried.sources };
     // Before the send: from here on the workspace may have it.
-    promptStore(this.host).setRunNote(spec.id, { run: a.run, deadline: a.deadline, workspaceId: made.workspaceId, sentAs: promptSpecHash(spec) });
-    const refused = await this.send(a, spec, made.workspaceId);
+    promptStore(this.host).setRunNote(spec.id, { run: a.run, deadline: a.deadline, workspaceId: made.workspaceId, sentAs: promptSpecHash(spec), ...(files ? { files } : {}) });
+    if (carried) await sendRunFiles(this.host, made.workspaceId, a.run, carried);
+    this.check(a);
+    const refused = await this.send(a, spec, made.workspaceId, files?.digest ?? null);
     if (refused !== null) throw new Error(refused);
     a.sent = true;
-    this.counted(await ended);
+    return ended;
   }
 
   /**
@@ -256,13 +278,50 @@ export class PromptRuns {
    * which a workspace that has it answers from its receipt, while the turn is
    * waited for. A refusal is kept against the operation, so it ends the run.
    */
-  private async follow(a: Active, spec: PromptAutomationSpec, workspaceId: string, ended: Promise<End>): Promise<void> {
-    const refused = this.send(a, spec, workspaceId).then(
+  private async follow(a: Active, spec: PromptAutomationSpec, workspaceId: string, ended: Promise<End>): Promise<End> {
+    const files = promptStore(this.host).runNote(spec.id)?.files;
+    if (files) await this.sendAgain(a, spec, workspaceId, files.digest);
+    const refused = this.send(a, spec, workspaceId, files?.digest ?? null).then(
       (why) => (why === null ? ended : Promise.reject(new Error(why))),
       // It gave up with the firing, which says why itself.
       () => ended,
     );
-    this.counted(await Promise.race([ended, refused]));
+    return Promise.race([ended, refused]);
+  }
+
+  /**
+   * The files of a run whose workspace never got the operation, so it can be
+   * sent. Only the same bytes: where they have changed since, the operation goes
+   * alone, and a workspace without them refuses it.
+   */
+  private async sendAgain(a: Active, spec: PromptAutomationSpec, workspaceId: string, digest: string): Promise<void> {
+    for (;;) {
+      this.check(a);
+      const [answer] = await poolOf(this.host)!.workspaces.opStatus(workspaceId, [{ opId: opOf(a.run), owner: PROMPT_RUN_PRINCIPAL }], true);
+      // It has a receipt: the run was taken or refused there, and nothing is laid out under it.
+      if (answer?.state === 'applied' || answer?.state === 'refused') return;
+      if (answer?.state === 'none') break;
+      await this.pause(a);
+    }
+    const again = promptStore(this.host).files.bundle(spec, a.run);
+    if (again?.digest === digest) await sendRunFiles(this.host, workspaceId, a.run, again);
+  }
+
+  /** A counted run's state, into the host's set. A failure to keep it is told, and changes nothing of the run. */
+  private async keepState(spec: PromptAutomationSpec, workspaceId: string, note: PromptRunNote | null): Promise<void> {
+    const store = promptStore(this.host);
+    const same = () => !this.host.locked && store.spec(spec.id) !== null && promptSpecHash(store.spec(spec.id)!) === note?.sentAs;
+    // Only under the approval it was sent under: one replaced or removed since keeps nothing of this run's.
+    if (!note?.files || !spec.uses.state.length || !same()) return;
+    let why: string | null;
+    try {
+      const left = await takeRunReturn(this.host, workspaceId, { run: note.run, uses: spec.uses });
+      if (!same()) return;
+      why = store.files.keepState(spec, note.files, left);
+    } catch (err) {
+      why = err instanceof Error ? err.message : 'it could not be taken';
+    }
+    if (why && same()) this.o.stateNotKept?.(spec, why);
   }
 
   private counted(end: End): void {
@@ -294,15 +353,14 @@ export class PromptRuns {
    * Sent again, under the same id, until the workspace says it has it: its
    * receipt runs it once. Returns why it was refused, or null once it has it.
    */
-  private async send(a: Active, spec: PromptAutomationSpec, workspaceId: string): Promise<string | null> {
-    const id = a.run.replace(/^cloud-/, '');
+  private async send(a: Active, spec: PromptAutomationSpec, workspaceId: string, bundle: string | null): Promise<string | null> {
     const payload: PromptRunPayload = {
       run: a.run,
       chatId: chatOf(a.run),
       title: spec.name,
       text: `[Scheduled: ${spec.name}]\n${spec.prompt}`,
       attachments: spec.attachments,
-      bundle: null,
+      bundle,
       model: spec.model,
       effort: spec.effort,
       fast: spec.fast,
@@ -310,7 +368,7 @@ export class PromptRuns {
       reset: true,
     };
     const asked = { kind: PROMPT_RUN_OP, target: `workspace:${workspaceId}`, principal: PROMPT_RUN_PRINCIPAL, payload };
-    const op = { opId: `pr-${id}`, ...asked, fp: opFingerprint(asked), createdAt: this.host.now() };
+    const op = { opId: opOf(a.run), ...asked, fp: opFingerprint(asked), createdAt: this.host.now() };
     for (;;) {
       this.check(a);
       const answer = await poolOf(this.host)!.workspaces.forward(workspaceId, op, { wake: true });
@@ -397,6 +455,7 @@ export class PromptRuns {
     for (const a of this.active.values()) {
       const waiting = this.waiting(a);
       if (this.host.locked) this.halt(a, 'your cloud is locked');
+      else if (a.done) continue;
       else if (now >= a.deadline) this.halt(a, waiting ? STILL_WAITING : 'it ran past the time a run may take');
       else if (a.sent) {
         const machineId = this.host.machines.byWorkspace(a.workspaceId!)?.machineId;

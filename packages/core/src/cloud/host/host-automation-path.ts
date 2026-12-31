@@ -10,7 +10,7 @@ import { automationsListed, promptAutomationsListed, withRefusals } from '../aut
 import type { AutomationBundle, AutomationOccurrence, AutomationRunResult } from '../automation/types.js';
 import { AUTOMATION_TIMES } from '../automation/wire.js';
 import { automationSpriteName } from '../sprites/naming.js';
-import { onPromptRunEnded } from './host-automation-alerts.js';
+import { onPromptRunEnded, onPromptStateNotKept } from './host-automation-alerts.js';
 import { openAutomationRun, provideAutomationKeys, type AutomationUpstream } from './automation-inject.js';
 import type { CloudHost } from './cloud-host.js';
 import { tellOutcome } from './host-automation-lost.js';
@@ -57,7 +57,7 @@ export function connectAutomationRuns(host: CloudHost, options: AutomationPathOp
 /** Prompt automations share the claims, the places and the budget; the rest is their own. */
 function promptSeam(host: CloudHost, options: AutomationPathOptions): HostPromptAutomations {
   const store = promptStore(host);
-  const runs = startPromptRuns(host, options.runner, options.prompts);
+  const runs = startPromptRuns(host, options.runner, { ...options.prompts, stateNotKept: (spec, why) => onPromptStateNotKept(host, spec, why) });
   return {
     holds: (id) => runs.holds(id),
     list: () => store.list(),

@@ -9,7 +9,7 @@ import { PROMPT_AUTOMATIONS_FEATURE } from '../automation/prompt-types.js';
 import { automationReplyType } from '../automation/wire.js';
 import { signSet } from '../automation/grant.js';
 import { promptVersionOf, signPromptSpec } from '../automation/prompt-spec.js';
-import { AUTOMATIONS_FEATURE } from '../automation/types.js';
+import { AUTOMATIONS_FEATURE, type AutomationFile } from '../automation/types.js';
 import { resumeSession } from '../client/client-flows.js';
 import type { WorkspaceMachineSpec } from '../fly/fly-workspaces.js';
 import { alertsOf } from '../host/host-automation-alerts.js';
@@ -21,6 +21,7 @@ import { pushOf } from '../host/host-push.js';
 import type { SpritesApi, UsageRow } from '../sprites/sprites-api.js';
 import { fetchLaunchEnv, openControl, type ControlChannel } from '../workspace/host-link.js';
 import { PROMPT_RUN_OP, type PromptRunPayload } from '../workspace/prompt-run-wire.js';
+import { parseRunBundle, runDigest, runParts, type RunBundle, type RunReturn } from '../workspace/run-folder-wire.js';
 import { STACK_PROTOCOL, WORKSPACE_PATHS, type HostToWorkspace, type WorkspaceBoot, type WorkspaceEvent } from '../workspace/wire.js';
 import { startCloudStack, until } from './cloud-stack.js';
 import { approveAsOwner } from './flows.js';
@@ -33,6 +34,21 @@ const STACK = 'test';
 const WGEN = 'g1';
 
 export type RunOp = { opId: string; kind: string; target: string; principal: string; fp: string; payload: PromptRunPayload };
+
+/** What every stand-in shares with the test. */
+export type RigState = {
+  behave: Behave;
+  swallow: number;
+  refuse: string | null;
+  ops: RunOp[];
+  ran: Map<string, string>;
+  /** Every bundle a machine was sent, as text. */
+  bundles: string[];
+  /** The workspaces refuse the files they are sent, with this reason. */
+  refuseFiles: string | null;
+  /** What a run leaves: the return itself, its raw text, or nothing. */
+  returns: (bundle: RunBundle) => RunReturn | string | null;
+};
 
 /** What a stand-in does with a run it is given. */
 export type Behave = (stand: Stand, op: RunOp) => void;
@@ -49,6 +65,8 @@ export class Stand {
   private seq = 0;
   private stopped = false;
   private readonly chats = new Map<string, string>();
+  private incoming: string[] = [];
+  private outgoing: string[] = [];
   /** Every event this machine has had: one the host missed is sent when it is back. */
   private readonly sent: WorkspaceEvent[] = [];
 
@@ -56,7 +74,7 @@ export class Stand {
     readonly boot: WorkspaceBoot,
     private readonly target: { host: string; port: number; pin: string },
     private readonly token: string,
-    private readonly rig: { behave: Behave; swallow: number; refuse: string | null; ops: RunOp[]; ran: Map<string, string> },
+    private readonly rig: RigState,
   ) {}
 
   /** What this machine's workspace host asks for before it starts its agent. */
@@ -104,6 +122,26 @@ export class Stand {
     } else if (message.type === 'read') {
       const chats = [...this.chats].map(([chatId, state]) => ({ chatId, title: 'Run', turn: { state }, queued: 0 }));
       this.channel?.send({ type: 'reply', id: message.id, body: message.what === 'row' ? { chats, asks: [], notes: [], setupRunning: false } : {} });
+    } else if (message.type === 'run-files') {
+      this.incoming[message.part] = message.data;
+      if (this.incoming.filter(Boolean).length < message.parts) return;
+      const text = this.incoming.join('');
+      this.incoming = [];
+      this.rig.bundles.push(text);
+      // What a workspace checks, and answers with.
+      const bundle = parseRunBundle(text);
+      const body = this.rig.refuseFiles !== null ? { ok: false, error: this.rig.refuseFiles } : bundle ? { ok: true, bundle: runDigest(text) } : { ok: false, error: 'not a bundle' };
+      this.channel?.send({ type: 'reply', id: message.id, body });
+    } else if (message.type === 'run-return') {
+      if (message.part === 0) {
+        const back = this.rig.returns(this.rig.bundles.map((t) => parseRunBundle(t)!).filter((b) => b.run === message.run).at(-1)!);
+        this.outgoing = back === null ? [] : typeof back === 'string' ? [back] : runParts(back);
+      }
+      const data = this.outgoing[message.part];
+      this.channel?.send({ type: 'reply', id: message.id, body: data === undefined ? { ok: false, error: 'nothing to return' } : { ok: true, parts: this.outgoing.length, data } });
+    } else if (message.type === 'op-status') {
+      // By its receipts, which outlive its stops.
+      this.channel?.send({ type: 'op-status', id: message.id, results: message.ops.map((o) => ({ ...o, state: this.rig.ran.has(o.opId) ? 'applied' : 'none' })) });
     } else if (message.type === 'op') {
       const op = message.op as unknown as RunOp;
       if (op.kind !== PROMPT_RUN_OP) return;
@@ -140,6 +178,8 @@ export class Stand {
   }
 }
 
+export const madeFile = (path: string, role: AutomationFile['role'], text: string): AutomationFile => ({ path, role, mtimeMs: 1, bytes: Buffer.from(text).toString('base64url') });
+
 export type RigOptions = {
   limits?: Partial<PoolLimits>;
   /** The automations' month. */
@@ -159,7 +199,17 @@ export async function promptRig(opts: RigOptions = {}) {
   const { mac } = await approveAsOwner(stack);
   await until(() => stack.host.hostState === 'serving' && stack.host.relayLive(), 5000, 'host serving');
 
-  const rig = { behave: finishes, swallow: 0, refuse: null as string | null, ops: [] as RunOp[], ran: new Map<string, string>() };
+  const rig: RigState = {
+    behave: finishes,
+    swallow: 0,
+    refuse: null,
+    ops: [],
+    ran: new Map(),
+    bundles: [],
+    refuseFiles: null,
+    // By default a run leaves the state files it was given, unchanged.
+    returns: (bundle) => ({ v: 2, run: bundle.run, state: bundle.files.filter((f) => f.role === 'state'), command: null, missing: [] }),
+  };
   const stands = new Map<string, Stand>();
   /** What `/v1/usage` answers, a failure, or no answer at all. */
   const usage: { rows: UsageRow[]; fails: boolean; hangs: boolean } = { rows: [], fails: false, hangs: false };
@@ -277,16 +327,19 @@ export async function promptRig(opts: RigOptions = {}) {
   };
   let signedAt = 0;
   const approval = (made: PromptAutomationSpec) => signPromptSpec(mac.device, { spec: made, host: stack.host.identity.publicKey, at: (signedAt = Math.max(signedAt + 1, now())) });
-  /** The command that switches one on, for a spec that reads no files. */
-  const putCommand = (made: PromptAutomationSpec, paused = false) => {
+  /** A made-up file for each one the spec reads; a state file is uploaded only where a test gives it. */
+  const sourcesOf = (made: PromptAutomationSpec) => [...made.uses.source, ...made.uses.instructions].map((path) => madeFile(path, 'source', `made up: ${path}`));
+  /** The command that switches one on. */
+  const putCommand = (made: PromptAutomationSpec, paused = false, over: { files?: AutomationFile[]; keys?: Record<string, string> } = {}) => {
     const host = stack.host.identity.publicKey;
     const signed = approval(made);
-    const set = signSet(mac.device, { id: made.id, version: promptVersionOf(made, []), host, at: signed.at });
-    return { cmd: 'prompt-put', approval: signed, set, files: [], keys: {}, paused };
+    const files = over.files ?? sourcesOf(made);
+    const set = signSet(mac.device, { id: made.id, version: promptVersionOf(made, files), host, at: signed.at });
+    return { cmd: 'prompt-put', approval: signed, set, files, keys: over.keys ?? {}, paused };
   };
   /** Switched on and sent; the claims have it from the next tick. */
-  const put = async (made: PromptAutomationSpec = spec(), paused = false) => {
-    const reply = await send(putCommand(made, paused));
+  const put = async (made: PromptAutomationSpec = spec(), paused = false, over: { files?: AutomationFile[]; keys?: Record<string, string> } = {}) => {
+    const reply = await send(putCommand(made, paused, over));
     tick();
     return reply;
   };
@@ -327,6 +380,14 @@ export async function promptRig(opts: RigOptions = {}) {
     },
     set swallow(n: number) {
       rig.swallow = n;
+    },
+    /** Every bundle a machine was sent, as text. */
+    bundles: () => rig.bundles,
+    set returns(next: RigState['returns']) {
+      rig.returns = next;
+    },
+    set refuseFiles(reason: string | null) {
+      rig.refuseFiles = reason;
     },
     /** The workspaces refuse the runs they are sent, with this reason. */
     set refuse(reason: string | null) {

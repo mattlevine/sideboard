@@ -29,7 +29,7 @@ export type McpLaunch = { servers: ResolvedMcpServer[]; end: () => void };
 
 export interface CloudMcpBroker {
   handle(req: IncomingMessage, res: ServerResponse, ctx: { workspace: string }): void | Promise<void>;
-  beginLaunch(input: { workspace: string; launch: string; project: string }): McpLaunch | Promise<McpLaunch>;
+  beginLaunch(input: { workspace: string; launch: string; project: string; only?: readonly string[] }): McpLaunch | Promise<McpLaunch>;
 }
 
 /**

@@ -56,6 +56,12 @@ export const ALERT_TIMES: AlertTimes = {
 /** Actions kept on one alert. */
 const ACTIONS_MAX = 50;
 
+/**
+ * How much before `repeatMs` a run's end raises its alert again: a daily
+ * schedule fails a little earlier or later each day, and a day can be 23 hours.
+ */
+const RUN_EARLY_MS = 2 * 3_600_000;
+
 export type RunEnded = {
   grant: AutomationGrant;
   occurrence: AutomationOccurrence;
@@ -147,6 +153,12 @@ class HostAlerts {
     ];
   }
 
+  /** `repeatMs` for an alert a run's end raises. */
+  private get eachDay(): number {
+    const { repeatMs } = this.times;
+    return repeatMs - Math.min(RUN_EARLY_MS, repeatMs / 12);
+  }
+
   /** A new alert, or the same key raised again. Returns its id. */
   private raise(
     index: AlertIndex,
@@ -224,7 +236,7 @@ class HostAlerts {
       index.watch[grant.id] ??= { since: now };
       if (ok) this.counted(index, grant.id, grant);
       else index.watch[grant.id]!.problem = why;
-      if (!result && NEEDS_PERSON.test(why ?? '')) this.stopped(index, grant, why!, this.times.repeatMs);
+      if (!result && NEEDS_PERSON.test(why ?? '')) this.stopped(index, grant, why!, this.eachDay);
       // Not quiet: stored and pushed, before any model has read it. A lost run has its alert already.
       const id =
         result && !result.quiet
@@ -238,9 +250,14 @@ class HostAlerts {
   }
 
   /** Each run repeats from the older state until one is kept: said at once, then daily. */
-  private stateNotKept(index: AlertIndex, grant: AutomationGrant, reason: string): void {
+  private stateNotKept(index: AlertIndex, grant: Alerted, reason: string): void {
     const text = `${reason.charAt(0).toUpperCase()}${reason.slice(1)}`;
-    this.raise(index, { key: `state:${grant.id}`, kind: 'alert', grant, title: `${grant.name} did not keep its state`, text, repeatMs: this.times.repeatMs });
+    this.raise(index, { key: `state:${grant.id}`, kind: 'alert', grant, title: `${grant.name} did not keep its state`, text, repeatMs: this.eachDay });
+  }
+
+  /** A prompt run counted and the state it left was not taken. */
+  onPromptStateNotKept(spec: PromptAutomationSpec, reason: string): void {
+    this.update((index) => this.stateNotKept(index, spec, reason));
   }
 
   onOutcome(outcome: AutomationOutcome): void {
@@ -274,11 +291,11 @@ class HostAlerts {
       // The model's words (`said`) are not the host's: they say nothing of the kind, and are one reason however put.
       if (why && (said || !EXPECTED.has(why))) {
         watch.problem = why;
-        if (!said && NEEDS_PERSON.test(why)) this.stopped(index, spec, why, this.times.repeatMs);
+        if (!said && NEEDS_PERSON.test(why)) this.stopped(index, spec, why, this.eachDay);
         else {
           // One alert for each reason, raised again daily while it goes on: a short schedule would fill the queue.
           const reason = said ? 'said' : createHash('sha256').update(why).digest('hex').slice(0, 16);
-          alertId ??= this.raise(index, { key: `failed:${spec.id}:${reason}`, kind: 'alert', grant: spec, title: `${spec.name} did not run`, text: why, repeatMs: this.times.repeatMs });
+          alertId ??= this.raise(index, { key: `failed:${spec.id}:${reason}`, kind: 'alert', grant: spec, title: `${spec.name} did not run`, text: why, repeatMs: this.eachDay });
         }
       }
       index.runs.unshift({ run: key, automationId: spec.id, at: now, ok, quiet: ok, error: why, alertId, loud: 0, approved: promptSpecHash(spec) });
@@ -462,6 +479,9 @@ export const responderHooks = (host: CloudHost, alertId: string) => ({
 
 export const onPromptRunEnded = (host: CloudHost, spec: PromptAutomationSpec, outcome: AutomationOutcome, said = false): void =>
   alertsOf(host).onPromptRunEnded(spec, outcome, said);
+
+export const onPromptStateNotKept = (host: CloudHost, spec: PromptAutomationSpec, reason: string): void =>
+  alertsOf(host).onPromptStateNotKept(spec, reason);
 
 /** Called each tick of a host that runs automations. */
 export const tickAlerts = (host: CloudHost): void => alertsOf(host).tick();

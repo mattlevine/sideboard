@@ -10,7 +10,7 @@ import { automationsListed, promptAutomationsListed } from '../automation/sandbo
 import { grantHash } from '../automation/grant.js';
 import type { AutomationGrant } from '../automation/types.js';
 import { MIRROR_PART_CHARS } from '../mirror-wire.js';
-import type { AutomationCommand, HostAutomationRow } from '../automation/upload-wire.js';
+import type { AutomationCommand, CloudStateSet, HostAutomationRow } from '../automation/upload-wire.js';
 import { isResponderCommand } from '../automation/responder-setup.js';
 import { hostListsOf } from './host-options.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
@@ -65,6 +65,10 @@ function applyPromptCommand(host: CloudHost, raw: unknown): HostPromptRow | null
   return row;
 }
 
+/** The state set of either kind. A command automation's wins: a prompt approval under its id gives way to it. */
+const stateSetOf = (host: CloudHost, id: string): CloudStateSet | null =>
+  automationStore(host).stateSet(id) ?? (promptAutomationsListed(hostListsOf(host.opts)) ? promptStore(host).stateSet(id) : null);
+
 export function handleCloudRunsOp(host: CloudHost, channel: string, row: HostSessionRow, message: AppMessage): void {
   const fail = (reason: string) => {
     pendings.delete(row);
@@ -96,7 +100,7 @@ export function handleCloudRunsOp(host: CloudHost, channel: string, row: HostSes
     const id = typeof message.id === 'string' ? message.id.slice(0, 64) : '';
     const part = Number(message.part);
     try {
-      const held = part === 0 ? { id, text: JSON.stringify(automationStore(host).stateSet(id)) } : reading.get(row);
+      const held = part === 0 ? { id, text: JSON.stringify(stateSetOf(host, id)) } : reading.get(row);
       if (!held || held.id !== id || !Number.isSafeInteger(part) || part < 0) return fail('a part is missing');
       const last = (part + 1) * MIRROR_PART_CHARS >= held.text.length;
       if (last) reading.delete(row);

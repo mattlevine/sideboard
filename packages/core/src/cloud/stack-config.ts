@@ -51,8 +51,8 @@ export type StackConfig = {
   notices: string[];
 };
 
-/** $20 a month (docs/system/cloud-automations-sandbox.md). */
-const DEFAULT_AUTOMATION_CENTS = 2000;
+/** $40 a month (docs/system/cloud-automations-sandbox.md). */
+const DEFAULT_AUTOMATION_CENTS = 4000;
 
 export const STACK_NAME_RE = /^[a-z][a-z0-9-]{1,20}[a-z0-9]$/;
 

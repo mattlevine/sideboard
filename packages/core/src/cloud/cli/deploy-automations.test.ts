@@ -88,7 +88,7 @@ describe('deploy and cloud automations', () => {
     const spec = [...d.server.fake.tokens.values()].find((t) => t.token === token)!.spec!;
     expect(spec.namePrefix).toBe('sbsp-ws-a-');
     const raw = d.env().secrets.SIDEBOARD_CLOUD_SPRITES ?? d.env().env.SIDEBOARD_CLOUD_SPRITES!;
-    expect(parseSpritesEnv(raw)!.automations).toEqual({ template, checkpoint: 'v1', maxMonthlyCents: 2000, maxSpriteCents: 2000 });
+    expect(parseSpritesEnv(raw)!.automations).toEqual({ template, checkpoint: 'v1', maxMonthlyCents: 4000, maxSpriteCents: 2000 });
     expect(d.said()).toEqual({ setUp: true, why: null });
   });
 
@@ -119,9 +119,9 @@ describe('deploy and cloud automations', () => {
     const config = defaultStackConfig({ name: 'matt', release: '1.0.0', org: 'o' });
     const text = formatStackConfig(config);
     expect(text).not.toContain('max_automation_monthly_cents');
-    expect(parseStackConfig(text).limits.maxAutomationMonthlyCents).toBe(2000);
-    const raised = formatStackConfig({ ...config, limits: { ...config.limits, maxAutomationMonthlyCents: 4000 } });
-    expect(parseStackConfig(raised).limits.maxAutomationMonthlyCents).toBe(4000);
+    expect(parseStackConfig(text).limits.maxAutomationMonthlyCents).toBe(4000);
+    const raised = formatStackConfig({ ...config, limits: { ...config.limits, maxAutomationMonthlyCents: 6000 } });
+    expect(parseStackConfig(raised).limits.maxAutomationMonthlyCents).toBe(6000);
   });
 
   it('takes the Vercel CLI version this Mac has', () => {

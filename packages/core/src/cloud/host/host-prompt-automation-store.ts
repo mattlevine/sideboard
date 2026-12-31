@@ -1,56 +1,67 @@
 /**
  * The cloud host's copy of the approved prompt automations
- * (docs/system/cloud-automations-prompts.md): the signed approval and the two
- * pauses, encrypted beside the command automations and gone with Lock. Only the
- * owner Mac writes. Anything it did not sign for this host is not ready.
+ * (docs/system/cloud-automations-prompts.md): the signed approval, the two
+ * pauses and the upload commands, encrypted beside the command automations and
+ * gone with Lock. Its files, state and keys are in
+ * host-prompt-automation-files.ts. Only the owner Mac writes. Anything it did
+ * not sign for this host is not ready, and nothing is written for a command
+ * that is refused.
  *
- * `prompt-automation-floor.json` holds how new the newest approval was, per
- * automation. It outlives a remove and Lock, so an older one never comes back.
+ * `prompt-automation-floor.json` holds how new the newest approval and set of
+ * files were, per automation. It outlives a remove and Lock, so an older one
+ * never comes back.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { claimedPrompt, parsePromptCommand, promptSpecHash, verifyPromptSpec } from '../automation/prompt-spec.js';
-import type { HostPromptRecord, HostPromptRow, PromptAutomationSpec } from '../automation/prompt-types.js';
-import { isSealedRun, readsData, type RunUses } from '../automation/run-uses.js';
+import type { HostPromptRecord, HostPromptRow, PromptAutomationCommand, PromptAutomationSpec } from '../automation/prompt-types.js';
+import { connectionsOf, isSealedRun, type RunUses } from '../automation/run-uses.js';
+import { runKeysProblem } from '../automation/run-uses-spec.js';
+import { CLOUD_KEY_FOR } from '../automation/grant.js';
 import type { ClaimedAutomation } from '../automation/types.js';
-import { STALE_APPROVAL } from '../automation/upload-wire.js';
+import { STALE_APPROVAL, UNREADABLE_VERSION, type CloudStateSet } from '../automation/upload-wire.js';
 import { cloudHarnessRefusal } from '../harnesses.js';
 import { writeAtomic } from './audit-files.js';
 import type { CloudHost } from './cloud-host.js';
 import { AUTOMATIONS_MAX, AutomationRefusal, automationStore } from './host-automation-store.js';
 import { hashName } from './host-mirror-store.js';
+import { HostPromptFiles, type SentFiles } from './host-prompt-automation-files.js';
 import { poolOf } from './host-takeover.js';
 
 const FOLDER = 'p';
 
-type Floor = { at: number; removed: boolean };
+type Floor = { at: number; removed: boolean; setAt?: number };
+/** `macVersion`: the version of the files the Mac last said it has. */
+type Stored = HostPromptRecord & { macVersion?: string };
 
 /** An approved prompt automation as the alerts watch it. */
 export type WatchedPrompt = { spec: PromptAutomationSpec; paused: boolean; phonePaused: boolean };
 
 /**
  * What a firing needs to be followed after a restart. `workspaceId`: where it was
- * sent, or was being sent; `sentAs`: under which approval.
+ * sent, or was being sent; `sentAs`: under which approval; `files`: what it was
+ * sent, where it was sent any.
  */
-export type PromptRunNote = { run: string; deadline: number; workspaceId: string | null; sentAs?: string };
+export type PromptRunNote = { run: string; deadline: number; workspaceId: string | null; sentAs?: string; files?: SentFiles };
 
 /**
  * What a run of this spec needs that the host cannot give it yet, so it never
  * runs with less than was approved. Each line goes as its part is built.
  */
 function notCarried(uses: RunUses): string[] {
-  const files = uses.source.length + uses.instructions.length + uses.state.length > 0;
-  const limited = readsData(uses) || isSealedRun(uses) || uses.command !== null || uses.postsTo !== null;
-  return [
-    ...(files || uses.folder !== null ? ['its files cannot go to your cloud yet'] : []),
-    ...(limited ? ['its keys and limits do not work in your cloud yet'] : []),
-  ];
+  const limited = connectionsOf(uses).length > 0 || isSealedRun(uses) || uses.command !== null || uses.postsTo !== null;
+  return limited ? ['its keys and limits do not work in your cloud yet'] : [];
 }
 
-type Held = { record: HostPromptRecord; spec: PromptAutomationSpec | null };
+type Held = { record: Stored; spec: PromptAutomationSpec | null };
 
 export class HostPromptStore {
-  constructor(private readonly host: CloudHost) {}
+  /** Its files, state and keys. */
+  readonly files: HostPromptFiles;
+
+  constructor(private readonly host: CloudHost) {
+    this.files = new HostPromptFiles(host);
+  }
 
   private noteName(id: string): string {
     return `${FOLDER}/${hashName(id)}`;
@@ -83,12 +94,12 @@ export class HostPromptStore {
     if (this.host.locked) return [];
     const notes = automationStore(this.host);
     return notes.noteNames(FOLDER).flatMap((name) => {
-      const record = notes.note<HostPromptRecord>(name);
+      const record = notes.note<Stored>(name);
       return record ? [this.held(record)] : [];
     });
   }
 
-  private held(record: HostPromptRecord): Held {
+  private held(record: Stored): Held {
     const owner = { signer: this.host.state.owner ?? '', host: this.host.identity.publicKey };
     return { record, spec: verifyPromptSpec(record.approval, owner) };
   }
@@ -100,12 +111,12 @@ export class HostPromptStore {
 
   private at(id: string): Held | null {
     if (this.host.locked) return null;
-    const record = automationStore(this.host).note<HostPromptRecord>(this.noteName(id));
+    const record = automationStore(this.host).note<Stored>(this.noteName(id));
     return record ? this.held(record) : null;
   }
 
-  /** Why a cloud run of this spec cannot be made here, in words for the person. */
-  private missing(spec: PromptAutomationSpec): string[] {
+  /** Why this host cannot make a cloud run of this spec, whatever it holds, in words for the person. */
+  private cannot(spec: PromptAutomationSpec): string[] {
     const attached = poolOf(this.host);
     if (!attached) return ['your cloud host runs no cloud workspaces'];
     const harness = cloudHarnessRefusal(spec.agent, attached.pool.opts.enabledHarnesses);
@@ -119,19 +130,21 @@ export class HostPromptStore {
   }
 
   private rowOf({ record, spec }: Held): HostPromptRow {
-    const missing = spec ? this.missing(spec) : ['approval by this Mac'];
+    const { id } = record.approval.spec;
+    const missing = spec ? [...this.cannot(spec), ...this.files.incomplete(spec)] : ['approval by this Mac'];
     const paused = record.paused === true;
+    const state = this.files.state(id);
     return {
-      id: record.approval.spec.id,
+      id,
       specHash: promptSpecHash(record.approval.spec),
       approvedAt: record.approval.at,
       paused,
       ready: !paused && !record.phonePaused && missing.length === 0,
       missing,
-      // No files are kept here yet.
-      setAt: 0,
-      version: null,
-      macVersion: null,
+      setAt: this.floor(id)?.setAt ?? 0,
+      version: this.files.set(id)?.version ?? null,
+      macVersion: record.macVersion ?? null,
+      cloudState: state?.from === 'cloud' ? state.seq : null,
     };
   }
 
@@ -139,16 +152,16 @@ export class HostPromptStore {
     return this.all().map((held) => this.rowOf(held));
   }
 
-  /** The ones that can run here, paused ones included: what the alerts watch and the devices are told of. */
+  /** The ones this host can run, paused and incomplete ones included: what the alerts watch and the devices are told of. */
   watched(): WatchedPrompt[] {
     return this.all().flatMap(({ record, spec }) =>
-      spec && this.missing(spec).length === 0 ? [{ spec, paused: record.paused === true, phonePaused: record.phonePaused === true }] : [],
+      spec && this.cannot(spec).length === 0 ? [{ spec, paused: record.paused === true, phonePaused: record.phonePaused === true }] : [],
     );
   }
 
   /** The ones ready to run here, for the claims. */
   list(): ClaimedAutomation[] {
-    return this.watched().flatMap((w) => (w.paused || w.phonePaused ? [] : [claimedPrompt(w.spec)]));
+    return this.watched().flatMap((w) => (w.paused || w.phonePaused || this.files.incomplete(w.spec).length ? [] : [claimedPrompt(w.spec)]));
   }
 
   holds(id: string): boolean {
@@ -174,36 +187,80 @@ export class HostPromptStore {
     return true;
   }
 
-  /** The newest time taken for any approval or remove. The Mac signs past it. */
+  /** The newest time taken for any approval, set or remove. The Mac signs past it. */
   newest(): number {
-    return Math.max(0, ...Object.values(this.floors()).map((floor) => floor.at));
+    return Math.max(0, ...Object.values(this.floors()).flatMap((floor) => [floor.at, floor.setAt ?? 0]));
+  }
+
+  /** The state set the owner Mac reads back, or null. */
+  stateSet(id: string): CloudStateSet | null {
+    return this.at(id) ? this.files.stateSet(id) : null;
+  }
+
+  /**
+   * A connection's token, for putting into a run's request on this host. Null
+   * unless the host serves, the approval names it and nothing is paused.
+   */
+  keyValue(id: string, name: string): string | null {
+    if (this.host.hostState !== 'serving') return null;
+    const spec = this.spec(id);
+    if (!spec || this.paused(id) || !connectionsOf(spec.uses).some((service) => CLOUD_KEY_FOR[service] === name)) return null;
+    return this.files.key(id, name);
   }
 
   /** One command from the owner Mac; the automation's row after it, or null when it is gone. */
   apply(raw: unknown): HostPromptRow | null {
     const command = parsePromptCommand(raw);
     if (!command) throw new AutomationRefusal('unknown automation command');
-    if (command.cmd === 'prompt-put') return this.put(command.approval, command.paused);
-    // Nothing keeps a run's files, keys or state yet.
-    if (command.cmd !== 'prompt-pause' && command.cmd !== 'prompt-remove') {
-      throw new AutomationRefusal('your cloud host cannot keep an automation’s files or keys yet');
-    }
-    const held = this.at(command.id);
+    if (command.cmd === 'prompt-put') return this.put(command);
+    const { id } = command;
+    const held = this.at(id);
     if (command.cmd === 'prompt-remove') {
-      const floor = this.floor(command.id);
-      this.setFloor(command.id, { at: Math.max(floor?.at ?? 0, command.at), removed: true });
-      automationStore(this.host).setNote(this.noteName(command.id), null);
-      this.host.audit('automation-removed', { id: command.id });
+      const floor = this.floor(id);
+      this.setFloor(id, { ...floor, at: Math.max(floor?.at ?? 0, command.at), removed: true });
+      automationStore(this.host).setNote(this.noteName(id), null);
+      this.files.remove(id);
+      this.host.audit('automation-removed', { id });
       return null;
     }
     if (!held) throw new AutomationRefusal('your cloud host does not hold this automation');
-    // The Mac turning it off takes over a phone's pause, so turning it on again there resumes it.
-    const { phonePaused, ...rest } = held.record;
-    this.save(command.id, { ...rest, paused: command.paused, ...(phonePaused && !command.paused ? { phonePaused } : {}) });
-    return this.row(command.id);
+    if (command.cmd === 'prompt-pause') {
+      // The Mac turning it off takes over a phone's pause, so turning it on again there resumes it.
+      const { phonePaused, ...rest } = held.record;
+      this.save(id, { ...rest, paused: command.paused, ...(phonePaused && !command.paused ? { phonePaused } : {}) });
+      return this.row(id);
+    }
+    if (!held.spec) throw new AutomationRefusal('this approval is not the owner Mac’s: approve it again');
+    this.change(command, held.record, held.spec);
+    return this.row(id);
   }
 
-  private put(approval: HostPromptRecord['approval'], paused: boolean): HostPromptRow | null {
+  /** What changes under the approval held. A change to the approval itself only comes as `prompt-put`. */
+  private change(command: Exclude<PromptAutomationCommand, { cmd: 'prompt-put' | 'prompt-pause' | 'prompt-remove' }>, record: Stored, spec: PromptAutomationSpec): void {
+    const { id } = command;
+    if (command.cmd === 'prompt-seen') {
+      if (command.version !== UNREADABLE_VERSION && !/^[A-Za-z0-9_-]{43}$/.test(command.version)) throw new AutomationRefusal('not a version');
+      this.save(id, { ...record, macVersion: command.version });
+    } else if (command.cmd === 'prompt-state') {
+      this.files.putMacState(spec.uses, id, command.files, command.ago);
+    } else if (command.cmd === 'prompt-took') {
+      this.files.took(id, command.seq);
+    } else if (command.cmd === 'prompt-keys') {
+      const problem = runKeysProblem(spec.uses, command.keys);
+      if (problem) throw new AutomationRefusal(problem);
+      this.files.putKeys(id, this.files.keysFor(spec.uses, id, command.keys));
+    } else {
+      // Signed over the held spec: a set made for a changed one is refused, and the approved one goes on.
+      const floor = this.floor(id) ?? { at: record.approval.at, removed: false };
+      const { record: set, at } = this.files.checkSet(command.set, spec, this.files.checkSources(spec.uses, command.files), floor.setAt ?? 0);
+      this.setFloor(id, { ...floor, setAt: at });
+      this.files.putSet(id, set);
+      this.save(id, { ...record, macVersion: set.version });
+      this.host.audit('automation-version', { id });
+    }
+  }
+
+  private put({ approval, set, files, keys, paused }: Extract<PromptAutomationCommand, { cmd: 'prompt-put' }>): HostPromptRow | null {
     const owner = { signer: this.host.state.owner ?? '', host: this.host.identity.publicKey };
     const spec = verifyPromptSpec(approval, owner);
     if (!spec) throw new AutomationRefusal('this approval is not signed by the owner Mac');
@@ -213,11 +270,19 @@ export class HostPromptStore {
     }
     const floor = this.floor(spec.id);
     if (floor && (approval.at < floor.at || (approval.at === floor.at && floor.removed))) throw new AutomationRefusal(STALE_APPROVAL);
-    // First, so a stop partway never leaves an older approval acceptable.
-    this.setFloor(spec.id, { at: approval.at, removed: false });
+    const checked = this.files.checkFiles(spec.uses, files);
+    const { record: made, at: setAt } = this.files.checkSet(set, spec, checked, floor?.setAt ?? 0);
+    const held = this.files.keysFor(spec.uses, spec.id, keys);
+    if (connectionsOf(spec.uses).some((service) => !held[CLOUD_KEY_FOR[service]])) throw new AutomationRefusal('a key has no value');
+    // First, so a stop partway never leaves an older approval or set acceptable.
+    this.setFloor(spec.id, { at: approval.at, removed: false, setAt });
+    this.files.putKeys(spec.id, held);
+    this.files.putApprovedState(spec.id, before?.record.approval.spec.uses.state ?? null, spec, checked);
+    this.files.putSet(spec.id, made);
     // A new approval does not undo a phone's pause.
     const phonePaused = before?.record.phonePaused;
-    this.save(spec.id, { approval: { ...approval, spec }, paused, ...(phonePaused && !paused ? { phonePaused } : {}) });
+    // Written last: until here the old approval does not match the new set, so nothing runs half of each.
+    this.save(spec.id, { approval: { ...approval, spec }, paused, macVersion: made.version, ...(phonePaused && !paused ? { phonePaused } : {}) });
     this.host.audit('automation-approved', { id: spec.id });
     return this.row(spec.id);
   }
@@ -227,7 +292,7 @@ export class HostPromptStore {
     return held ? this.rowOf(held) : null;
   }
 
-  private save(id: string, record: HostPromptRecord): void {
+  private save(id: string, record: Stored): void {
     automationStore(this.host).setNote(this.noteName(id), record);
   }
 
