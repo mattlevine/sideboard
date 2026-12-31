@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CloudMirrorChange, CloudMirrorView, MacCloudStatus } from '@sideboard-ai/core';
-import { idleNotice, MIRROR_NOTICE, mirrorProjectsText } from './CloudMirror';
+import { idleNotice, MIRROR_NOTICE, MIRROR_PURPOSE, mirrorProjectsText } from './CloudMirror';
+import { SiteLink } from './SiteLink';
 
 /**
  * Three cards about copying to the cloud (docs/system/self-hosted-cloud.md
@@ -35,9 +36,12 @@ export function NeedsYouCloudCopy({ status }: { status: MacCloudStatus | null })
             <div>
               <strong>Let your cloud start idle chats?</strong>
             </div>
-            <div className="settings-hint">With this Mac off, a message to an idle chat waits for it, until you say yes here.</div>
             <div className="settings-hint">{idleNotice(true)}</div>
-            <div className="settings-hint">{mirrorProjectsText(view)} To leave a project out, use Settings → Cloud → Your chats in your cloud first.</div>
+            <div className="settings-hint">{mirrorProjectsText(view)}</div>
+            <div className="settings-hint">
+              Until you say yes, a message to an idle chat waits for this Mac. Stop copying or leave a project out in Settings → Cloud.{' '}
+              <SiteLink page="cloudCopy">What is copied, in full</SiteLink>
+            </div>
           </div>
           <div className="connector-request-actions">
             <button type="button" onClick={() => answer({ idle: false })}>
@@ -59,15 +63,15 @@ export function NeedsYouCloudCopy({ status }: { status: MacCloudStatus | null })
           <div>
             <strong>{ask ? 'Your cloud can’t take over yet' : 'Your chats are now copied to your cloud'}</strong>
           </div>
-          <div className="settings-hint">
-            {ask
-              ? 'When this Mac sleeps or goes offline, your cloud continues only what is copied to it, and nothing is copied yet.'
-              : 'You confirmed your orchestrator’s card. To stop, press Stop and delete the copy here or in Settings → Cloud → Your chats in your cloud, or ask your orchestrator.'}
-          </div>
+          <div className="settings-hint">{ask ? MIRROR_PURPOSE : 'You confirmed your orchestrator’s card.'}</div>
           <div className="settings-hint">{MIRROR_NOTICE}</div>
           {ask ? <div className="settings-hint">{idleNotice(false)}</div> : null}
+          <div className="settings-hint">{mirrorProjectsText(view)}</div>
           <div className="settings-hint">
-            {mirrorProjectsText(view)} To leave a project out, use Settings → Cloud → Your chats in your cloud{ask ? ' first' : ''}.
+            {ask
+              ? 'Stop any time, or leave a project out first, in Settings → Cloud → Your chats in your cloud.'
+              : 'To stop, press Stop and delete the copy here or in Settings → Cloud → Your chats in your cloud, or ask your orchestrator.'}{' '}
+            <SiteLink page="cloudCopy">What is copied, in full</SiteLink>
           </div>
         </div>
         <div className="connector-request-actions">

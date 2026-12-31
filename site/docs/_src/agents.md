@@ -45,9 +45,38 @@ Register an MCP server once in **Settings → Connectors → MCP servers**, and 
 
 Environment and header values, and sign-in tokens, are encrypted on your Mac. They are never written to settings, never shown again, and never put on a command line. Local servers get their environment when a turn starts. Remote servers never reach an agent directly: the agent talks to Sideboard on your Mac, with a key that works only for that turn and that chat's project, and Sideboard adds the token or header and forwards the call. Turning a server off, removing it, or moving it to another project takes effect on the next call. Your servers run alongside Sideboard's own MCP and never replace it, and the names `sideboard` and `brightsy` are reserved. Orchestrator chats don't load these servers. They can see the list, but never a value, with `list_mcp_servers`.
 
+Your orchestrator lists the registered servers with `list_mcp_servers`.
+
 **PostHog and Sentry** are registered MCP servers now (they used to be built-in connectors):
 
 - **PostHog:** Remote (HTTP), URL `https://mcp.posthog.com/mcp` (EU: `https://mcp-eu.posthog.com/mcp`), no headers, then **Connect**. A header `Authorization: Bearer phx_…` (a personal API key with the MCP Server preset) also works.
 - **Sentry:** Remote (HTTP), URL `https://mcp.sentry.dev/mcp`, then **Connect**. For self-hosted Sentry: Local (stdio), command `npx`, arguments `-y @sentry/mcp-server`, env `SENTRY_ACCESS_TOKEN` and `SENTRY_HOST`.
+
+## Automations
+
+An automation runs on a schedule while Sideboard is running. Turning one on also turns on **Settings → Advanced → Caffeinate while automations are enabled**, so the Mac can stay awake until it is due. A sleeping Mac waits until it wakes, so a quiet stretch is not a failed run.
+
+- **Prompt:** sends a prompt to a chat, or starts a new Global chat.
+- **Command:** runs a command with no model. One line that is `OK` or starts with `OK ` is quiet; anything else goes to the chat you pick. Agents can only propose these.
+- **Assigned ticket:** opens a workspace for a ticket newly assigned to you.
+
+Each automation lists its last 10 runs. History keeps the last 5 archived chats it started.
+
+## Assigned tickets
+
+Turn this on under **Settings → Advanced → When a ticket is assigned to me**, or add it under **Automations**. Sideboard polls Linear and GitHub for issues newly assigned to you, and opens a workspace the same way as choosing that issue with an empty prompt. The first turn is “Resolve this issue.”, or the prompt you wrote under Automations. It does not merge.
+
+The first check after you turn it on, and the first after Sideboard launches, only records what is already assigned. Turning it off and on records again, including tickets assigned while it was off.
+
+## Repo listeners
+
+A listener is a script at `.sideboard/listeners/<id>/run` in a registered project. It runs on your Mac while Sideboard is running, and each line it prints to stdout queues an information-only wake on your orchestrator. Agents can write the script; only you can turn it on, under **Settings → Advanced → Repo listeners**.
+
+Optional files beside `run`:
+
+- `expire`: an ISO date and time. The script is stopped after it.
+- `filter`: a script that gets each line on stdin. Exit 0 keeps the line.
+- `spend`: a USD cap on the wakes the listener starts. No file means no limit.
+- `batch`: `15m` or `1h`, to gather kept lines into one wake per window.
 
 See [Remote integrations](/docs/remote/) for Settings → Agents vs Git / Issues / Remote / Connectors.

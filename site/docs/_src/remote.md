@@ -32,11 +32,44 @@ The phone app is remote control for the **local** orchestrator. Agents, worktree
 
 **Settings → Remote** signs this Mac in with GitHub, Cursor, or Entire, then shows a pairing QR code. Each registered project keeps its own origin, so the repos on this Mac do not have to share a git host. Settings → Git → GitHub is where this Mac’s `gh`, SSH, or PAT credentials live. Settings → Git → Cursor is the Origin CLI login for Cursor repos. Settings → Git → Entire is the Entire CLI login; those repos use Trails instead of pull requests. Scan that code in the Sideboard phone app. Paste the line under the code if you can’t scan. The phone lists every Mac it has paired, using the name from Settings → Remote, and you choose which desktop to open. Replies stream while the agent writes, with the desktop’s markdown, code colors, and diagrams. The open workspace has Chat, All files, Changes, Checks, and Review. Opening a file from Changes shows the same unified diff as the desktop. Files you open stay on a row underneath. All files filters the worktree, and selecting text in a file adds that range to the chat. Tapping a file path or an artifact opens it on the phone. Send `stop` to cancel a turn. `ask_user` options show up as buttons.
 
+## Copying to your cloud
+
+This is part of the [cloud preview](https://github.com/mattlevine/sideboard/blob/main/docs/cloud-preview.md): a cloud host in your own Fly account. Nothing is copied until you press **Start copying** (in **Needs you**, or **Settings → Cloud → Your chats in your cloud**) or confirm your orchestrator’s card. With it on, your phone can read your chats while this Mac is off, and your cloud can continue a turn when this Mac sleeps.
+
+### What leaves this Mac
+
+Only projects your cloud’s GitHub App reaches, and not ones you set to **Keep on this Mac**.
+
+- **The list:** this Mac’s name, and project, workspace, branch and chat names, and each chat’s status.
+- **Open chats:** messages, tool output, and the Claude and Codex session files.
+- **Changed files and unpushed commits** of a workspace while a turn runs in it.
+- **The same for idle Claude and Codex workspaces**, so a message from your phone can start a chat in your cloud. Pressing **Start copying** includes this. Turning copying on through your orchestrator does not: **Needs you** asks separately.
+- **Env files** of workspaces with their own checkout: `.env`, `.env.*`, `.envrc` and the other files your workspace setup copies, when git has not committed them.
+- **Your git name and email** in every copied project, even one with no chats, so commits made in your cloud are yours.
+
+### Secrets
+
+Chats and tool output can quote your code and anything a command printed, and env files go **with their secrets**. Sideboard holds back these:
+
+- GitHub, Fly and Sprites tokens: starred out in chats and dropped from env files. A workspace whose changes add one is not copied.
+- Once your cloud host takes connected tokens: the Vercel and Supabase tokens you connected are starred out in chats and left out of env files. The tokens themselves are shared separately, under [Connected accounts in your cloud](#connected-accounts-in-your-cloud).
+- VPN configs, private keys and keystore files: left out of env files.
+
+This is matching by name and shape, not a guarantee. A token with no recognizable shape, or a secret in a source file, goes. The copy is encrypted on the host’s disk, but **whoever controls your Fly account or the host can read it**.
+
+### Stopping
+
+- **Stop and delete the copy** in **Settings → Cloud → Your chats in your cloud**, or ask your orchestrator. The copy is deleted when your cloud host is next reachable.
+- Archiving a chat, or setting its project to **Keep on this Mac**, deletes what was copied of it.
+- **Lock my cloud** deletes all of it, and is final: the host has to be destroyed and deployed again.
+
 ## Slack
 
 With Slack Listen on, your direct messages to Sideboard reach your lead and receive a reply in Slack. Channel mentions use a separate chat.
 
 Slack is collaboration, not remote control. From **Settings → Collaboration → Add via browser**, install the Sideboard app into one workspace. Click it again for another team. That install is how the team signs in. Slack issues the bot token during the install. To reconnect a team, disconnect it and add it via browser again. Agents post as **@Sideboard** (a PR to review, for example) and read the reply. Name this Mac on Settings → Remote. The relay address there is for the phone. Slack sign-in and Listen stay on Sideboard’s Slack relay. See [Slack](/slack/).
+
+To reconnect a team, disconnect it and add it via browser again. If Slack offers only one workspace, that is a setting on the Slack app, not a choice Sideboard makes.
 
 Product questions: [Support](/support/), or the community Slack at [sideboard-ai.slack.com](https://sideboard-ai.slack.com).
 

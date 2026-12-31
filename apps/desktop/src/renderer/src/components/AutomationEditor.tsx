@@ -9,6 +9,7 @@ import { DictationPermissionDialog } from './DictationPermissionDialog';
 import { GLOBAL_WORKSPACE_ID } from '../lib/global-workspace';
 import { useSpeechDictation } from '../lib/use-speech-dictation';
 import { orchestratorAgent, type FormState } from './automation-form';
+import { SiteLink } from './SiteLink';
 
 const EVERY_OPTIONS = ['15m', '1h', '6h', '1d'] as const;
 
@@ -148,11 +149,9 @@ export function AutomationEditor({
       </label>
       {form.kind === 'ticket-assigned' && (
         <p className="settings-hint">
-          Each new Linear or GitHub issue assigned to you opens a workspace the same way as
-          choosing that issue and leaving the prompt empty. The first turn is “Resolve this
-          issue.” Type a prompt to send that instead. The first check only records tickets
-          already assigned to you. It does not merge. Sideboard has to be running. Turning this
-          on also enables Settings → Advanced → When a ticket is assigned to me.
+          A newly assigned Linear or GitHub issue opens a workspace and sends your prompt, or “Resolve this issue.” It
+          does not merge. Also turns on Settings → Advanced → When a ticket is assigned to me.{' '}
+          <SiteLink page="assignedTickets">What counts as new</SiteLink>
         </p>
       )}
       <CadenceFields form={form} everyOptions={EVERY_OPTIONS} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />

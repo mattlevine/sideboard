@@ -4,7 +4,8 @@
  * ignores its slice, an event loop that stalled, or a reply that never
  * arrives. Light on imports — the Claude runner and Cursor hook load this.
  */
-import { capJobLogDelta, type WaitForJobResult } from '../mcp/wait-for-job.js';
+import { withEarlierFirst } from '../agents/job-wait-result.js';
+import { capJobLogDelta, jobLinesRead, type WaitForJobResult } from '../mcp/wait-for-job.js';
 import type { WaitForTurnToolResult } from '../mcp/wait-for-turn.js';
 
 /** What `withDeadline` resolves to when `pending` missed the deadline. */
@@ -61,10 +62,27 @@ export async function holdUntilDone<T extends { stillRunning: boolean }>(opts: {
   }
 }
 
-function deltaOf(result: unknown): string | undefined {
+/**
+ * `earlier`: what a hold's slices read before the reply's own, capped like any
+ * job delta. Each slice moves the log cursor, so no later read returns them.
+ * `delta` and `progress` stay the last slice's: the log pane reads those.
+ */
+export function withEarlierLines(slices: WaitForJobResult[], reply: WaitForJobResult): WaitForJobResult {
+  const lines = slices
+    .filter((slice) => slice !== reply)
+    .flatMap((slice) => jobLinesRead.get(slice) ?? (slice.delta ? slice.delta.split('\n') : []));
+  return lines.length ? withEarlierFirst(reply, capJobLogDelta(lines.join('\n'))) : reply;
+}
+
+function textOf(result: unknown, key: 'delta' | 'earlier'): string | undefined {
   if (!result || typeof result !== 'object') return undefined;
-  const delta = (result as { delta?: unknown }).delta;
-  return typeof delta === 'string' ? delta : undefined;
+  const text = (result as Record<string, unknown>)[key];
+  return typeof text === 'string' ? text : undefined;
+}
+
+/** Two runs of job lines, oldest first, capped like any job delta. */
+function joinDeltas(older: string | undefined, newer: string | undefined): string {
+  return older && newer ? capJobLogDelta(`${older}\n${newer}`) : older || newer || '';
 }
 
 /**
@@ -73,46 +91,66 @@ function deltaOf(result: unknown): string | undefined {
  * never reach the model. The next wait for the same job returns them first.
  */
 export class LateJobDeltas {
-  private readonly carried = new Map<string, string>();
+  private readonly carried = new Map<string, { delta: string; earlier: string }>();
+  /** Late replies not landed yet, per job. */
+  private readonly awaited = new Map<string, number>();
 
   /**
    * An agent can abandon a job and never wait on it again, so the oldest
-   * entry is dropped past `maxJobs`. Each entry is one capped delta (≤4k).
+   * entry is dropped past `maxJobs`. Each entry is two capped deltas (≤4k each).
    */
   constructor(private readonly maxJobs = 32) {}
 
   keep(key: string, pending: Promise<unknown>): void {
+    this.awaited.set(key, (this.awaited.get(key) ?? 0) + 1);
+    const landed = () => {
+      const left = (this.awaited.get(key) ?? 1) - 1;
+      if (left) this.awaited.set(key, left);
+      else this.awaited.delete(key);
+    };
     pending.then(
       (result) => {
-        const delta = deltaOf(result);
-        if (!delta) return;
+        landed();
+        const delta = textOf(result, 'delta');
+        const earlier = textOf(result, 'earlier');
+        if (!delta && !earlier) return;
         const prev = this.carried.get(key);
         // Re-insert so the map's order is least recently carried first.
         this.carried.delete(key);
-        this.carried.set(key, prev ? capJobLogDelta(`${prev}\n${delta}`) : delta);
+        this.carried.set(key, {
+          delta: joinDeltas(prev?.delta, delta),
+          earlier: joinDeltas(prev?.earlier, earlier),
+        });
         for (const oldest of this.carried.keys()) {
           if (this.carried.size <= this.maxJobs) break;
           this.carried.delete(oldest);
         }
       },
-      () => undefined,
+      landed,
     );
   }
 
+  /** Lines for the job are carried, or a late reply that may hold some is still out. */
+  owes(key: string): boolean {
+    return this.carried.has(key) || this.awaited.has(key);
+  }
+
   /**
-   * Prepend carried lines to `result.delta` (capped like any job delta) and
-   * forget them. A result without a string delta passes through.
+   * Prepend carried lines to `result.delta` and `result.earlier` (capped like
+   * any job delta) and forget them. A result without a string delta passes through.
    */
   get size(): number {
     return this.carried.size;
   }
 
   merge<T>(key: string, result: T): T {
-    const delta = deltaOf(result);
+    const delta = textOf(result, 'delta');
     const carried = this.carried.get(key);
     if (delta === undefined || !carried) return result;
     this.carried.delete(key);
-    return { ...result, delta: delta ? capJobLogDelta(`${carried}\n${delta}`) : carried };
+    const earlier = joinDeltas(carried.earlier, textOf(result, 'earlier'));
+    const merged = { ...result, delta: joinDeltas(carried.delta, delta) };
+    return earlier ? withEarlierFirst(merged as T & object, earlier) : merged;
   }
 }
 

@@ -1,6 +1,7 @@
 import type { MacCloudStatus, McpShare, OptionalServiceId } from '@sideboard-ai/core';
 import { OPTIONAL_SERVICES } from '../lib/optional-services';
 import { cloudShareText } from './CloudMcpShare';
+import { SITE_DOCS } from './SiteLink';
 import '../styles/connectors.css';
 
 /**
@@ -14,7 +15,7 @@ import '../styles/connectors.css';
 /** What leaves the Mac and the main risk, in short; the rest is on the website. */
 export const CONNECTIONS_SHARED =
   'Vercel and Supabase tokens you connect, now or later, are sent to your cloud host. Cloud agents can use them without seeing them. Whoever controls the host or your Fly account can read them.';
-export const CONNECTIONS_DOCS = 'https://www.sideboard.build/docs/remote/#connected-accounts-in-your-cloud';
+export const CONNECTIONS_DOCS = SITE_DOCS.connections;
 
 const HELD_UNTIL_GOT_IT = 'Nothing is sent until you press Got it.';
 

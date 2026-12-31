@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatListenerBatchLabel } from '@sideboard/listener-batch-window';
+import { SiteLink } from './SiteLink';
 
 type ListenerRow = Awaited<ReturnType<typeof window.sideboard.listRepoListeners>>[number];
 
@@ -87,16 +88,8 @@ export function RepoListenersSetting(props: {
     <div className="settings-section">
       <div className="settings-section-title">Repo listeners</div>
       <p className="settings-hint">
-        Scripts under <code>.sideboard/listeners/&lt;id&gt;/run</code> in a registered
-        project. Each stdout line queues an information-only wake on the orchestrator.
-        An optional <code>expire</code> file (ISO until) bounds the window — past that
-        instant the host stops the script. An optional <code>filter</code> script receives
-        each line on stdin; exit 0 keeps, non-zero drops. An optional <code>spend</code> file
-        sets a USD cap on wakes the listener starts (missing file = unlimited). An optional{' '}
-        <code>batch</code> file (<code>15m</code>, <code>1h</code>) gathers kept lines into one
-        wake per window. Only you can
-        turn a listener on — agents write the script, they do not enable it. Sideboard must
-        be running.
+        A script in a project’s <code>.sideboard/listeners/</code> runs on this Mac, and each line it prints wakes your
+        orchestrator. Only you can turn one on. <SiteLink page="repoListeners">Script files and limits</SiteLink>
       </p>
       {rows.length === 0 ? (
         <p className="settings-hint">No listeners discovered in registered projects.</p>

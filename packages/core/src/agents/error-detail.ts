@@ -1,3 +1,4 @@
+import { clipJobWaitResultJson, splitJobEarlier } from './job-wait-result.js';
 import { looksLikeCursorStreamFailure } from './cursor-stream-cutoff.js';
 import { isNodeStderrNoise } from './node-stderr-noise.js';
 
@@ -142,62 +143,16 @@ export function looksLikeHugeToolResultDump(text: string): boolean {
   return looksLikeMinifiedJsDump(t);
 }
 
-/** True for wait_for_job / stop_job / detached-job JSON — not wait_for_turn. */
-function looksLikeJobWaitResult(rec: Record<string, unknown>): boolean {
-  if (typeof rec.delta === 'string') {
-    return (
-      typeof rec.status === 'string' ||
-      typeof rec.id === 'string' ||
-      typeof rec.stillRunning === 'boolean'
-    );
-  }
-  if (typeof rec.stopped === 'boolean') {
-    return typeof rec.id === 'string' || typeof rec.status === 'string';
-  }
-  return rec.started === true || rec.reason === 'already-running';
-}
-
-/** Shrink wait/stop job JSON without breaking parse (log pane reads `delta`). */
-function clipJobWaitResultJson(content: string): string | undefined {
-  const trimmed = content.trim();
-  if (!trimmed.startsWith('{')) return undefined;
-  try {
-    const rec = JSON.parse(trimmed) as Record<string, unknown>;
-    if (!looksLikeJobWaitResult(rec)) return undefined;
-    if (typeof rec.delta === 'string' && rec.delta.length > 3_500) {
-      rec.delta = `…(truncated ${rec.delta.length} chars)\n${rec.delta.slice(-3_500)}`;
-    }
-    if (typeof rec.progress === 'string' && rec.progress.length > 800) {
-      rec.progress = rec.progress.slice(-800);
-    }
-    if (typeof rec.hint === 'string' && rec.hint.length > 240) {
-      rec.hint = rec.hint.slice(0, 240);
-    }
-    let out = JSON.stringify(rec);
-    if (out.length <= TOOL_RESULT_STORE_MAX_CHARS) return out;
-    return JSON.stringify({
-      stillRunning: rec.stillRunning,
-      ok: rec.ok,
-      failed: rec.failed,
-      status: rec.status,
-      id: rec.id,
-      phase: rec.phase,
-      delta: typeof rec.delta === 'string' ? rec.delta.slice(-2_500) : '',
-    });
-  } catch {
-    return undefined;
-  }
-}
-
 /** Store a short slice (or a one-line hint) instead of megabytes of CLI JSON. */
 export function clipToolResultForStore(
   content: string | undefined | null,
 ): string | undefined {
   if (content == null) return undefined;
+  content = splitJobEarlier(content).bare;
   if (looksLikeCursorSdkSourceDump(content) || looksLikeMinifiedJsDump(content)) {
     return `${HUGE_TOOL_RESULT_SUMMARY} (${content.length} chars omitted)`;
   }
-  const jobClipped = clipJobWaitResultJson(content);
+  const jobClipped = clipJobWaitResultJson(content, TOOL_RESULT_STORE_MAX_CHARS);
   if (jobClipped) return jobClipped;
   if (content.length <= TOOL_RESULT_STORE_MAX_CHARS) return content;
   const head = 5_000;
