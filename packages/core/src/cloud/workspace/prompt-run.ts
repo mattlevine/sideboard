@@ -1,7 +1,7 @@
 import { maskTokens } from '../github/credentials.js';
 import { normalizeThinkingEffort, type ThinkingEffort } from '../../types/thinking-effort.js';
 import { PROMPT_ATTACHMENTS_MAX, type PromptAttachment } from '../automation/prompt-types.js';
-import { CANNOT_RUN_MAX_CHARS, PROMPT_RUN_PRINCIPAL, type PromptRunEnd, type PromptRunPayload } from './prompt-run-wire.js';
+import { CANNOT_RUN_MAX_CHARS, PROMPT_RUN_PRINCIPAL, type PromptRunEnd, type PromptRunPayload, type PromptRunTrial } from './prompt-run-wire.js';
 import { hasNoCheckout, type WorkspaceBoot, type WorkspaceEvent } from './wire.js';
 import type { OpContext } from './workspace-ops.js';
 import type { Chat, QueuedSend, Turn, WorkspaceStore, WsReceipt } from './workspace-store.js';
@@ -20,7 +20,7 @@ export type ChatSettings = { model: string | null; effort: ThinkingEffort | null
  * A run on its turn. `reset`: the checkout has still to go back to the default
  * branch. `files`: the digest of its bundle (run-folder-wire.ts), still to be laid out.
  */
-export type TurnRun = { id: string; reset?: true; files?: string; cannot?: string };
+export type TurnRun = { id: string; reset?: true; files?: string; cannot?: string; trial?: PromptRunTrial };
 
 /** A run still waiting for its turn, with what its message is started with. */
 export type QueuedRun = TurnRun & { settings: ChatSettings; attachments: PromptAttachment[] };
@@ -54,6 +54,7 @@ export function parsePromptRun(raw: Record<string, unknown>): PromptRunPayload |
     fast: typeof p.fast === 'boolean' ? p.fast : null,
     planMode: typeof p.planMode === 'boolean' ? p.planMode : null,
     reset: p.reset === true,
+    ...(p.trial === true ? { trial: true } : {}),
   };
 }
 
@@ -98,7 +99,7 @@ export function applyPromptRun(
   chat ??= { chatId, title: p.title, state: 'open', owner: null, startedBy: 'person', turns: [], queue: [], createdAt: ctx.now() };
   const busy = ctx.running.has(chatId) || chat.queue.length > 0;
   const settings: ChatSettings = { model: p.model, effort: p.effort, fast: p.fast, planMode: p.planMode };
-  const run: QueuedRun = { id: p.run, ...(reset ? { reset: true as const } : {}), ...(files ? { files } : {}), settings, attachments: p.attachments };
+  const run: QueuedRun = { id: p.run, ...(reset ? { reset: true as const } : {}), ...(files ? { files } : {}), ...(p.trial ? { trial: {} } : {}), settings, attachments: p.attachments };
   chat.queue.push({ opId: op.opId, text: p.text, at: ctx.now(), run });
   ctx.store.upsertChat(chat);
   ctx.busy();
@@ -118,15 +119,15 @@ export function applyPromptRun(
 /** The run a turn carries, from the queued message it answers. */
 export function turnRun(sent: QueuedSend | undefined): { run?: TurnRun } {
   if (!sent?.run) return {};
-  const { id, reset, files } = sent.run;
-  return { run: { id, ...(reset ? { reset } : {}), ...(files ? { files } : {}) } };
+  const { id, reset, files, trial } = sent.run;
+  return { run: { id, ...(reset ? { reset } : {}), ...(files ? { files } : {}), ...(trial ? { trial } : {}) } };
 }
 
 /** What a run's turn adds to the body of the event that ends it. */
 export function runEnd(turn: Turn | undefined): { promptRun?: PromptRunEnd } {
   if (!turn?.run) return {};
-  const { id, cannot } = turn.run;
-  return { promptRun: { run: id, ...(cannot ? { cannot } : {}) } };
+  const { id, cannot, trial } = turn.run;
+  return { promptRun: { run: id, ...(cannot ? { cannot } : {}), ...(trial ? { trial } : {}) } };
 }
 
 /** The running turn of a chat: the last one, while it runs. */
@@ -154,6 +155,11 @@ export class PromptRunTurns {
   /** `automation_cannot_run`. False when this turn is no run's. */
   cannot(chatId: string, reason: string): boolean {
     return this.update(chatId, (run) => ({ ...run, cannot: maskTokens(reason.trim()).slice(0, CANNOT_RUN_MAX_CHARS) }));
+  }
+
+  /** What a trial run's turn said of the found path, and whether it tried to ask. */
+  trial(chatId: string, said: PromptRunTrial): boolean {
+    return this.update(chatId, (run) => (run.trial ? { ...run, trial: { ...run.trial, ...said, ...(said.why ? { why: maskTokens(said.why.trim()).slice(0, CANNOT_RUN_MAX_CHARS) } : {}) } } : run));
   }
 
   /**

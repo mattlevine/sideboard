@@ -20,7 +20,7 @@ import type { PoolLimits } from '../host/host-pool.js';
 import { pushOf } from '../host/host-push.js';
 import type { SpritesApi, UsageRow } from '../sprites/sprites-api.js';
 import { fetchLaunchEnv, openControl, type ControlChannel } from '../workspace/host-link.js';
-import { PROMPT_RUN_OP, type PromptRunPayload } from '../workspace/prompt-run-wire.js';
+import { PROMPT_RUN_OP, type PromptRunPayload, type PromptRunTrial } from '../workspace/prompt-run-wire.js';
 import { parseRunBundle, runDigest, runParts, type RunBundle, type RunReturn } from '../workspace/run-folder-wire.js';
 import { STACK_PROTOCOL, WORKSPACE_PATHS, type HostToWorkspace, type WorkspaceBoot, type WorkspaceEvent } from '../workspace/wire.js';
 import { startCloudStack, until } from './cloud-stack.js';
@@ -169,9 +169,10 @@ export class Stand {
     this.channel?.send({ type: 'events', events: [event] });
   }
 
-  turn(op: RunOp, state: string, cannot?: string): void {
+  /** `trial`: what a trial run's turn says of itself; a trial's is marked as one, as a workspace marks it. */
+  turn(op: RunOp, state: string, cannot?: string, trial: PromptRunTrial | undefined = op.payload.trial ? {} : undefined): void {
     this.chats.set(op.payload.chatId, state);
-    this.event('turn', { chatId: op.payload.chatId, turnId: `t_${op.payload.run.slice(-8)}`, state, promptRun: { run: op.payload.run, ...(cannot ? { cannot } : {}) } });
+    this.event('turn', { chatId: op.payload.chatId, turnId: `t_${op.payload.run.slice(-8)}`, state, promptRun: { run: op.payload.run, ...(cannot ? { cannot } : {}), ...(trial ? { trial } : {}) } });
   }
 
   ask(op: RunOp): void {

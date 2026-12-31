@@ -23,6 +23,7 @@ import type { CloudHost } from './cloud-host.js';
 import { OLD_IMAGE } from './connection-inject.js';
 import { judgeRunRequest } from './host-prompt-automation-rules.js';
 import { promptStore } from './host-prompt-automation-store.js';
+import { trialIn } from './host-prompt-automation-trial.js';
 import { isRunOf } from './host-prompt-automation-workspace.js';
 import { hostListsOf } from './host-options.js';
 import type { WorkspaceRow } from './machine-registry.js';
@@ -54,7 +55,7 @@ class RunKeys {
   private current(row: WorkspaceRow): PromptAutomationSpec | null {
     const store = promptStore(this.host);
     const id = row.promptAutomation?.id;
-    const spec = id ? store.ready(id) : null;
+    const spec = id ? store.runnable(id, Boolean(trialIn(this.host, row.workspaceId))) : null;
     if (!spec || !isRunOf(row, spec)) return null;
     const note = store.runNote(spec.id);
     if (note?.sentAs !== undefined && note.sentAs !== promptSpecHash(spec)) return null;
@@ -91,7 +92,7 @@ class RunKeys {
       const names: string[] = [];
       for (const service of connectionsOf(spec.uses)) {
         const name = CLOUD_KEY_FOR[service];
-        const value = promptStore(this.host).keyValue(spec.id, name) ? this.host.router.bearers.issueConnection(launchId, service) : null;
+        const value = promptStore(this.host).keyValue(spec.id, name, Boolean(trialIn(this.host, row.workspaceId))) ? this.host.router.bearers.issueConnection(launchId, service) : null;
         if (!value) continue;
         out.env[name] = value;
         out.released.push(name);
@@ -167,11 +168,13 @@ class RunKeys {
       const now = this.current(row);
       if (!now || promptSpecHash(now) !== promptSpecHash(spec)) return deny(403, 'this automation is paused, changed or not ready, so its tokens are not used');
       const keyName = CLOUD_KEY_FOR[service];
-      const key = promptStore(this.host).keyValue(spec.id, keyName);
+      const trial = trialIn(this.host, row.workspaceId);
+      const key = promptStore(this.host).keyValue(spec.id, keyName, Boolean(trial));
       if (!key) return deny(403, `no ${keyName} is stored for this automation`);
       if (!SENDABLE_KEY.test(key)) return deny(403, `the stored ${keyName} holds a space, a line break or another character that cannot be sent`);
       if (!binding() || this.host.locked || abort.signal.aborted) return deny(401, 'the run ended');
 
+      if (verdict.query?.kind === 'sql') trial?.sent.add(verdict.query.text);
       const upstream = (this.host.opts.connections?.upstream ?? VENDOR_UPSTREAM)[service];
       const answer = await send(`${upstream}${verdict.send.path}${verdict.send.query}`, verdict.send, key, abort.signal);
       if (!binding() || this.host.locked) return void res.destroy();

@@ -142,8 +142,8 @@ export function macPrompts(deps: MacPromptsDeps) {
     if (!trialPassed(sent)) return say('trial', 'Making a trial run in your cloud.', null);
     if (sent.paused) return say('waiting', 'The trial run passed. Starting.', null);
     if (!sent.ready) return say('paused', 'Paused in your cloud.', null);
-    const untried =
-      trial!.found === 'not-exercised' ? ` The trial did not try what happens when it finds something${trial!.why ? `: ${trial!.why}` : ''}.` : '';
+    const why = trial!.why ? `: ${trial!.why}` : '';
+    const untried = trial!.found === 'not-exercised' ? ` The trial did not try what happens when it finds something${why}.` : why && ` The trial noted${why}.`;
     return say('ready', `On. Your cloud runs it when this Mac can’t.${untried}`, CONTINUES);
   }
 

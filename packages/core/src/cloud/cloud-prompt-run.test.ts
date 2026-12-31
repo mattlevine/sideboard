@@ -339,4 +339,32 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     run.finish();
     expect((await t.ended(2)).promptRun).toEqual({ run: 'r1' });
   });
+
+  it('asks nobody and tells nobody during a trial run, and says at its end what the agent tried', async () => {
+    const t = await setup();
+    await t.fire({ trial: true });
+    const stand = await t.turn(1);
+    const told = stand.spec.argv.join('\n');
+    expect(told).toContain('This chat is a trial run');
+    expect(told).toContain('one finding you make up and label MADE UP');
+    expect(told).not.toContain('because their Mac could not run it');
+    expect(await stand.tools()).toContain('automation_trial_found');
+    // Each is answered at once: there is nobody to wait for.
+    const asked = await stand.tool('ask_user', { questions: [{ question: 'Which list?', options: [{ label: 'Open' }, { label: 'Closed' }] }] });
+    expect(asked.text).toContain('nobody is asked');
+    expect(await stand.canUseTool({ tool_name: 'Bash', input: { command: 'git push' }, tool_use_id: 't1' })).toMatchObject({ behavior: 'deny', message: expect.stringContaining('nobody is asked') });
+    const sent = await stand.tool('notify_orchestrator', { message: 'a made up status' });
+    expect(sent).toMatchObject({ isError: true, text: expect.stringContaining('nothing is sent') });
+    expect((await stand.tool('automation_trial_found', { tried: true })).text).toBe('Recorded.');
+    stand.finish();
+    expect((await t.ended(1)).promptRun).toEqual({ run: 'r1', trial: { asked: true, tried: true } });
+
+    // The next run is a run: none of that holds, and it says nothing of a trial.
+    await t.fire({ run: 'r2', chatId: 'run-2' });
+    const run = await t.turn(2);
+    expect(await run.tools()).not.toContain('automation_trial_found');
+    expect(run.spec.argv.join('\n')).not.toContain('This chat is a trial run');
+    run.finish();
+    expect((await t.ended(2)).promptRun).toEqual({ run: 'r2' });
+  });
 });

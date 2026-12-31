@@ -111,6 +111,7 @@ export type PromptAutomationCommand =
   | { cmd: 'prompt-state'; id: string; files: AutomationFile[]; ago: number }
   | { cmd: 'prompt-took'; id: string; seq: number }
   | { cmd: 'prompt-pause'; id: string; paused: boolean }
+  | PromptTrialCommand
   /** `at`: when. No approval from before it is taken again. */
   | { cmd: 'prompt-remove'; id: string; at: number };
 
@@ -151,15 +152,29 @@ export interface PromptTrial {
   at: number;
   /** Whether it went through what happens when the job finds something, on made-up data. */
   found: 'exercised' | 'not-exercised';
-  /** Why it failed, or why the found path was not tried, in words for the person. */
+  /**
+   * Why it failed, or why the found path was not tried, in words for the person.
+   * On one that passed, also what it noticed (a file it did not find).
+   */
   why: string | null;
+  /** What the host saw of it, once it ended. */
+  report?: PromptTrialReport;
 }
 
-/**
- * Asks for that run. Not one of `PromptAutomationCommand` yet: the Mac sends it
- * only to a host whose rows carry `trial`.
- */
+export interface PromptTrialReport {
+  /** Requests the host or the machine's network refused, as `what: why`. */
+  refused: string[];
+  /** Paths under the Mac's home that were asked for and are not there. Untrusted. */
+  missing: string[];
+  /** Database queries: how many are approved, how many of those reached the database, how many sent were refused. */
+  queries: { approved: number; sent: number; refused: number };
+}
+
+/** Asks for that run. The Mac sends it only to a host whose rows carry `trial`. */
 export type PromptTrialCommand = { cmd: 'prompt-trial'; id: string; specHash: string; approvedAt: number };
+
+/** A trial's run id starts with this, and so its chat's with `auto_` and this: it is no run of the automation. */
+export const PROMPT_TRIAL_RUN_PREFIX = 'trial-';
 
 // ── Records ──
 

@@ -11,6 +11,7 @@ import type { CloudHost } from './cloud-host.js';
 import { deniedResponse } from './host-admission.js';
 import { raiseCard, resolveCard, type CardSpec } from './host-journal-ops.js';
 import { CloudVaultBackend } from './mcp-vault.js';
+import { trialIn } from './host-prompt-automation-trial.js';
 import { McpWriteGate, MCP_WRITE_ASK_MS, type GateOutcome } from './mcp-write-gate.js';
 import { MCP_ID, type CloudMcpBroker, type McpLaunch as BrokerLaunch } from './mcp-broker.js';
 import { MCP_HOSTNAME } from '../workspace/wire.js';
@@ -228,6 +229,11 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
     if (!destructive) {
       record('forwarded');
       return { ok: true };
+    }
+    // Nobody is asked about a trial run: it changes nothing.
+    if (launch.workspace && trialIn(this.host, launch.workspace)) {
+      refuse('refused-trial', true);
+      return { ok: false, message: `${tool} changes data, and a trial run changes nothing.` };
     }
     const mode = policy.projects[launch.project ?? ''] ?? CLOUD_MCP_WRITE_DEFAULT;
     if (mode === 'never') {

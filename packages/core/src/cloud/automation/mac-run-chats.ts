@@ -22,6 +22,7 @@ import type { ThreadMessage } from '../../types/thread.js';
 import type { CloudClient } from '../client/cloud-client.js';
 import { CLOUD_HARNESSES } from '../harnesses.js';
 import { readWorkspacePage } from '../client/queue-client.js';
+import { PROMPT_TRIAL_RUN_PREFIX } from './prompt-types.js';
 import type { CloudNotice } from '../client/mcp-asks.js';
 import { visibleRows, type CloudChatView, type CloudRow } from '../workspace-rows.js';
 
@@ -144,7 +145,8 @@ export function macRunChats(deps: RunChatsDeps) {
   /** Whether every ended run of this automation is here or left there. */
   async function collect(client: CloudClient, row: CloudRow): Promise<boolean> {
     const automationId = row.promptAutomation!;
-    const chats = Object.values(row.chats);
+    // A trial run is no run of the automation: it stays in the cloud, and its result is on the host's row.
+    const chats = Object.values(row.chats).filter((chat) => !chat.chatId.startsWith(`auto_${PROMPT_TRIAL_RUN_PREFIX}`));
     const lastFive = new Set(chats.slice(-EPHEMERAL_AUTOMATION_KEEP).map((c) => c.chatId));
     const ledger = readLedger();
     let all = true;
