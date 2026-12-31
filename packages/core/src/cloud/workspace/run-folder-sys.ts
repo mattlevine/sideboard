@@ -5,6 +5,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { lchownSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { SANDBOX } from '../automation/sandbox.js';
 import { endUserProcesses } from './automation-machine.js';
 import type { RunUser } from './automation-files.js';
@@ -61,6 +62,16 @@ export const mountPoints = (mountinfo: string): string[] =>
 const SETPRIV = '/usr/bin/setpriv';
 const as = (user: RunUser): string[] => [`--reuid=${user.uid}`, `--regid=${user.gid}`, '--clear-groups', '--no-new-privs', '--'];
 
+/**
+ * What removes `path`, run as its owner. A folder the owner left without write
+ * permission would keep its files from `rm`. `find` follows no link.
+ */
+export const removalArgv = (path: string): string[][] => [
+  ['/bin/chmod', 'u+rwx', '--', dirname(path)],
+  ['/usr/bin/find', path, '-type', 'd', '!', '-perm', '-700', '-exec', '/bin/chmod', 'u+rwx', '{}', ';'],
+  ['/bin/rm', '-rf', '--', path],
+];
+
 export const realRunSys = (): RunSys => ({
   root: '',
   dir: RUN_DIR,
@@ -79,10 +90,12 @@ export const realRunSys = (): RunSys => ({
   chown: (path, uid, gid) => lchownSync(path, uid, gid),
   endProcesses: (uid) => endUserProcesses(uid),
   removeAs: (user, path) => {
-    try {
-      run(SETPRIV, [...as(user), '/bin/rm', '-rf', '--', path]);
-    } catch {
-      // Not theirs to remove: nothing of theirs is in it.
+    for (const argv of removalArgv(path)) {
+      try {
+        run(SETPRIV, [...as(user), ...argv]);
+      } catch {
+        // Not theirs to change or remove: nothing of theirs is in it.
+      }
     }
   },
   trust: (dirs) => {

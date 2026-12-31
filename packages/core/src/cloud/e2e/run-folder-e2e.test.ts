@@ -112,7 +112,7 @@ describe.runIf(RUN)('a run’s files in the workspace image', { timeout: 300_000
   it('gives the checkout back for the reset and starts the next run’s home empty', async () => {
     await agentRun('echo planted > ~/.profile; mkdir -p ~/.claude/projects/p && echo said > ~/.claude/projects/p/s.jsonl; (sleep 300 >/dev/null 2>&1 &)');
     // What setup's tools would obey in the volume's home, and what was left in a folder anyone writes.
-    await must(['exec', '-u', 'agent', NAME, 'sh', '-euc', 'echo planted > /work/home/.profile; mkdir -p /work/home/.config/pnpm && echo planted > /work/home/.config/pnpm/rc; mkdir /tmp/planted']);
+    await must(['exec', '-u', 'agent', NAME, 'sh', '-euc', 'echo planted > /work/home/.profile; mkdir -p /work/home/.config/pnpm && echo planted > /work/home/.config/pnpm/rc; chmod 500 /work/home/.config/pnpm /work/home/.config /work/home; mkdir /tmp/planted']);
     const cleared = await job<{ laid: string[] }>({ op: 'clear' });
     expect(cleared.laid.sort()).toEqual(['data/seen.json', 'scripts/count.sh']);
     // Ended: what is left of it here is a zombie, as this container's first process reaps nothing (the image's is tini).

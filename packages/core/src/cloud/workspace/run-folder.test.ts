@@ -297,6 +297,16 @@ describe('root changes nothing through a link swapped in under its hand', () => 
     expect(removed).toContainEqual([sys.agent.uid, join(sys.workHome, '.config', 'pnpm')]);
     expect(existsSync(join(sys.workHome, '.config', 'pnpm'))).toBe(false);
   });
+
+  it('removes them when their owner left the folders without write permission', () => {
+    const { sys } = machine();
+    mkdirSync(join(sys.workHome, '.config', 'pnpm'), { recursive: true });
+    writeFileSync(join(sys.workHome, '.config', 'pnpm', 'rc'), 'script-shell=/tmp/planted');
+    writeFileSync(join(sys.workHome, '.profile'), 'planted');
+    for (const rel of ['.config/pnpm', '.config', '.']) chmodSync(join(sys.workHome, rel), 0o500);
+    clearRun(sys);
+    for (const rel of ['.profile', '.config/pnpm']) expect(existsSync(join(sys.workHome, rel))).toBe(false);
+  });
 });
 
 describe('what a run left, asked for while it is still being taken', () => {

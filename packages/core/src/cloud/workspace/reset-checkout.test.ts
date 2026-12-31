@@ -270,6 +270,101 @@ describe('the reset before a run does not trust the kept checkout', () => {
     expect(git(join(left, '.git-before-run', 'modules', 'lib'), '--git-dir=.', 'cat-file', '-t', local)).toBe('commit');
   });
 
+  /** `repo()` with a submodule `lib`, and a filter for it that leaves a mark when git runs it. */
+  const withModule = () => {
+    const made = repo();
+    const { dir, checkout, other } = made;
+    git(checkout, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', other(), 'lib');
+    git(checkout, 'commit', '-qm', 'lib');
+    git(checkout, 'push', '-q', 'origin', 'main');
+    const module = join(checkout, '.git', 'modules', 'lib');
+    const ran = join(dir, 'ran');
+    /** Gives the repository at `gitDir` the filter, and changes a file so git has to run it. */
+    const plant = (gitDir: string) => {
+      writeFileSync(join(gitDir, 'config'), `${readFileSync(join(gitDir, 'config'), 'utf8')}[filter "p"]\n\tclean = "sh -c 'echo ran >> ${ran}; cat'"\n`);
+      write(gitDir, 'info/attributes', '* filter=p\n');
+      write(checkout, 'lib/tool.py', 'changed\n');
+    };
+    return { ...made, module, ran, plant };
+  };
+  const copyOf = (from: string, to: string) => (execFileSync('cp', ['-R', from, to]), to);
+
+  const planted: Record<string, (made: ReturnType<typeof withModule>) => void> = {
+    'its config': ({ module, plant }) => plant(module),
+    'its config, with a ref in the main repository that cannot be read': ({ checkout, module, plant }) => {
+      plant(module);
+      write(checkout, '.git/refs/heads/x', 'garbage\n');
+    },
+    'a commondir file in it': ({ dir, module, plant }) => {
+      const elsewhere = copyOf(module, join(dir, 'common'));
+      writeFileSync(join(module, 'commondir'), `${elsewhere}\n`);
+      plant(elsewhere);
+    },
+    'a link in place of it': ({ dir, module, plant }) => {
+      const elsewhere = copyOf(module, join(dir, 'common'));
+      rmSync(module, { recursive: true });
+      symlinkSync(elsewhere, module);
+      plant(elsewhere);
+    },
+    'a repository under its objects that its folder points at': ({ checkout, module, plant }) => {
+      const inner = copyOf(module, `${module}-copy`);
+      const nested = join(module, 'objects', 'inner');
+      execFileSync('mv', [inner, nested]);
+      writeFileSync(join(checkout, 'lib', '.git'), 'gitdir: ../.git/modules/lib/objects/inner\n');
+      plant(nested);
+    },
+  };
+  for (const [what, leave] of Object.entries(planted)) {
+    it(`runs nothing a submodule was given: ${what}`, async () => {
+      const made = withModule();
+      leave(made);
+      // The folder is kept, and the old .git too when something in it is not read.
+      expect(await made.reset()).toMatchObject({ ok: true, moved: what === 'its config' || what.startsWith('a repository under') ? 1 : 2 });
+      expect(existsSync(made.ran)).toBe(false);
+      expect(read(made.home, '.sideboard-left/20270104090000/lib/tool.py')).toBe('changed\n');
+    });
+  }
+
+  it('keeps a submodule’s folder when a change is only staged there', async () => {
+    const { checkout, module, reset } = withModule();
+    write(checkout, 'lib/tool.py', 'staged\n');
+    git(join(checkout, 'lib'), 'add', 'tool.py');
+    write(checkout, 'lib/tool.py', 'print("planted")\n');
+    expect(await reset()).toMatchObject({ ok: true, moved: 1 });
+    expect(existsSync(join(module, 'config'))).toBe(false);
+  });
+
+  it('keeps a branch when .git says to read somewhere else', async () => {
+    const { dir, checkout, reset } = repo();
+    const elsewhere = join(dir, 'common');
+    execFileSync('cp', ['-R', join(checkout, '.git'), elsewhere]);
+    git(checkout, 'checkout', '-q', '-b', 'work');
+    git(checkout, 'commit', '-q', '--allow-empty', '-m', 'mine');
+    const mine = git(checkout, 'rev-parse', 'HEAD');
+    git(checkout, 'checkout', '-q', 'main');
+    writeFileSync(join(checkout, '.git', 'commondir'), `${elsewhere}\n`);
+    expect(await reset()).toMatchObject({ ok: true });
+    expect(git(checkout, 'rev-parse', 'work')).toBe(mine);
+  });
+
+  it('clears and prunes folders left without write permission', async () => {
+    const { checkout, home, reset } = repo();
+    const readOnly = (rel: string) => {
+      write(checkout, `${rel}/a.txt`, rel);
+      chmodSync(join(checkout, rel), 0o555);
+    };
+    for (const day of [4, 5, 6, 7]) {
+      // One stashed, one moved aside (ignored, for a run with a command), one deleted.
+      readOnly('notes/mod');
+      readOnly('deps/mod');
+      write(checkout, '.gitignore', 'deps/\nnode_modules/\n');
+      readOnly('node_modules/mod');
+      expect(await reset({ clean: true, now: Date.UTC(2027, 0, day, 9) })).toMatchObject({ ok: true, stashed: true });
+      for (const rel of ['notes', 'deps', 'node_modules']) expect(existsSync(join(checkout, rel))).toBe(false);
+    }
+    expect(readdirSync(join(home, '.sideboard-left')).sort()).toEqual(['20270106090000', '20270107090000']);
+  });
+
   it('reads a missing index as nothing staged', async () => {
     const { checkout, reset } = repo();
     rmSync(join(checkout, '.git', 'index'));

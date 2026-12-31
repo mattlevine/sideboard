@@ -38,7 +38,7 @@ const fail = (step, r) => {
 };
 // The agent's own settings, excludes and replaced refs are not obeyed here.
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', XDG_CONFIG_HOME: '/dev/null', GIT_NO_REPLACE_OBJECTS: '1' };
-const git = (args, cwd = root) => cp.spawnSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'user.name=Sideboard', '-c', 'user.email=sideboard@localhost', ...args], { cwd, env, encoding: 'utf8', maxBuffer: 134217728 });
+const git = (args, cwd = root, more = {}) => cp.spawnSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'user.name=Sideboard', '-c', 'user.email=sideboard@localhost', ...args], { cwd, env: { ...env, ...more }, encoding: 'utf8', maxBuffer: 134217728 });
 const ok = (args) => git(args).status === 0;
 const need = (step, args, cwd) => { const r = git(args, cwd); if (r.status !== 0) fail(step, r); return r.stdout.trim(); };
 const list = (args) => { const r = git(args); return r.status === 0 ? r.stdout.split('\0').filter(Boolean) : []; };
@@ -64,7 +64,19 @@ const moveAside = (rel) => {
   moved++;
 };
 
+// A folder without write permission cannot be emptied or moved: its owner's is given back. No link is followed.
+const unlock = (dir) => {
+  const stat = at(dir);
+  if (!stat?.isDirectory()) return;
+  if ((stat.mode & 0o700) !== 0o700) try { fs.chmodSync(dir, (stat.mode & 0o7777) | 0o700); } catch { return; }
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch {}
+  for (const entry of entries) if (entry.isDirectory()) unlock(path.join(dir, entry.name));
+};
+
 if (!at(root)) done({ ok: false, error: 'this workspace has no checkout' });
+unlock(root);
+unlock(leftRoot);
 const dot = path.join(root, '.git'), old = path.join(root, '.git-before-run'), next = path.join(root, '.git-next');
 // A rebuild the machine stopped in: with no new one yet the old one is still the real one; else it is kept.
 if (!at(dot) && at(old)) fs.renameSync(old, dot);
@@ -88,21 +100,28 @@ const minimal = (gitDir) => {
 const SHA = /^[0-9a-f]{40,64}$/;
 const readLine = (file) => { try { return fs.readFileSync(file, 'utf8').trim(); } catch { return ''; } };
 const names = (dir) => { try { return fs.readdirSync(dir); } catch { return []; } };
-// A submodule's own repository goes with .git: whether one holds a commit no remote of it has.
-const unpushed = (dir) => names(dir).some((name) => {
-  const sub = path.join(dir, name);
-  if (!at(sub)?.isDirectory()) return false;
+// A submodule's own repository goes with .git: whether one holds a commit no remote of it has. Every one
+// is looked at, so none keeps settings that git would obey here.
+const unpushed = (dir) => at(dir)?.isSymbolicLink() || names(dir).map((name) => {
+  const sub = path.join(dir, name), stat = at(sub);
+  // A link, or a commondir file, has git read somewhere else: not followed, and the old .git is kept.
+  if (stat?.isSymbolicLink()) return true;
+  if (!stat?.isDirectory()) return false;
   if (!at(path.join(sub, 'HEAD'))) return unpushed(sub);
+  const elsewhere = Boolean(at(path.join(sub, 'commondir')));
+  rm(path.join(sub, 'commondir'));
   minimal(sub);
   // Its branches, checkout and stash. One pinned at a release tag is not work done here.
   const r = git(['--git-dir=' + sub, 'rev-list', '-n1', '--branches', 'HEAD', '--glob=refs/stas[h]', '--not', '--remotes', '--tags'], path.dirname(root));
-  return r.status !== 0 || Boolean(r.stdout.trim()) || unpushed(path.join(sub, 'modules'));
-});
+  const inner = unpushed(path.join(sub, 'modules'));
+  return elsewhere || inner || r.status !== 0 || Boolean(r.stdout.trim());
+}).some(Boolean);
 let head = '', staged = '', stashes = [], others = [], lost = false;
 // Submodule folders with nothing uncommitted in them: they are fetched again, not kept.
 const unchanged = new Set();
 if (had) {
   // Only what is written here is read from the old one while it is fetched from.
+  rm(path.join(dot, 'commondir'));
   minimal(dot);
   // A shallow mark would leave commits behind without saying so.
   for (const rel of ['objects/info/alternates', 'info/grafts', 'shallow']) rm(path.join(dot, rel));
@@ -126,18 +145,30 @@ if (had) {
     init();
     for (const spec of [...listed.filter(([, ref]) => ref !== 'refs/stash').map(([, ref]) => '+' + ref + ':' + ref), ...want]) fetchOld([spec]);
   }
+  const inModules = unpushed(path.join(dot, 'modules'));
   // Anything not carried over, a ref that could not be read included: the old one is then kept whole.
   const carried = [...listed.map(([sha]) => sha), ...want].every((sha) => nextGit(['cat-file', '-e', sha]).status === 0);
-  lost = refs.status !== 0 || Boolean(refs.stderr.trim()) || !carried || unpushed(path.join(dot, 'modules'));
-  const links = (args) => { const r = git([...args, 'ls-files', '-s', '-z'], path.dirname(root)); return r.status === 0 ? r.stdout.split('\0').filter((l) => l.startsWith('160000 ')).map((l) => l.slice(l.indexOf('\t') + 1)) : null; };
-  for (const rel of links(['--git-dir=' + dot]) || []) {
+  lost = refs.status !== 0 || Boolean(refs.stderr.trim()) || !carried || inModules;
+  // A submodule's folder is compared by a repository made here, which borrows the old one's objects and
+  // reads its index for what is staged: no setting of the old one's is obeyed.
+  const look = path.join(dot, 'sideboard-look');
+  // The commit and path of each submodule, as ls-files or ls-tree lists them.
+  const links = (text) => text.split('\0').map((l) => /^160000 (?:commit )?([0-9a-f]+)[^\t]*\t([\s\S]*)$/.exec(l)).filter(Boolean).map((m) => [m[1], m[2]]);
+  for (const [sha, rel] of links(oldGit(['ls-files', '-s', '-z']).stdout || '')) {
     const folder = path.join(root, rel), pointer = readLine(path.join(folder, '.git'));
     const own = pointer.startsWith('gitdir: ') ? path.resolve(folder, pointer.slice(8)) : '';
+    if (!own.startsWith(path.join(dot, 'modules') + path.sep)) continue;
+    rm(look);
+    git(['init', '-q', '--bare', '--template=', look], path.dirname(root));
+    const see = (args, more) => git(['--git-dir=' + look, '--work-tree=' + folder, ...args], folder, { GIT_ALTERNATE_OBJECT_DIRECTORIES: path.join(own, 'objects'), ...more });
+    const tree = see(['ls-tree', '-r', '-z', sha]);
     // One with submodules of its own is kept: what is in those is not looked at.
-    if (!own.startsWith(path.join(dot, 'modules') + path.sep) || links(['--git-dir=' + own])?.length !== 0) continue;
-    const r = git(['--git-dir=' + own, '--work-tree=' + folder, 'status', '--porcelain', '--untracked-files=all'], folder);
-    if (r.status === 0 && !r.stdout.trim()) unchanged.add(rel);
+    if (tree.status !== 0 || links(tree.stdout).length) continue;
+    if (see(['update-ref', '--no-deref', 'HEAD', sha]).status !== 0 || see(['read-tree', sha]).status !== 0) continue;
+    const r = see(['status', '--porcelain', '--untracked-files=all']);
+    if (r.status === 0 && !r.stdout.trim() && see(['diff-index', '--cached', '--quiet', sha], { GIT_INDEX_FILE: path.join(own, 'index') }).status === 0) unchanged.add(rel);
   }
+  rm(look);
 }
 const branchRef = head.startsWith('ref: refs/heads/') ? head.slice(5) : '';
 if (branchRef) nextGit(['symbolic-ref', 'HEAD', branchRef]);

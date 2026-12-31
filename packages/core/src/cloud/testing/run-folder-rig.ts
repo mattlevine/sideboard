@@ -3,11 +3,12 @@
  * temporary folder, a bind mount as a link, one user for all. The real mounts,
  * users and tracer are checked in cloud/e2e/run-folder-e2e.test.ts.
  */
-import { mkdirSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RunUses } from '../automation/run-uses.js';
 import type { AutomationFile } from '../automation/types.js';
-import type { RunSys } from '../workspace/run-folder-sys.js';
+import { removalArgv, type RunSys } from '../workspace/run-folder-sys.js';
 import type { RunBundle } from '../workspace/run-folder-wire.js';
 
 export const RIG_HOME = '/Users/alex';
@@ -41,7 +42,15 @@ export function rigSys(root: string): RunSys & { owners: Map<string, number> } {
     mounts: () => [...mounted],
     chown: (path, uid) => void owners.set(path, uid),
     endProcesses: () => {},
-    removeAs: (_user, path) => rmSync(path, { recursive: true, force: true }),
+    removeAs: (_user, path) => {
+      for (const [bin, ...args] of removalArgv(path)) {
+        try {
+          execFileSync(bin!, args, { stdio: 'pipe' });
+        } catch {
+          // As the real one: what cannot be changed or removed is left.
+        }
+      }
+    },
     trust: () => {},
     checkTrace: () => {},
     tracer: () => [],
