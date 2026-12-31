@@ -11,7 +11,7 @@ export const languageOf = (path: string): SourceLanguage | null =>
   /\.pyw?$/i.test(path) ? 'py' : /\.(c|m)?(j|t)sx?$/i.test(path) ? 'js' : null;
 
 /** A piece of a string: text as written, or a value put into it (`name` null: not a plain name). */
-export type StringPiece = { text: string } | { name: string | null };
+export type StringPiece = { text: string } | { name: string | null; expr?: string };
 
 export interface Token {
   kind: 'str' | 'name' | 'num' | 'punct' | 'nl';
@@ -64,6 +64,13 @@ function escapeAt(src: string, at: number, lang: SourceLanguage): { text: string
 /** The name a `{…}` or `${…}` puts in, when it is a plain one with nothing done to it. */
 const plainName = (expr: string): string | null => (/^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(expr.trim()) ? expr.trim() : null);
 
+/** `a.b`, `a['b']` or `a[0]`: one step into a named thing, which may still be told. */
+const MEMBER = /^([A-Za-z_$][\w$]*)\s*(?:\.\s*([A-Za-z_$][\w$]*)|\[\s*(['"])([\w $.-]*)\3\s*\]|\[\s*(\d+)\s*\])$/;
+export const memberOf = (expr: string): { name: string; key: string } | null => {
+  const m = MEMBER.exec(expr.trim());
+  return m ? { name: m[1]!, key: m[2] ?? m[4] ?? m[5]! } : null;
+};
+
 /** Where the bracket opened before `at` closes, skipping quoted text. */
 function closingBrace(src: string, at: number): number {
   let depth = 1;
@@ -106,7 +113,8 @@ function readString(src: string, at: number, quote: string, prefix: string, lang
       const end = closingBrace(src, start);
       if (end < 0) return { pieces: [{ name: null }], next: src.length };
       flush();
-      pieces.push({ name: plainName(src.slice(start, end)) });
+      const expr = src.slice(start, end);
+      pieces.push({ name: plainName(expr), expr });
       i = end + 1;
     } else if (formatted && (c === '{' || c === '}') && src[i + 1] === c) {
       text += c;

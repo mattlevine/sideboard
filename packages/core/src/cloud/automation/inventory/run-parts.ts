@@ -4,18 +4,22 @@
  * command it always runs. Each with its reason, and what cannot follow.
  */
 import { posix } from 'node:path';
-import { isCloudHarnessId } from '../../harnesses.js';
 import type { ScheduledTask } from '../../../store/schedule-types.js';
 import { CLOUD_KEY_FOR, CLOUD_TIMEOUT_MAX_MINUTES, checkLimits } from '../grant.js';
 import { runHostProblem } from '../run-uses-spec.js';
 import { RUN_HOSTS_MAX, RUN_MCP_MAX, RUN_PROJECT_KEYS_MAX, RUN_TOOLS_MAX, type RunCommand, type RunPostTarget, type RunUses } from '../run-uses.js';
 import type { AutomationLimits } from '../types.js';
+import { connectionServiceOf } from '../../workspace/wire.js';
+import type { InventoryAnswers, InventoryAsk } from './asks.js';
 import { scriptOf, type Followed } from './follow-files.js';
 import type { InventoryDeps } from './inventory-deps.js';
 import type { PastRuns } from './past-runs.js';
+import { postTarget } from './post-target.js';
+import { argumentsHoldKey } from './secret-content.js';
 import { hostsIn } from './source-facts.js';
 import { SUPABASE_REF, type QueryRead } from './source-queries.js';
 import type { SourceFile } from './source-model.js';
+import { linkedVercel, VERCEL_IDS } from './vercel-ids.js';
 
 export interface PartsInput {
   task: ScheduledTask;
@@ -26,6 +30,7 @@ export interface PartsInput {
   queries: QueryRead;
   repoPath: string | null;
   deps: InventoryDeps;
+  answers: InventoryAnswers;
 }
 
 export interface Parts {
@@ -39,6 +44,7 @@ export interface Parts {
   reasons: { item: string; why: string }[];
   cannotFollow: string[];
   blockers: string[];
+  asks: InventoryAsk[];
 }
 
 /** Programs every machine has, or that are part of the shell. */
@@ -61,14 +67,14 @@ const MAC_ONLY: Record<string, string> = {
   mdfind: 'Spotlight search (mdfind)',
 };
 const SIGNED_IN = new Set(['gh', 'gcloud', 'aws', 'fly', 'flyctl', 'kubectl', 'az', 'doctl', 'heroku', 'netlify', 'stripe']);
-export const VERCEL_IDS = /\b(team_[A-Za-z0-9]{8,64}|prj_[A-Za-z0-9]{8,64})\b/g;
 const PLAIN_ENV = new Set(['HOME', 'PATH', 'USER', 'PWD', 'SHELL', 'TMPDIR', 'LANG', 'TERM', 'CI', 'TZ', 'HOSTNAME', 'LOGNAME']);
 
 const unique = <T>(list: T[]) => [...new Set(list)];
 const interpreter = (program: string) => posix.basename(program).replace(/^python[\d.]*$/, 'python3');
 
 export async function runParts(input: PartsInput): Promise<Parts> {
-  const { task, past, followed, sources, queries, repoPath, deps } = input;
+  const { task, past, followed, sources, queries, repoPath, deps, answers } = input;
+  const asks: InventoryAsk[] = [];
   const reasons: Parts['reasons'] = [];
   const cannot = new Set<string>();
   const blockers: string[] = [];
@@ -111,9 +117,11 @@ export async function runParts(input: PartsInput): Promise<Parts> {
 
   // Connections.
   const env = unique([...followed.facts.env, ...followed.shell.env]).filter((name) => /^[A-Z_][A-Za-z0-9_]*$/.test(name));
+  // Every name the host takes as the vendor's API, so none is listed as an ordinary site.
+  const calls = (service: 'vercel' | 'supabase') => named.some((h) => connectionServiceOf(h) === service);
   const needs = {
-    supabase: env.includes(CLOUD_KEY_FOR.supabase) || queries.sends || used.has('supabase') || named.some((h) => h === 'api.supabase.com' || h.endsWith('.supabase.co')),
-    vercel: env.includes(CLOUD_KEY_FOR.vercel) || used.has('vercel') || named.includes('api.vercel.com'),
+    supabase: env.includes(CLOUD_KEY_FOR.supabase) || queries.sends || used.has('supabase') || calls('supabase') || named.some((h) => h.endsWith('.supabase.co')),
+    vercel: env.includes(CLOUD_KEY_FOR.vercel) || used.has('vercel') || calls('vercel'),
   };
   const connected = deps.connected();
   const commandText = [...past.commands.filter((c) => c.turn < past.runTurns), ...followed.shell.commands].flatMap((c) => c.argv);
@@ -125,7 +133,10 @@ export async function runParts(input: PartsInput): Promise<Parts> {
       const value = /^--project-ref=(.+)$/.exec(w)?.[1] ?? (commandText[i - 1] === '--project-ref' ? w : null);
       return value && SUPABASE_REF.test(value) ? [value] : [];
     });
-    const projects = unique([...queries.projects, ...flagged]).sort();
+    const read = unique([...queries.projects, ...flagged]);
+    const picked = answers.supabaseProject && SUPABASE_REF.test(answers.supabaseProject) ? answers.supabaseProject : null;
+    const projects = unique([...read, ...(picked ? [picked] : [])]).sort();
+    if (!picked && (!projects.length || queries.needProject)) asks.push({ kind: 'supabase-project', why: 'Its code does not name the project a query goes to' });
     if (!projects.length) blockers.push('It uses Supabase, and no project could be read from its files');
     else if (projects.length > 10) blockers.push('It names more than 10 Supabase projects');
     else limits.supabase = { projects, settingFields: [], maxWindowMinutes: interval };
@@ -135,12 +146,26 @@ export async function runParts(input: PartsInput): Promise<Parts> {
   if (needs.vercel) {
     const text = [...sources.flatMap((f) => f.tokens.map((t) => t.text)), ...commandText, task.prompt].join('\n');
     const ids = unique([...text.matchAll(VERCEL_IDS)].map((m) => m[1]!));
-    const teamId = ids.find((id) => id.startsWith('team_'));
-    const projects = ids.filter((id) => id.startsWith('prj_')).sort();
-    if (!teamId || !projects.length) blockers.push('It uses Vercel, and its team and project ids could not be read from its files');
-    else limits.vercel = { teamId, projects: projects.slice(0, 50), maxWindowMinutes: interval };
+    // What the CLI would use where it runs: the link of the job's folders.
+    const link = linkedVercel([...followed.jobDirs, followed.cwd, ...followed.shell.commands.map((c) => c.cwd), ...(repoPath ? [repoPath] : [])], deps);
+    const picked = answers.vercel;
+    const spelled = ids.filter((id) => id.startsWith('prj_'));
+    const teamId = picked?.teamId ?? ids.find((id) => id.startsWith('team_')) ?? link.teamId;
+    const projects = unique(picked ? picked.projects : spelled.length ? spelled : link.projects).sort();
+    const fromLink = !picked && ((!spelled.length && link.projects.length > 0) || (teamId !== null && teamId === link.teamId));
+    if (!teamId || !projects.length) {
+      blockers.push('It uses Vercel: choose its team and projects');
+      const printed = [...past.printed];
+      asks.push({
+        kind: 'vercel',
+        why: 'No team and project id is in its files, commands or a .vercel link',
+        teamId: teamId ?? printed.find((id) => id.startsWith('team_')) ?? null,
+        projects: unique([...projects, ...printed.filter((id) => id.startsWith('prj_'))]).sort().slice(0, 50),
+      });
+    } else limits.vercel = { teamId, projects: projects.slice(0, 50), maxWindowMinutes: interval };
     if (!connected.vercel) blockers.push('Connect Vercel in Settings → Connectors');
-    because('vercel', env.includes(CLOUD_KEY_FOR.vercel) ? 'The code reads its token' : 'The job calls Vercel');
+    const how = env.includes(CLOUD_KEY_FOR.vercel) ? 'The code reads its token' : 'The job calls Vercel';
+    because('vercel', fromLink ? `${how}; ids from ${link.from.join(', ')}` : how);
   }
   let checked: AutomationLimits | null = null;
   if (limits.supabase || limits.vercel) {
@@ -206,12 +231,27 @@ export async function runParts(input: PartsInput): Promise<Parts> {
   let network: RunUses['network'];
   if (web && !readsData) network = { mode: 'open' };
   else {
-    const hosts = named.filter((h) => runHostProblem(h) === null).sort();
+    const hosts = named.filter((h) => runHostProblem(h) === null && !connectionServiceOf(h)).sort();
     if (hosts.length > RUN_HOSTS_MAX) blockers.push(`It names more than ${RUN_HOSTS_MAX} sites`);
     network = { mode: 'sealed', hosts: hosts.slice(0, RUN_HOSTS_MAX) };
     for (const host of network.hosts) because(host, 'An address in the job or its code');
     if (web) cannot.add('Web search and web pages are off in the cloud, because this run reads your data');
   }
+
+  const posted = postTarget({
+    task,
+    past,
+    code: `${followed.seenText}\n${commandText.join(' ')}`,
+    chat: deps.chat,
+    picked: answers.postChatId,
+  });
+  for (const note of posted.cannot) cannot.add(note);
+  blockers.push(...posted.blockers);
+  if (posted.ask) asks.push(posted.ask);
+  if (posted.postsTo) because(posted.postsTo.chatId, posted.why);
+  const fixed = fixedCommand(input);
+  const holdsKey = fixed !== null && argumentsHoldKey(fixed.command.split(' '), deps.knownKeys());
+  if (holdsKey) cannot.add('Its command carries what may be a key, so no command is fixed for it');
 
   return {
     limits: checked,
@@ -219,11 +259,12 @@ export async function runParts(input: PartsInput): Promise<Parts> {
     mcp: mcp.slice(0, RUN_MCP_MAX),
     tools: tools.slice(0, RUN_TOOLS_MAX).sort(),
     network,
-    command: fixedCommand(input),
-    postsTo: postTarget(input, because, cannot),
+    command: holdsKey ? null : fixed,
+    postsTo: posted.postsTo,
     reasons,
     cannotFollow: [...cannot],
     blockers,
+    asks,
   };
 }
 
@@ -236,22 +277,4 @@ function fixedCommand({ past, followed, deps }: PartsInput): RunCommand | null {
   const script = scriptOf(first[0]!, deps.home);
   if (same.size !== 1 || !script || !followed.runs.has(script) || argv.some((w) => !/^[\w@%+=:,./-]+$/.test(w))) return null;
   return { command: argv.join(' '), cwd, timeoutMinutes: CLOUD_TIMEOUT_MAX_MINUTES };
-}
-
-function postTarget({ task, past, deps }: PartsInput, because: (item: string, why: string) => void, cannot: Set<string>): RunPostTarget | null {
-  const inPrompt = [...task.prompt.matchAll(/sideboard:\/\/chat\/([\w-]+)/g)].map((m) => m[1]!);
-  const counted = new Map<string, number>();
-  for (const ref of [...inPrompt, ...[...past.posts].flatMap(([to, texts]) => texts.map(() => to))]) {
-    const chat = deps.chat(ref);
-    if (chat && chat.id !== task.threadId) counted.set(chat.id, (counted.get(chat.id) ?? 0) + 1);
-  }
-  const [first, ...others] = [...counted].sort((a, b) => b[1] - a[1]).map(([id]) => deps.chat(id)!);
-  for (const chat of others) cannot.add(`It also posts to “${chat.title}”, and a run posts to one chat only`);
-  if (!first) return null;
-  if (!isCloudHarnessId(first.agent)) {
-    cannot.add(`It posts to “${first.title}”, whose agent your cloud does not run`);
-    return null;
-  }
-  because(first.id, 'Runs post to this chat');
-  return { chatId: first.id, title: (first.title || 'Chat').slice(0, 200), agent: first.agent, model: first.model || null };
 }

@@ -3,8 +3,11 @@
  * environment names, sites and programs they use. Read from the text alone.
  */
 import { posix } from 'node:path';
-import { followHelpers, paramIndex, type Helper } from './source-helpers.js';
+import { PLAIN, type Frame } from './source-frames.js';
+import { waysIn, type Ways } from './source-helpers.js';
+import { linkSources, searchedDirs } from './source-link.js';
 import type { Call, SourceFile, Span } from './source-model.js';
+import { spawnLines } from './source-spawns.js';
 import { shellCommands } from './shell-words.js';
 
 export interface PathRef {
@@ -20,8 +23,19 @@ export interface PathRef {
   opened: boolean;
 }
 
+/** A program the code starts: one command line per way it is reached. */
+export interface Spawn {
+  from: string;
+  line: number;
+  /** As a shell would be given it; a word that cannot be told is `"$UNKNOWN"`. */
+  command: string;
+  /** Where it is started, when the code says; null when it says and it cannot be told. */
+  cwd: string | null;
+}
+
 export interface SourceFacts {
   paths: PathRef[];
+  spawns: Spawn[];
   env: string[];
   hosts: string[];
   programs: string[];
@@ -37,11 +51,12 @@ const READERS = new Set(['readFileSync', 'readFile', 'createReadStream', 'exists
 /** Calls that take whatever a folder or pattern holds, which is never listed. */
 const LISTINGS = new Set(['glob', 'rglob', 'iglob', 'iterdir', 'listdir', 'scandir', 'walk', 'readdir', 'readdirSync', 'globSync']);
 const OPEN_MODULES = new Set(['io', 'codecs', 'gzip', 'bz2', 'lzma']);
-const SPAWNS = new Set(['subprocess.run', 'subprocess.Popen', 'subprocess.check_output', 'subprocess.check_call', 'subprocess.call', 'os.system', 'shutil.which', 'execFileSync', 'execFile', 'spawn', 'spawnSync', 'execSync']);
 
 const where = (file: SourceFile, line: number) => `${posix.basename(file.path)} line ${line}`;
 const last = (callee: string) => callee.slice(callee.lastIndexOf('.') + 1);
 const bare = (callee: string) => callee.replace(/^(fs\.promises\.|fs\.|child_process\.|fsp\.)/, '');
+/** Whether token `at` is reached only by running its file directly, which the job does not. */
+export const onlyDirect = (runs: ReadonlySet<string>) => (file: SourceFile, at: number) => file.lang === 'py' && !runs.has(file.path) && file.inMain(at);
 
 /** Whether a text is worth looking for on disk. */
 function looksLikePath(value: string): boolean {
@@ -186,37 +201,46 @@ function modeOf(file: SourceFile, call: Call, place: number): string | null {
   return file.text(arg);
 }
 
-export function readSources(files: readonly SourceFile[]): SourceFacts {
-  const facts: SourceFacts = { paths: [], env: [], hosts: [], programs: [], unread: [] };
-  const writers: Helper[] = [];
-  const readers: Helper[] = [];
-  const searched: string[] = [];
-  for (const file of files) {
-    for (const call of file.calls) {
-      if (!/^sys\.path\.(insert|append)$/.test(call.callee)) continue;
-      const arg = call.args[call.callee.endsWith('insert') ? 1 : 0];
-      const dir = arg ? file.text(arg) : null;
-      if (dir === null) facts.unread.push(`${where(file, call.line)} adds a folder to Python’s path that is worked out while it runs`);
-      else searched.push(posix.resolve(file.where.cwd, dir));
+/** `runs`: the files the job starts itself, whose own `__main__` happens. */
+export function readSources(files: readonly SourceFile[], runs?: ReadonlySet<string>): SourceFacts {
+  const facts: SourceFacts = { paths: [], spawns: [], env: [], hosts: [], programs: [], unread: [] };
+  linkSources(files);
+  const searched = searchedDirs(files, (file, line) => facts.unread.push(`${where(file, line)} adds a folder to Python’s path that is worked out while it runs`));
+  const never = runs ? onlyDirect(runs) : () => false;
+  const ways = waysIn(files, never);
+
+  /** `value` under every way the call is reached; `unread` where one cannot be told. */
+  const each = (file: SourceFile, at: number, line: number, value: (frame: Frame) => string | null, found: (value: string, line: number) => void, unread: string) => {
+    const plain = value(PLAIN);
+    const whole = (told: string | null): told is string => Boolean(told) && !told!.includes('"$UNKNOWN"');
+    if (whole(plain)) return found(plain, line);
+    const reached: Ways | null = ways(file, at);
+    if (!reached) return plain ? found(plain, line) : void facts.unread.push(`${where(file, line)} ${unread}`);
+    for (const frame of reached.frames) {
+      const told = value(frame);
+      // What nothing calls is not said to be missing.
+      if (told && (whole(told) || !reached.dead)) found(told, frame.site && frame.site.file === file.path ? frame.site.line : line);
+      else if (!reached.dead) facts.unread.push(`${frame.site ? `${posix.basename(frame.site.file)} line ${frame.site.line}` : where(file, line)} ${unread}`);
     }
-  }
+  };
 
   const opened = (file: SourceFile, span: Span | null | undefined, line: number, write: boolean) => {
     if (!span) return;
-    const outer = paramIndex(file, span);
-    if (outer) {
-      (write ? writers : readers).push({ file, fn: outer.fn, param: outer.index });
-      return;
-    }
-    const value = file.text(span);
-    if (value !== null && value) facts.paths.push(ref(file, value, line, { write, opened: true }));
-    else facts.unread.push(`${where(file, line)} ${write ? 'writes' : 'opens'} a file whose name is worked out while it runs`);
+    each(
+      file,
+      span.from,
+      line,
+      (frame) => file.text(span, frame) || null,
+      (value, at) => facts.paths.push(ref(file, value, at, { write, opened: true })),
+      `${write ? 'writes' : 'opens'} a file whose name is worked out while it runs`,
+    );
   };
 
   for (const file of files) {
     facts.paths.push(...spelledPaths(file), ...(file.lang === 'py' ? pythonImports(file, searched) : scriptImports(file)));
     facts.env.push(...envNames(file));
     facts.hosts.push(...hostsIn(file));
+    const spawns = spawnLines(file);
     for (const call of file.calls) {
       const name = bare(call.callee);
       const method = last(call.callee);
@@ -231,36 +255,28 @@ export function readSources(files: readonly SourceFile[]): SourceFacts {
       else if (MOVERS.has(call.callee) || MOVERS.has(name)) opened(file, call.args[1], call.line, true);
       else if (READERS.has(name)) opened(file, call.args[0], call.line, false);
       else if (name === 'sqlite3.connect') opened(file, call.args[0], call.line, true);
-      if (SPAWNS.has(name)) spawned(file, call, facts);
+      const spawn = spawns(call);
+      if (spawn && !never(file, call.at)) {
+        if (spawn.program) each(file, call.at, call.line, spawn.command, (program) => facts.programs.push(program), 'looks for a program chosen while it runs');
+        else {
+          each(
+            file,
+            call.at,
+            call.line,
+            spawn.command,
+            (command) => facts.spawns.push({ from: file.path, line: call.line, command, cwd: spawn.cwd }),
+            'runs a command built while it runs',
+          );
+        }
+      }
       if (LISTINGS.has(method)) facts.unread.push(`${where(file, call.line)} reads whatever a folder holds`);
     }
   }
 
-  const visit = (write: boolean) => (site: { file: SourceFile; call: Call }, value: Span | null) => opened(site.file, value, site.call.line, write);
-  // A helper found while following one is followed in the next round.
-  for (let round = 0; round < 4 && (writers.length || readers.length); round += 1) {
-    followHelpers(files, writers.splice(0), visit(true), () => ({}));
-    followHelpers(files, readers.splice(0), visit(false), () => ({}));
-  }
   facts.env = [...new Set(facts.env)];
   facts.hosts = [...new Set(facts.hosts)];
-  facts.programs = [...new Set(facts.programs)];
+  facts.programs = [...new Set([...facts.programs, ...facts.spawns.flatMap((s) => shellCommands(s.command, { home: files[0]!.where.home, cwd: s.cwd ?? files[0]!.where.cwd }).commands.map((c) => c.argv[0]!))])];
+  facts.spawns = [...new Map(facts.spawns.map((s) => [`${s.from}\n${s.cwd}\n${s.command}`, s])).values()];
   facts.unread = [...new Set(facts.unread)];
   return facts;
-}
-
-function spawned(file: SourceFile, call: Call, facts: SourceFacts): void {
-  const arg = call.args.find((a) => !a.keyword);
-  if (!arg) return;
-  const first = file.firstItem(arg);
-  if (first) {
-    const program = file.text(first);
-    if (program !== null) facts.programs.push(program);
-    else if (file.tokens[first.from]!.text === 'sys') facts.programs.push('python3');
-    else facts.unread.push(`${where(file, call.line)} runs a program chosen while it runs`);
-    return;
-  }
-  const line = file.text(arg);
-  if (line === null) facts.unread.push(`${where(file, call.line)} runs a command built while it runs`);
-  else facts.programs.push(...shellCommands(line, file.where).commands.map((c) => c.argv[0]!));
 }

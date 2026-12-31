@@ -4,8 +4,8 @@
  * only that; file-gate.ts decides what may be listed.
  *
  * Folders beside the job's own can hold private material. So a file outside the
- * job folder is followed only to the code it loads: what else it names is
- * reported, not collected.
+ * job's own folder is taken only when the job uses it: a past run did, or its
+ * code opens, loads or starts it. What is merely named there is reported.
  */
 import { posix } from 'node:path';
 import { SOURCE_BYTES_MAX } from '../grant.js';
@@ -13,13 +13,14 @@ import { namedFileStamp, namedPathProblem, readNamedFile, stateNameProblem } fro
 import { secretPathProblem } from '../secret-paths.js';
 import { isFileThere, type Candidate } from './file-gate.js';
 import type { PastCommand, PastRuns } from './past-runs.js';
+import { promptNames } from './prompt-names.js';
 import { shellCommands, type ShellRead } from './shell-words.js';
 import { languageOf } from './source-lex.js';
-import { readSources, type PathRef, type SourceFacts } from './source-facts.js';
+import { readSources, type PathRef, type SourceFacts, type Spawn } from './source-facts.js';
 import { SourceFile, type Where } from './source-model.js';
 
 const FOLLOW_MAX = 60;
-const INTERPRETERS = /^(python[\d.]*|node|bash|sh|zsh|tsx|ts-node|deno|bun|ruby|perl)$/;
+const INTERPRETERS = /^(python[\d.]*|node|bash|sh|zsh|tsx|ts-node|deno|bun|ruby|perl|source|\.)$/;
 /** Programs that start another, named later in the line. */
 const LAUNCHERS = /^(uv|uvx|poetry|pipenv|pdm|rye|npx|pnpm|npm|yarn|bunx|direnv|doppler|op|caffeinate|flock|stdbuf|setsid|xargs)$/;
 /** Larger code is not read: it is not a job's own script. */
@@ -28,26 +29,28 @@ const SHELL = /\.(sh|bash|zsh)$/i;
 const CODE = /\.(py|pyw|[cm]?[jt]sx?|sh|bash|zsh|rb|pl)$/i;
 
 export interface Found extends Candidate {
-  /** Named by the prompt or by followed code, so a proposal cannot leave it out. */
+  /** Named to be run, or opened or loaded by followed code, so a proposal cannot leave it out. */
   coded: boolean;
 }
 
 export interface Followed {
   /** Where the job runs; null when it could not be told, or is the home folder. */
   folder: string | null;
-  /** The folders of the job's own scripts: what may be named there is its own. */
+  /** The job's own folder, where its main script is: what is named there is its own. */
   jobDirs: string[];
   cwd: string;
   candidates: Map<string, Found>;
   /** The Python and JavaScript files followed. */
   sources: SourceFile[];
   facts: SourceFacts;
-  shell: ShellRead & { env: string[] };
+  shell: Pick<ShellRead, 'commands' | 'partial'> & { env: string[] };
   /** Files the job starts itself. */
   runs: Set<string>;
   /** Path → what was seen there, to tell when it changes. */
   stamps: Record<string, string | null>;
   notes: string[];
+  /** Why it cannot be switched on: something it starts could not be told. */
+  blockers: string[];
   /** Everything read, for checking a name a proposal adds. */
   seenText: string;
 }
@@ -81,16 +84,6 @@ export function scriptOf(command: Pick<PastCommand, 'argv' | 'cwd'>, home: strin
   return program.includes('/') ? full(program) : null;
 }
 
-/** Command lines written in the prompt, and every word of it spelled like a file. */
-function promptNames(prompt: string): { lines: string[]; words: string[] } {
-  const lines = [...prompt.matchAll(/```[\w-]*\n([\s\S]*?)```|`([^`\n]+)`/g)].flatMap((m) => (m[1] ?? m[2] ?? '').split('\n'));
-  const words = [...prompt.matchAll(/(?:~\/|\/|\.\.?\/)?[\w@.+-]+(?:\/[\w@.+-]+)*/g)]
-    .filter((m) => prompt.slice(m.index - 3, m.index) !== '://' && prompt[m.index - 1] !== '/')
-    .map((m) => m[0].replace(/[.]+$/, ''))
-    .filter((w) => /[\w-]\.[A-Za-z0-9]{1,8}$/.test(w) || /^(~|\.\.?)?\/.+\/./.test(w));
-  return { lines: lines.filter((l) => l.trim()), words };
-}
-
 /** The most common of these, the first on a tie. */
 function commonest(values: string[]): string | null {
   const counts = new Map<string, number>();
@@ -103,27 +96,45 @@ export function followFiles(input: FollowInput): Followed {
   const privateDir = (path: string) => input.privateDirs.some((d) => path === d || under(d, path));
   const chatCwd = past.cwds[0] ?? null;
   const usableFolder = (dir: string) => under(home, dir) && !privateDir(dir) && !namedPathProblem(`${dir}/x`, home);
+  const atHome = (w: string) => (w.startsWith('~/') ? posix.join(home, w.slice(2)) : w);
 
   // The job folder: where its program is, or where it changes to before running.
   const starts = past.firstCommands.filter((c) => c.turn < past.runTurns);
   const prompted = promptNames(input.prompt);
   const promptShell = prompted.lines.map((line) => shellCommands(line, { home, cwd: chatCwd ?? projectPath ?? home }));
-  const folders = (starts.length ? starts : promptShell.flatMap((s) => s.commands).map((c) => ({ ...c, turn: 0 }))).flatMap((c) => {
+  const promptCommands = promptShell.flatMap((s) => s.commands).map((c) => ({ ...c, turn: 0 }));
+  const folders = (starts.length ? starts : promptCommands).flatMap((c) => {
     if (chatCwd && c.cwd !== chatCwd) return [c.cwd];
     const script = scriptOf(c, home);
     return script && isFileThere(script) ? [posix.dirname(script)] : [];
   });
-  const named = prompted.words.map((w) => (w.startsWith('~/') ? posix.join(home, w.slice(2)) : w)).filter((w) => w.startsWith('/') && CODE.test(w) && isFileThere(w));
+  const named = prompted.words.filter((w) => !w.negated).map((w) => atHome(w.word)).filter((w) => w.startsWith('/') && CODE.test(w) && isFileThere(w));
   const chosen = commonest(folders.filter(usableFolder)) ?? commonest(named.map((p) => posix.dirname(p)).filter(usableFolder));
   const folder = projectPath ? null : chosen;
   const cwd = projectPath ?? folder ?? (chatCwd && under(home, chatCwd) ? chatCwd : home);
   const where: Where = { home, cwd };
 
+  // The job's own folder: where the script its runs start first is. Not one a later step is in.
+  const mains: string[] = [];
+  for (let turn = 0; turn < past.runTurns; turn += 1) {
+    const first = past.commands.filter((c) => c.turn === turn).map((c) => scriptOf(c, home)).find((s) => s !== null && isFileThere(s));
+    if (first) mains.push(posix.dirname(first));
+  }
+  const fromPromptScripts = [...promptCommands.map((c) => scriptOf(c, home)), ...prompted.words.filter((w) => w.run && CODE.test(w.word)).map((w) => posix.resolve(cwd, atHome(w.word)))]
+    .filter((p): p is string => p !== null && isFileThere(p))
+    .map((p) => posix.dirname(p));
+  const ownDir = commonest(mains.filter(usableFolder)) ?? commonest(fromPromptScripts.filter(usableFolder));
+  const jobDirs = ownDir ? [ownDir] : [];
+  const own = (path: string) => jobDirs.some((dir) => under(dir, path)) || (projectPath !== null && under(projectPath, path));
+
   const candidates = new Map<string, Found>();
   const stamps: Record<string, string | null> = {};
   const notes = new Set<string>();
+  const blockers = new Set<string>();
   /** Why a named file was not taken; said only when nothing else took it. */
   const skipped = new Map<string, string>();
+  /** Files the prompt says to leave alone. */
+  const banned = new Set(prompted.words.filter((w) => w.negated).map((w) => posix.resolve(cwd, atHome(w.word))));
   const see = (path: string) => {
     if (under(home, path)) stamps[path] = namedFileStamp(path);
   };
@@ -150,6 +161,13 @@ export function followFiles(input: FollowInput): Followed {
   const follow = (path: string) => {
     if (isFileThere(path) && !queue.includes(path)) queue.push(path);
   };
+  /** A script the job starts: it is needed, read and run. */
+  const start = (script: string, why: string) => {
+    if (!under(home, script)) return;
+    add(script, { read: true, coded: true, needed: true }, why);
+    runs.add(script);
+    follow(script);
+  };
 
   // What the job starts: needed when most runs started it, or the prompt says to.
   const started = new Map<string, Set<number>>();
@@ -167,44 +185,34 @@ export function followFiles(input: FollowInput): Followed {
     if (inRuns) follow(script);
   }
 
-  const fromPrompt = (path: string, code: boolean) => {
-    if (!isFileThere(path)) return false;
-    if (!under(home, path)) return true;
-    add(path, { read: true, coded: true, needed: code }, 'Named in the prompt');
-    if (code) {
-      runs.add(path);
-      follow(path);
-    }
-    return true;
-  };
   for (const shell of promptShell) {
     for (const c of shell.commands) {
       const script = scriptOf(c, home);
-      if (script) fromPrompt(posix.resolve(cwd, posix.relative(c.cwd, script)), true);
+      const at = script && posix.resolve(cwd, posix.relative(c.cwd, script));
+      if (at && isFileThere(at)) start(at, 'Run by a command in the prompt');
     }
     for (const path of shell.writes) if (isFileThere(path)) add(path, { write: true, coded: true }, 'Written by a command in the prompt');
   }
   for (const word of prompted.words) {
-    const full = posix.resolve(cwd, word.startsWith('~/') ? posix.join(home, word.slice(2)) : word);
-    fromPrompt(full, CODE.test(word) && /\b(run|execute)\b/i.test(input.prompt));
+    const full = posix.resolve(cwd, atHome(word.word));
+    if (word.negated || !isFileThere(full) || !under(home, full)) continue;
+    if (word.run && CODE.test(word.word)) start(full, 'The prompt says to run it');
+    else add(full, { read: true }, 'Named in the prompt');
   }
 
   const total = past.runs;
   for (const [path, count] of past.reads) {
-    if (!under(home, path) || !isFileThere(path)) continue;
+    if (!under(home, path) || !isFileThere(path) || banned.has(path)) continue;
     add(path, { read: true }, `Read in ${count} of ${total} past runs`);
   }
   for (const path of past.writes) {
     // Code edited once in a chat is not something the job writes.
-    if (!under(home, path) || !isFileThere(path) || stateNameProblem(path)) continue;
+    if (!under(home, path) || !isFileThere(path) || stateNameProblem(path) || banned.has(path)) continue;
     add(path, { write: true }, 'Written in a past run');
   }
 
-  // Where its scripts are, not where it changes to: `cd ~/dev && python3 job/check.py` does not make `~/dev` its own.
-  const jobDirs = [...new Set([...runs].map((script) => posix.dirname(script)).filter(usableFolder))];
-  const own = (path: string) => jobDirs.some((dir) => under(dir, path)) || (projectPath !== null && under(projectPath, path));
   const sources: SourceFile[] = [];
-  const shell: Followed['shell'] = { commands: [], reads: [], writes: [], partial: false, env: [] };
+  const shell: Followed['shell'] = { commands: [], partial: false, env: [] };
   for (const command of past.commands) {
     const name = posix.basename(command.argv[0]!);
     if (command.turn < past.runTurns && LAUNCHERS.test(name) && !scriptOf(command, home)) notes.add(`What ${name} starts could not be followed: what it uses may be missing`);
@@ -212,7 +220,7 @@ export function followFiles(input: FollowInput): Followed {
   if (past.partial) notes.add('Part of some past commands could not be read: what they touch may be missing');
   const texts: string[] = [input.prompt];
   const loaded = new Set<string>();
-  let facts: SourceFacts = { paths: [], env: [], hosts: [], programs: [], unread: [] };
+  let facts: SourceFacts = { paths: [], spawns: [], env: [], hosts: [], programs: [], unread: [] };
   const names = (path: string) => posix.basename(path);
 
   const collect = (ref: PathRef) => {
@@ -233,19 +241,46 @@ export function followFiles(input: FollowInput): Followed {
     }
     // Outside the job folder, a file is taken only when the job's own code opens it.
     const mine = own(ref.from) || runs.has(ref.from);
-    if (ref.from !== path && !own(path) && !(mine && ref.opened)) {
+    if (ref.from !== path && !(mine && (ref.opened || own(path)))) {
       if (there) skipped.set(path, `${path} is named by ${names(ref.from)}${mine ? ' but not opened there' : ', which is outside the job folder'}, so it was not added`);
       return;
     }
-    if (ref.from !== path && !mine) {
-      if (there) skipped.set(path, `${path} is named by ${names(ref.from)}, which is outside the job folder, so it was not added`);
-      return;
-    }
+    if (banned.has(path) && !ref.opened) return;
+    if (banned.has(path)) notes.add(`The prompt says to leave ${path} alone, but ${names(ref.from)} opens it`);
     add(path, { read: !ref.write, write: ref.write, coded: ref.opened }, `${ref.write ? 'Written' : ref.opened ? 'Opened' : 'Named'} by ${names(ref.from)}`);
     if (!ref.write && ref.opened && SHELL.test(path)) follow(path);
   };
 
-  for (let round = 0; round < 6; round += 1) {
+  /** A command the code or a shell script starts: the scripts it runs, and the files it names. */
+  const command = (line: string, at: string, from: string, script: string | undefined): void => {
+    const read = shellCommands(line, { home, cwd: at }, script);
+    shell.commands.push(...read.commands);
+    shell.env.push(...read.env);
+    shell.partial ||= read.partial;
+    for (const file of read.reads) collect({ candidates: [file], from, line: 0, write: false, import: false, opened: true });
+    for (const file of read.writes) collect({ candidates: [file], from, line: 0, write: true, import: false, opened: true });
+    for (const c of read.commands) {
+      const found = scriptOf(c, home);
+      if (!found) continue;
+      // Where it is started, else beside the file that starts it.
+      const there = [found, posix.resolve(posix.dirname(from), posix.relative(c.cwd, found))].find(isFileThere);
+      if (there) start(there, `Run by ${names(from)}`);
+      else if (CODE.test(found) && under(home, found)) add(found, { read: true, coded: true, needed: true }, `Run by ${names(from)}`);
+    }
+    for (const blind of read.blind) blockers.add(`${names(from)} starts a script whose name could not be told (${blind}), so what it needs may be missing`);
+    // A script of our own reading is told in full; a command of the code's is not.
+    if (read.partial && !read.blind.length) notes.add(`Part of ${names(from)} could not be read: what it touches may be missing`);
+  };
+  const spawned = new Set<string>();
+  const spawn = (s: Spawn) => {
+    const key = `${s.from}\n${s.cwd}\n${s.command}`;
+    if (spawned.has(key)) return;
+    spawned.add(key);
+    if (s.cwd === null) notes.add(`${names(s.from)} starts a program in a folder that could not be told`);
+    command(s.command, s.cwd ?? cwd, s.from, undefined);
+  };
+
+  for (let round = 0; round < 8; round += 1) {
     const next = queue.filter((p) => !loaded.has(p)).slice(0, FOLLOW_MAX - loaded.size);
     if (!next.length) break;
     for (const path of next) {
@@ -263,30 +298,16 @@ export function followFiles(input: FollowInput): Followed {
       if (lang) sources.push(new SourceFile(path, text, lang, where));
       else if (!isShell && /^#!.*\bpython/.test(text)) sources.push(new SourceFile(path, text, 'py', where));
       else if (!isShell) notes.add(`${path} is code of a kind that is not read, so what it uses may be missing`);
-      if (!isShell) continue;
-      const read = shellCommands(text, where);
-      shell.commands.push(...read.commands);
-      shell.env.push(...read.env);
-      shell.partial ||= read.partial;
-      for (const file of read.reads) collect({ candidates: [file], from: path, line: 0, write: false, import: false, opened: true });
-      for (const file of read.writes) collect({ candidates: [file], from: path, line: 0, write: true, import: false, opened: true });
-      for (const c of read.commands) {
-        const script = scriptOf(c, home);
-        if (script && isFileThere(script) && under(home, script)) {
-          add(script, { read: true, coded: true, needed: true }, `Run by ${names(path)}`);
-          if (runs.has(path)) runs.add(script);
-          follow(script);
-        }
-      }
-      if (read.partial) notes.add(`Part of ${names(path)} could not be read: what it touches may be missing`);
+      if (isShell) command(text, cwd, path, path);
     }
-    facts = readSources(sources);
+    facts = readSources(sources, runs);
     for (const ref of facts.paths) collect(ref);
+    for (const s of facts.spawns) spawn(s);
   }
   if (queue.length > loaded.size) notes.add(`Only the first ${FOLLOW_MAX} files of code were read`);
   for (const unread of facts.unread) notes.add(`${unread}: what it touches may be missing`);
-
   for (const [path, note] of skipped) if (!candidates.has(path)) notes.add(note);
+  for (const path of banned) if (isFileThere(path) && !candidates.has(path)) notes.add(`The prompt says to leave ${path} alone, so it was not added`);
 
-  return { folder, jobDirs, cwd, candidates, sources, facts, shell, runs, stamps, notes: [...notes], seenText: texts.join('\n') };
+  return { folder, jobDirs, cwd, candidates, sources, facts, shell, runs, stamps, notes: [...notes], blockers: [...blockers], seenText: texts.join('\n') };
 }

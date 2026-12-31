@@ -1,7 +1,8 @@
 /**
  * A shell command line, as the inventory reads it: which programs it starts,
- * where each is run from, and the files it names. Nothing is expanded but the
- * home folder; a word that holds anything else is left out.
+ * where each is run from, and the files it names. Nothing is run. Expanded are
+ * the home folder, a script's own folder as it is usually written, and names the
+ * same text gave a value; a word that holds anything else is left out.
  */
 import { posix } from 'node:path';
 import type { Where } from './source-model.js';
@@ -22,7 +23,17 @@ export interface ShellRead {
   env: string[];
   /** Whether a part could not be read: a substitution, a here-document or a variable. */
   partial: boolean;
+  /** Commands that start a script whose name could not be told. */
+  blind: string[];
 }
+
+/** `$(dirname "$0")`, with `cd … && pwd` around it or not, and `${0%/*}`. */
+const SELF = String.raw`(?:\$0|\$\{0\}|\$\{BASH_SOURCE(?:\[0\])?\}|\$BASH_SOURCE)`;
+const DIRNAME = String.raw`\$\(\s*dirname\s+(?:--\s+)?"?(?:\$\(\s*(?:readlink\s+-f|realpath)\s+"?${SELF}"?\s*\)|${SELF})"?\s*\)`;
+const OWN_DIR = new RegExp(
+  String.raw`^(?:\$\(\s*cd\s+(?:--\s+)?"?${DIRNAME}"?\s*(?:>\s*\/dev\/null(?:\s+2>&1)?\s*)?(?:&&|;)\s*pwd(?:\s+-P)?\s*\)|${DIRNAME}|\$\{(?:0|BASH_SOURCE(?:\[0\])?)%\/\*\})`,
+);
+const OWN_FILE = new RegExp(`^${SELF}(?![\\w{])`);
 
 interface Word {
   text: string;
@@ -33,18 +44,46 @@ interface Word {
 
 const OPERATORS = ['&&', '||', ';;', '>>', '<<<', '<<-', '<<', '2>&1', '&>', '>&', ';', '|', '&', '>', '<', '(', ')', '\n'];
 
-function words(line: string, home: string, env: Set<string>): Word[] {
+function words(line: string, home: string, env: Set<string>, script: string | undefined): Word[] {
   const out: Word[] = [];
   let text = '';
   let has = false;
   let unknown = false;
+  /** What this text gave a name, in the order it did. */
+  const vars = new Map<string, string>();
+  const assigns = (): boolean => {
+    const before = out[out.length - 1];
+    return !before || before.op || ['export', 'local', 'readonly', 'declare'].includes(before.text);
+  };
   const end = () => {
+    const given = has && assigns() ? /^([A-Za-z_]\w*)=/.exec(text) : null;
+    if (given) {
+      if (unknown) vars.delete(given[1]!);
+      else vars.set(given[1]!, text.slice(given[0].length));
+    }
     if (has) out.push({ text, op: false, unknown });
     text = '';
     has = false;
     unknown = false;
   };
   const variable = (at: number): number => {
+    const rest = line.slice(at, at + 400);
+    const own = script ? OWN_DIR.exec(rest) : null;
+    if (own) {
+      text += posix.dirname(script!);
+      return at + own[0].length;
+    }
+    const self = script ? OWN_FILE.exec(rest) : null;
+    if (self) {
+      text += script;
+      return at + self[0].length;
+    }
+    const named = /^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})/.exec(rest);
+    const had = named ? vars.get(named[1] ?? named[2]!) : undefined;
+    if (had !== undefined) {
+      text += had;
+      return at + named![0].length;
+    }
     const match = /^\$(\{HOME\}|HOME\b)/.exec(line.slice(at));
     if (match) {
       text += home;
@@ -140,8 +179,13 @@ const COPIES = new Set(['cp', 'mv', 'ln', 'rsync']);
 const PREFIXES = new Set(['env', 'exec', 'nohup', 'time', 'timeout', 'command', 'nice', 'if', 'then', 'else', 'elif', 'while', 'until', 'do', '!', '{']);
 const SHELLS = /^(ba|z|da)?sh$/;
 
-export function shellCommands(line: string, where: Where, depth = 0): ShellRead {
-  const read: ShellRead = { commands: [], reads: [], writes: [], env: [], partial: false };
+/** Programs whose first argument is the script they run. */
+const RUNS_SCRIPT = /^(python[\d.]*|node|bash|sh|zsh|tsx|ts-node|deno|bun|ruby|perl|source|\.)$/;
+const SCRIPT_FILE = /\.(py|sh|bash|zsh|[cm]?[jt]s|rb|pl)$/i;
+
+/** `script`: the shell script the text is in, so `$0` is known. */
+export function shellCommands(line: string, where: Where, script?: string, depth = 0): ShellRead {
+  const read: ShellRead = { commands: [], reads: [], writes: [], env: [], partial: false, blind: [] };
   const env = new Set<string>();
   let cwd = where.cwd;
   const outer: string[] = [];
@@ -160,16 +204,24 @@ export function shellCommands(line: string, where: Where, depth = 0): ShellRead 
       else read.partial = true;
       return;
     }
-    if (program.unknown) return;
     const name = posix.basename(program.text);
+    // What runs is in a word that cannot be told.
+    const target = RUNS_SCRIPT.test(name) ? rest.slice(1).find((w) => !w.text.startsWith('-')) : undefined;
+    if ((target?.unknown && !rest.slice(1).some((w) => w.text === '-c' || w.text === '-m')) || (program.unknown && rest.some((w) => SCRIPT_FILE.test(w.text)))) {
+      // The program and the script only: the rest of the line may hold a key.
+      const script = target ?? rest.find((w) => SCRIPT_FILE.test(w.text));
+      read.blind.push(`${program.text} ${script?.text ?? ''}`.slice(0, 120));
+    }
+    if (program.unknown) return;
     // `bash -c '…'` is the commands inside it.
     const flag = SHELLS.test(name) ? rest.findIndex((w) => /^-[a-z]*c$/.test(w.text)) : -1;
     if (flag > 0 && rest[flag + 1] && depth < 3) {
-      const inner = shellCommands(rest[flag + 1]!.text, { home: where.home, cwd }, depth + 1);
+      const inner = shellCommands(rest[flag + 1]!.text, { home: where.home, cwd }, script, depth + 1);
       read.commands.push(...inner.commands);
       read.reads.push(...inner.reads);
       read.writes.push(...inner.writes);
       for (const v of inner.env) env.add(v);
+      read.blind.push(...inner.blind);
       read.partial ||= inner.partial;
       return;
     }
@@ -177,11 +229,11 @@ export function shellCommands(line: string, where: Where, depth = 0): ShellRead 
     if (program.text.includes('/')) read.reads.push(full(program.text));
     if (NAMES_ONLY.has(name)) return;
     const files = rest.slice(1).filter((w) => !w.unknown && looksLikeFile(w.text));
-    const target = COPIES.has(name) && files.length > 1 ? files.pop() : null;
-    if (target) read.writes.push(full(target.text));
+    const copy = COPIES.has(name) && files.length > 1 ? files.pop() : null;
+    if (copy) read.writes.push(full(copy.text));
     for (const word of files) (name === 'tee' ? read.writes : read.reads).push(full(word.text));
   };
-  for (const word of words(line, where.home, env)) {
+  for (const word of words(line, where.home, env, script)) {
     if (word.unknown) read.partial = true;
     if (word.op) {
       if (word.text === '<<' || word.text === '<<-') read.partial = true;

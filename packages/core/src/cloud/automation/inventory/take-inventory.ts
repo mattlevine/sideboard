@@ -15,13 +15,15 @@ import { namedFileStamp } from '../named-files.js';
 import { parseRunUses } from '../run-uses-spec.js';
 import type { RunInventory, RunUses, TakeInventory } from '../run-uses.js';
 import type { PromptProject } from '../prompt-types.js';
+import type { InventoryAnswers, InventoryAsk } from './asks.js';
 import { gateFiles, isFileThere, type Candidate, type Gated, type GateRules, type ListedFile } from './file-gate.js';
 import { followFiles, under, type Followed, type Found } from './follow-files.js';
 import { agentHome, macInventoryDeps, type InventoryDeps } from './inventory-deps.js';
 import { readPastRuns, type PastRuns } from './past-runs.js';
-import { runParts, VERCEL_IDS, type Parts } from './run-parts.js';
-import { withoutKeys } from './secret-content.js';
+import { runParts, type Parts } from './run-parts.js';
+import { secretContentProblem, withoutKeys } from './secret-content.js';
 import { readQueries, type QueryRead } from './source-queries.js';
+import { linkedVercel, VERCEL_IDS } from './vercel-ids.js';
 
 export interface InventorySeen {
   /** Path → what was there, for every file looked at. */
@@ -32,8 +34,12 @@ export interface InventorySeen {
   basis: string;
 }
 
-/** A `RunInventory`, with what is needed to tell later whether it still holds. */
+/** A `RunInventory`, with what the approval screen asks and shows apart, and what tells later whether it holds. */
 export interface TakenInventory extends RunInventory {
+  /** What only the person can say; taken again with the answers. */
+  asks: InventoryAsk[];
+  /** Listed instruction and memory files from outside the job's folder: shown apart, and `without` removes them. */
+  outsideInstructions: string[];
   seen: InventorySeen;
 }
 
@@ -47,6 +53,10 @@ interface Collected {
   rules: GateRules;
   blockers: string[];
   seen: InventorySeen;
+  /** The job's own: its folder, and the project's checkout. */
+  own: (path: string) => boolean;
+  /** Query by the name `seen.reach` gives it: the text itself is not kept there. */
+  queryTexts: Map<string, string>;
 }
 
 const basisOf = (task: ScheduledTask, repoPath: string | null): string =>
@@ -79,7 +89,7 @@ function instructionFiles(task: ScheduledTask, past: PastRuns, followed: Followe
   return [...out].map(([path, why]) => ({ path, why }));
 }
 
-async function collect(scheduleId: string, deps: InventoryDeps): Promise<Collected> {
+async function collect(scheduleId: string, deps: InventoryDeps, answers: InventoryAnswers = {}): Promise<Collected> {
   const task = deps.task(scheduleId);
   if (!task) throw new Error(`Automation not found: ${scheduleId}`);
   const { home } = deps;
@@ -97,15 +107,20 @@ async function collect(scheduleId: string, deps: InventoryDeps): Promise<Collect
   const followed = followFiles({ prompt: task.prompt, past, projectPath: repoPath, home, privateDirs: deps.privateDirs });
   if (!past.runs) blockers.push('Run it on this Mac first: what it uses is read from its runs');
 
+  const own = (path: string) => followed.jobDirs.some((dir) => under(dir, path)) || (repoPath !== null && under(repoPath, path));
   const candidates = new Map(followed.candidates);
+  // One the person removed goes, with what only it loads; one the job's code opens stays.
+  const without = new Set((answers.without ?? []).filter((p) => !own(p) && !followed.candidates.get(p)?.coded));
+  for (const path of without) candidates.delete(path);
   for (const { path, why } of instructionFiles(task, past, followed, deps)) {
+    if (without.has(path)) continue;
     const had = candidates.get(path);
     candidates.set(path, { read: true, write: false, needed: false, ...had, path, instructions: true, coded: true, why: [why] });
   }
   // `@path` in an instruction file loads another with it.
   for (const c of [...candidates.values()].filter((x) => x.instructions)) {
     for (const path of importsOf(c.path, deps)) {
-      if (!candidates.has(path)) candidates.set(path, { path, read: true, write: false, needed: false, instructions: true, coded: true, why: [`Loaded by ${posix.basename(c.path)}`] });
+      if (!candidates.has(path) && !without.has(path)) candidates.set(path, { path, read: true, write: false, needed: false, instructions: true, coded: true, why: [`Loaded by ${posix.basename(c.path)}`] });
     }
   }
 
@@ -125,19 +140,24 @@ async function collect(scheduleId: string, deps: InventoryDeps): Promise<Collect
 
   const coded = followed.facts.paths.flatMap((r) => r.candidates.filter(isFileThere).map((p) => `${r.write ? 'write' : 'file'}:${p}`));
   const queries = readQueries(followed.sources, followed.runs);
+  const queryTexts = new Map([...queries.queries, ...queries.needCalls].map((q) => [`query:${q.project}:${sha256B64url(utf8(q.text))}`, q.text]));
+  const link = linkedVercel([...followed.jobDirs, followed.cwd, ...(repoPath ? [repoPath] : [])], deps);
   const reach = [
     ...coded,
     ...[...candidates.values()].filter((c) => c.instructions).map((c) => `file:${c.path}`),
     ...followed.sources.flatMap((f) => f.tokens.flatMap((t) => (t.kind === 'str' ? [...t.text.matchAll(VERCEL_IDS)].map((m) => `vercel:${m[1]}`) : []))),
+    ...[...(link.teamId ? [link.teamId] : []), ...link.projects].map((id) => `vercel:${id}`),
     ...[...followed.runs].map((p) => `file:${p}`),
     ...followed.facts.hosts.map((h) => `site:${h}`),
-    ...followed.facts.env.map((e) => `key:${e}`),
+    ...[...followed.facts.env, ...followed.shell.env].map((e) => `key:${e}`),
     ...followed.facts.programs.map((p) => `program:${p}`),
-    ...queries.queries.map((q) => `query:${q.project}:${q.text}`),
+    ...queryTexts.keys(),
     ...queries.projects.map((p) => `supabase:${p}`),
   ];
-  const stamps = { ...followed.stamps };
-  return { task, past, followed, project, repoPath, candidates, rules, blockers, seen: { stamps, reach: [...new Set(reach)].sort(), basis: basisOf(task, repoPath) } };
+  // A file the job writes changes with every run: that is not a change to what it uses.
+  const written = new Set([...candidates.values()].filter((c) => c.write && !c.needed && !c.instructions).map((c) => c.path));
+  const stamps = Object.fromEntries(Object.entries({ ...followed.stamps, ...Object.fromEntries(link.from.map((p) => [p, namedFileStamp(p)])) }).filter(([path]) => !written.has(path)));
+  return { task, past, followed, project, repoPath, candidates, rules, blockers, own, queryTexts, seen: { stamps, reach: [...new Set(reach)].sort(), basis: basisOf(task, repoPath) } };
 }
 
 function importsOf(path: string, deps: InventoryDeps): string[] {
@@ -149,11 +169,22 @@ function importsOf(path: string, deps: InventoryDeps): string[] {
     .filter((p) => under(deps.home, p) && isFileThere(p));
 }
 
-/** A model's proposal, held to what was collected: it may set aside a file only seen in passing, and add one of the job folder's. */
-async function proposed(c: Collected, gated: Gated, deps: InventoryDeps): Promise<{ candidates: Candidate[]; why: Map<string, string>; left: string[] }> {
+/** Only seen in passing: nothing says the job needs it, so it goes only when the check says to keep it. */
+const passing = (c: Found): boolean => !c.needed && !c.coded && !c.instructions;
+
+interface Proposed {
+  candidates: Candidate[];
+  why: Map<string, string>;
+  /** Files of passing interest it kept. */
+  kept: Set<string>;
+  /** Its words for one it did not. */
+  dropped: Map<string, string>;
+}
+
+/** A model's proposal, held to what was collected: it keeps or sets aside what was only seen in passing, and may add a file of the job folder. */
+async function proposed(c: Collected, gated: Gated, deps: InventoryDeps): Promise<Proposed> {
   const candidates = new Map<string, Found>(c.candidates);
-  const why = new Map<string, string>();
-  const left: string[] = [];
+  const out: Proposed = { candidates: [], why: new Map(), kept: new Set(), dropped: new Map() };
   const answer = await deps.agent({
     prompt: c.task.prompt,
     folder: c.followed.jobDirs[0] ?? c.followed.folder,
@@ -172,18 +203,19 @@ async function proposed(c: Collected, gated: Gated, deps: InventoryDeps): Promis
   for (const item of answer.files) {
     const found = candidates.get(item.path);
     if (found && listed.has(item.path)) {
-      // What the prompt or the code names stays: left out, the job would read nothing and not notice.
-      if (item.keep || found.needed || found.coded || found.write || found.instructions) why.set(item.path, item.keep ? item.why : '');
-      else {
-        candidates.delete(item.path);
-        left.push(`Left out: ${item.path}${item.why ? ` (${item.why})` : ''}`);
-      }
+      // What the prompt or the code needs stays, whatever is said.
+      if (item.keep) {
+        out.kept.add(item.path);
+        out.why.set(item.path, item.why);
+      } else out.dropped.set(item.path, item.why);
     } else if (!found && item.keep && posix.normalize(item.path) === item.path && jobDirs.some((dir) => under(dir, item.path)) && spells(seenText, posix.basename(item.path))) {
       candidates.set(item.path, { path: item.path, read: true, write: false, instructions: false, needed: false, coded: false, why: ['Proposed from the job folder'] });
-      why.set(item.path, item.why);
+      out.kept.add(item.path);
+      out.why.set(item.path, item.why);
     }
   }
-  return { candidates: [...candidates.values()], why, left };
+  out.candidates = [...candidates.values()];
+  return out;
 }
 
 /** Whether `name` stands on its own in the text, not inside a longer word. */
@@ -192,34 +224,42 @@ const spells = (text: string, name: string): boolean =>
 
 const byRole = (files: ListedFile[], role: ListedFile['role']) => files.filter((f) => f.role === role).map((f) => f.path).sort();
 
-export async function takeInventoryWith(scheduleId: string, deps: InventoryDeps): Promise<TakenInventory> {
-  const c = await collect(scheduleId, deps);
+export async function takeInventoryWith(scheduleId: string, deps: InventoryDeps, answers: InventoryAnswers = {}): Promise<TakenInventory> {
+  const c = await collect(scheduleId, deps, answers);
   let gated = gateFiles([...c.candidates.values()], c.rules);
-  let why = new Map<string, string>();
-  let left: string[] = [];
+  let proposal: Proposed | null = null;
   let failed: string | null = null;
   if (gated.files.length) {
     try {
-      const proposal = await proposed(c, gated, deps);
-      ({ why, left } = proposal);
+      proposal = await proposed(c, gated, deps);
       gated = gateFiles(proposal.candidates, c.rules);
     } catch {
       failed = 'The check of what it uses did not finish. Try again with Claude Code signed in on this Mac.';
     }
   }
+  // Without a word to keep it, a file only seen in passing is left out.
+  const left = gated.files.filter((f) => passing(f as ListedFile & Found) && !proposal?.kept.has(f.path));
+  gated.files = gated.files.filter((f) => !left.includes(f));
+  const leftOut = left.map((f) => `Left out: ${f.path} (${proposal?.dropped.get(f.path) || 'the check did not keep it'})`);
 
   // Connections and queries come from the code that goes: listed here, or in the checkout.
   const going = new Set(gated.files.filter((f) => f.role !== 'state').map((f) => f.path));
   const sources = c.followed.sources.filter((f) => going.has(f.path) || c.rules.checkedOut(f.path));
-  const queries: QueryRead = readQueries(sources, c.followed.runs);
-  const parts: Parts = await runParts({ task: c.task, past: c.past, followed: c.followed, sources, queries, repoPath: c.repoPath, deps });
+  const read: QueryRead = readQueries(sources, c.followed.runs, { functions: answers.functions, project: answers.supabaseProject });
+  // A query holding a key is never listed, wherever its text came from.
+  const keyed = (q: { text: string }) => secretContentProblem(Buffer.from(q.text), c.rules.known) !== null;
+  const queries: QueryRead = { ...read, queries: read.queries.filter((q) => !keyed(q)), needCalls: read.needCalls.filter((q) => !keyed(q)) };
+  const parts: Parts = await runParts({ task: c.task, past: c.past, followed: c.followed, sources, queries, repoPath: c.repoPath, deps, answers });
 
   const projects = new Set(parts.limits?.supabase?.projects ?? []);
   const listedQueries = queries.queries.filter((q) => projects.has(q.project));
   const notCovered = [...queries.notCovered];
+  if (read.queries.some(keyed)) notCovered.push('A query holding what looks like a key is left out');
   if (ownQueries(c.past)) notCovered.push('Past runs wrote database queries of their own: the cloud refuses any query that is not listed');
   if (/```sql/i.test(c.task.prompt)) notCovered.push('The prompt holds SQL, and only queries in code are listed');
   if ([...c.followed.shell.commands, ...c.past.commands].some((x) => x.argv.some((w) => w.includes('/database/query')))) notCovered.push('A shell command sends a query itself: only queries in code are listed');
+  const asks = [...parts.asks];
+  if (queries.needCalls.length) asks.push({ kind: 'functions', why: 'These queries call functions of your project, which may change data', queries: queries.needCalls });
 
   const files = [...byRole(gated.files, 'source'), ...byRole(gated.files, 'instructions'), ...byRole(gated.files, 'state')];
   // A folder that is also a file, or holds none of them, is no folder to start in.
@@ -238,22 +278,27 @@ export async function takeInventoryWith(scheduleId: string, deps: InventoryDeps)
     command: parts.command && (!folder || parts.command.cwd === folder) ? parts.command : null,
     postsTo: parts.postsTo,
   };
-  const blockers = [...c.blockers, ...gated.blockers, ...parts.blockers, ...(failed ? [failed] : [])];
+  const blockers = [...c.blockers, ...c.followed.blockers, ...gated.blockers, ...parts.blockers, ...(failed ? [failed] : [])];
   if (!parseRunUses(uses, deps.home)) blockers.push('What it uses cannot be sent as it is');
 
   const reasons = [
-    ...gated.files.map((f) => ({ item: f.path, why: [...f.why, why.get(f.path)].filter(Boolean).join('; ') })),
+    ...gated.files.map((f) => ({ item: f.path, why: [...f.why, proposal?.why.get(f.path)].filter(Boolean).join('; ') })),
     ...listedQueries.map((q) => ({ item: q.text, why: 'Sent by the code' })),
     ...parts.reasons,
   ];
+  const gone = c.past.gone ? [`${c.past.gone} past ${c.past.gone === 1 ? 'run' : 'runs'} could not be read, their chats being gone: what only they used may be missing`] : [];
+  // Stamped as listed, except what a run itself writes.
+  const stamped = gated.files.filter((f) => f.role !== 'state' && !(f.write && !f.needed && !f.instructions)).map((f) => f.path);
   return {
     project: c.project,
     uses,
     reasons,
-    cannotFollow: [...new Set([...parts.cannotFollow, ...gated.left, ...left, ...c.followed.notes])],
+    cannotFollow: [...new Set([...gone, ...parts.cannotFollow, ...gated.left, ...leftOut, ...c.followed.notes])],
     notCovered: [...new Set(notCovered)],
     blockers: [...new Set(blockers)],
-    seen: { ...c.seen, stamps: { ...c.seen.stamps, ...Object.fromEntries(files.map((p) => [p, namedFileStamp(p)])) } },
+    asks,
+    outsideInstructions: uses.instructions.filter((p) => !c.own(p)),
+    seen: { ...c.seen, stamps: { ...c.seen.stamps, ...Object.fromEntries(stamped.map((p) => [p, namedFileStamp(p)])) } },
   };
 }
 
@@ -263,7 +308,7 @@ function ownQueries(past: PastRuns): boolean {
   return past.commands.some((c) => /(^|\/)psql$/.test(c.argv[0]!) || c.argv.some((w) => /^\s*(select|with|insert|update|delete)\s+\S/i.test(w)));
 }
 
-export const takeInventory: TakeInventory = (scheduleId) => takeInventoryWith(scheduleId, macInventoryDeps());
+export const takeInventory = ((scheduleId: string, answers?: InventoryAnswers) => takeInventoryWith(scheduleId, macInventoryDeps(), answers)) satisfies TakeInventory;
 
 /** Whether anything it was taken from has changed since, so it should be taken again. */
 export function inventoryStale(taken: Pick<TakenInventory, 'seen'>, task: ScheduledTask, repoPath: string | null): boolean {
@@ -279,12 +324,12 @@ export function inventoryStale(taken: Pick<TakenInventory, 'seen'>, task: Schedu
 export async function inventoryChanges(scheduleId: string, approved: Pick<TakenInventory, 'seen'>, deps: InventoryDeps = macInventoryDeps()): Promise<string[]> {
   const now = await collect(scheduleId, deps);
   const before = new Set(approved.seen.reach);
-  return now.seen.reach.filter((item) => !before.has(item)).map(inWords);
+  return now.seen.reach.filter((item) => !before.has(item)).map((item) => inWords(item, now.queryTexts));
 }
 
-function inWords(item: string): string {
+function inWords(item: string, queries: ReadonlyMap<string, string>): string {
   const at = item.indexOf(':');
   const [kind, rest] = [item.slice(0, at), item.slice(at + 1)];
   const words: Record<string, string> = { file: 'Uses a new file', write: 'Writes a new file', site: 'Reaches a new site', key: 'Reads a new key', program: 'Runs a new program', supabase: 'Calls a new Supabase project', vercel: 'Calls a new Vercel team or project' };
-  return kind === 'query' ? `Sends a new query: ${rest.slice(rest.indexOf(':') + 1)}` : `${words[kind] ?? 'New'}: ${rest}`;
+  return kind === 'query' ? `Sends a new query: ${withoutKeys(queries.get(item) ?? '')}` : `${words[kind] ?? 'New'}: ${rest}`;
 }

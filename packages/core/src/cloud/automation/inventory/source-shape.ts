@@ -12,6 +12,21 @@ export interface Span {
 export interface SourceFunction extends Span {
   name: string;
   params: string[];
+  /** The value a parameter has when a call gives none, at its place in `params`. */
+  defaults: Array<Span | null>;
+}
+
+/** A name a loop gives a value: the item itself (`key` null), or a part of it. */
+export interface LoopName {
+  name: string;
+  key: number | string | null;
+}
+
+export interface Loop {
+  names: LoopName[];
+  /** What is looped over. */
+  over: Span;
+  body: Span;
 }
 
 export interface Argument extends Span {
@@ -116,11 +131,19 @@ export abstract class SourceShape {
   protected findFunctions(): SourceFunction[] {
     const t = this.tokens;
     const out: SourceFunction[] = [];
-    const params = (open: number) =>
-      this.items(open).flatMap((item) => {
+    const params = (open: number) => {
+      const names: string[] = [];
+      const defaults: Array<Span | null> = [];
+      for (const item of this.items(open)) {
         const first = t.slice(item.from, item.to).find((token) => token.kind === 'name');
-        return first && first.text !== 'self' ? [first.text] : [];
-      });
+        if (!first || first.text === 'self') continue;
+        let equals = item.from;
+        for (; equals < item.to && !punct(t[equals], '='); equals += 1) if (t[equals]!.kind === 'punct' && OPEN.has(t[equals]!.text)) equals = this.pairOf(equals);
+        names.push(first.text);
+        defaults.push(equals < item.to ? { from: equals + 1, to: item.to } : null);
+      }
+      return { params: names, defaults };
+    };
     for (let i = 0; i < t.length; i += 1) {
       if (this.lang === 'py') {
         if (!isName(t[i], 'def') || !isName(t[i + 1]) || !punct(t[i + 2], '(')) continue;
@@ -128,7 +151,7 @@ export abstract class SourceShape {
         // The body is the rest of that line and whatever is indented under it.
         let to = this.endOf(from, []) + 1;
         while (to < t.length && (t[to]!.kind === 'nl' || t[to]!.indent > t[i]!.indent)) to += 1;
-        out.push({ name: t[i + 1]!.text, params: params(i + 2), from, to });
+        out.push({ name: t[i + 1]!.text, ...params(i + 2), from, to });
         continue;
       }
       // `function name(a) {…}`, `const name = (a) => …`, `name = async function (a) {…}`.
@@ -149,9 +172,77 @@ export abstract class SourceShape {
       let body = this.pairOf(open) + 1;
       if (punct(t[body], '=>')) body += 1;
       const to = punct(t[body], '{') ? this.pairOf(body) : this.endOf(body);
-      out.push({ name, params: params(open), from: body, to });
+      out.push({ name, ...params(open), from: body, to });
     }
     return out;
+  }
+
+  /** `for` statements, comprehensions, and `forEach`/`map` with a function written there. */
+  protected findLoops(): Loop[] {
+    const t = this.tokens;
+    const out: Loop[] = [];
+    for (let i = 0; i < t.length; i += 1) {
+      if (this.lang === 'py' && isName(t[i], 'for')) {
+        let at = i + 1;
+        while (at < t.length && !isName(t[at], 'in') && t[at]!.kind !== 'nl') at += 1;
+        if (!isName(t[at], 'in')) continue;
+        const names = this.pattern(i + 1, at);
+        let end = at + 1;
+        if (t[i]!.depth === 0) {
+          end = this.endOf(at + 1, [':']);
+          let to = this.endOf(end + 1, []) + 1;
+          while (to < t.length && (t[to]!.kind === 'nl' || t[to]!.indent > t[i]!.indent)) to += 1;
+          out.push({ names, over: { from: at + 1, to: end }, body: { from: end + 1, to } });
+        } else {
+          for (; end < t.length && !isName(t[end], 'if') && !isName(t[end], 'for'); end += 1) {
+            if (t[end]!.kind !== 'punct') continue;
+            if (OPEN.has(t[end]!.text)) end = this.pairOf(end);
+            else if (CLOSE.has(t[end]!.text)) break;
+          }
+          let open = i - 1;
+          for (; open >= 0 && !(t[open]!.kind === 'punct' && OPEN.has(t[open]!.text)); open -= 1) if (t[open]!.kind === 'punct' && CLOSE.has(t[open]!.text)) open = this.pairOf(open);
+          if (open >= 0) out.push({ names, over: { from: at + 1, to: end }, body: { from: open + 1, to: this.pairOf(open) } });
+        }
+      } else if (this.lang === 'js' && isName(t[i], 'for')) {
+        const open = isName(t[i + 1], 'await') ? i + 2 : i + 1;
+        if (!punct(t[open], '(')) continue;
+        const close = this.pairOf(open);
+        let at = open + 1;
+        while (at < close && !isName(t[at], 'of')) at += 1;
+        if (at >= close) continue;
+        const first = ['const', 'let', 'var'].includes(t[open + 1]!.text) ? open + 2 : open + 1;
+        const body = punct(t[close + 1], '{') ? { from: close + 2, to: this.pairOf(close + 1) } : { from: close + 1, to: this.endOf(close + 1) };
+        out.push({ names: this.pattern(first, at), over: { from: at + 1, to: close }, body });
+      } else if (this.lang === 'js' && isName(t[i]) && ['forEach', 'map', 'flatMap'].includes(t[i]!.text) && punct(t[i - 1], '.') && punct(t[i + 1], '(')) {
+        const close = this.pairOf(i + 1);
+        let at = isName(t[i + 2], 'async') ? i + 3 : i + 2;
+        if (isName(t[at], 'function')) at += 1;
+        const [from, to] = punct(t[at], '(') ? [at + 1, this.pairOf(at)] : [at, at + 1];
+        const first = this.items(punct(t[at], '(') ? at : i + 1)[0];
+        const names = punct(t[at], '(') ? (first && to > from ? this.pattern(first.from, first.to) : []) : this.pattern(from, to);
+        out.push({ names, over: { from: this.primaryStart(i - 2), to: i - 1 }, body: { from: to + 1, to: close } });
+      }
+    }
+    return out;
+  }
+
+  /** The names a loop's target gives: `x`, `a, b`, `[a, b]` or `{a, b}`. */
+  private pattern(from: number, to: number): LoopName[] {
+    const t = this.tokens;
+    const object = this.lang === 'js' && punct(t[from], '{');
+    const list = punct(t[from], '[') || punct(t[from], '(') || object;
+    const names: LoopName[] = [];
+    let place = 0;
+    for (let i = list ? from + 1 : from; i < (list ? this.pairOf(from) : to); i += 1) {
+      if (punct(t[i], ',')) place += 1;
+      else if (isName(t[i])) {
+        const renamed = object && punct(t[i + 1], ':') && isName(t[i + 2]);
+        names.push({ name: t[renamed ? i + 2 : i]!.text, key: object ? t[i]!.text : place });
+        if (renamed) i += 2;
+      }
+    }
+    if (!list && place === 0 && names[0]) names[0].key = null;
+    return names;
   }
 
   /** The innermost function holding token `i`; null at the top of the file. */
@@ -192,7 +283,7 @@ export abstract class SourceShape {
   }
 
   /** Where the value ending at token `i` starts: a bracketed one, with whatever names lead to it. */
-  private primaryStart(i: number): number {
+  protected primaryStart(i: number): number {
     const t = this.tokens;
     let at = i;
     while (at > 0) {

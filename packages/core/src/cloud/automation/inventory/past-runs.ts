@@ -8,6 +8,7 @@ import type { ScheduledTask } from '../../../store/schedule-types.js';
 import type { MessagePart, Thread, ThreadMessage } from '../../../types/thread.js';
 import { shellCommands } from './shell-words.js';
 import type { Where } from './source-model.js';
+import { VERCEL_IDS } from './vercel-ids.js';
 
 type ToolPart = Extract<MessagePart, { type: 'tool' }>;
 
@@ -31,6 +32,10 @@ export interface PastRuns {
   writes: Set<string>;
   /** Command lines with a part that could not be read. */
   partial: number;
+  /** Past runs whose chats are gone, so nothing was read from them. */
+  gone: number;
+  /** Vercel ids that runs' tools printed: only ever offered to the person. */
+  printed: Set<string>;
   tools: Set<string>;
   /** Tools and pages the runs themselves used, not the replies. */
   runTools: Set<string>;
@@ -111,6 +116,8 @@ export function readPastRuns(input: PastRunsInput, where: Where): PastRuns {
     reads: new Map(),
     writes: new Set(),
     partial: 0,
+    gone: 0,
+    printed: new Set(),
     tools: new Set(),
     runTools: new Set(),
     runUrls: [],
@@ -131,7 +138,10 @@ export function readPastRuns(input: PastRunsInput, where: Where): PastRuns {
       for (const part of turn.flatMap((m) => m.parts ?? [])) {
         if (part.type !== 'tool') continue;
         past.tools.add(part.name);
-        if (from) past.runTools.add(part.name);
+        if (from) {
+          past.runTools.add(part.name);
+          for (const m of (part.result ?? '').matchAll(VERCEL_IDS)) past.printed.add(m[1]!);
+        }
         const full = (path: string) => posix.resolve(cwd, path.startsWith('~/') ? posix.join(where.home, path.slice(2)) : path);
         const line = commandOf(part);
         if (line) {
@@ -175,6 +185,7 @@ export function readPastRuns(input: PastRunsInput, where: Where): PastRuns {
   }
 
   past.runTurns = past.runs;
+  past.gone = task.runs.filter((r) => (r.threadId ? !input.chat(r.threadId) : !r.error)).length;
 
   for (const [to, sends] of past.posts) {
     const chat = input.chat(to);

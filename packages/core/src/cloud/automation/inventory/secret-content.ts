@@ -46,6 +46,24 @@ export function secretContentProblem(bytes: Uint8Array, known: readonly string[]
   return null;
 }
 
+const KEY_FLAG = /^--?[\w-]*(?:token|key|secret|passw(?:or)?d|pwd|auth|bearer)[\w-]*$/i;
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+/**
+ * Whether a command's arguments may hold a key: a known one, one given to an
+ * option named for it, or a long mixed word that is no path or id. Said of a
+ * command that would be kept and sent, so it errs towards yes.
+ */
+export function argumentsHoldKey(argv: readonly string[], known: readonly string[] = []): boolean {
+  if (secretContentProblem(Buffer.from(argv.join(' ')), known, 'command')) return true;
+  return argv.some((word, i) => {
+    const value = word.startsWith('-') ? (word.includes('=') ? word.slice(word.indexOf('=') + 1) : '') : word;
+    const named = KEY_FLAG.test(word.split('=')[0]!) ? value : KEY_FLAG.test(argv[i - 1] ?? '') && !word.startsWith('-') ? word : '';
+    if (named.length >= 8 && mixed(named)) return true;
+    return value.length >= 24 && /^[A-Za-z0-9+_=-]+$/.test(value) && /\d/.test(value) && /[A-Za-z]/.test(value) && !UUID.test(value);
+  });
+}
+
 /** A command line with anything that reads as a key taken out, for the model that proposes. */
 export function withoutKeys(text: string, known: readonly string[] = []): string {
   let out = text;

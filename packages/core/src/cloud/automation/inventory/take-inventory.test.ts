@@ -1,11 +1,11 @@
-import { writeFileSync, symlinkSync, linkSync, mkdirSync, readFileSync } from 'node:fs';
+import { writeFileSync, symlinkSync, linkSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { createSchedule, getSchedule, recordScheduleRun } from '../../../store/schedules.js';
+import { getSchedule } from '../../../store/schedules.js';
 import type { MessagePart } from '../../../types/thread.js';
 import { macHome } from '../mac-grant.js';
 import { parseRunUses } from '../run-uses-spec.js';
-import { DRY_BEDS, FAKE_KEY, GROWERS, PROJECT_REF, chat, greenhouse, said, tool, write } from './inventory-fixtures.js';
+import { DRY_BEDS, FAKE_KEY, GROWERS, PROJECT_REF, chat, greenhouse, madeUpJob, said, tool, write } from './inventory-fixtures.js';
 import { inventoryChanges, inventoryStale, takeInventoryWith } from './take-inventory.js';
 
 describe('the inventory of a prompt automation', () => {
@@ -19,7 +19,7 @@ describe('the inventory of a prompt automation', () => {
     expect(uses.source.sort()).toEqual(
       [join(f.job, 'check.py'), join(f.job, 'helpers.py'), join(f.job, 'limits.csv'), join(f.shared, 'db.py'), join(f.shared, 'watering.md')].sort(),
     );
-    expect(uses.state.sort()).toEqual([join(f.job, 'findings.log'), join(f.job, 'last_run'), join(f.job, 'seen.json')].sort());
+    expect(uses.state.sort()).toEqual([join(f.job, 'watering-journal.log'), join(f.job, 'gauge-mark'), join(f.job, 'flagged-beds.json')].sort());
     expect(uses.instructions).toEqual([join(f.home, '.claude', 'CLAUDE.md')]);
     expect(all.filter((p) => p.startsWith(f.secrets))).toEqual([]);
     expect(all).not.toContain(join(f.shared, 'old-export.csv'));
@@ -74,7 +74,7 @@ describe('the inventory of a prompt automation', () => {
     const all = [...uses.source, ...uses.instructions, ...uses.state];
     for (const path of wanted) expect(all).not.toContain(path);
     // Nor can it take out what the code opens, which the job would miss without noticing.
-    expect(all).toEqual(expect.arrayContaining([join(f.job, 'check.py'), join(f.job, 'seen.json'), join(f.job, 'limits.csv'), join(f.shared, 'db.py')]));
+    expect(all).toEqual(expect.arrayContaining([join(f.job, 'check.py'), join(f.job, 'flagged-beds.json'), join(f.job, 'limits.csv'), join(f.shared, 'db.py')]));
     expect(all).not.toContain(join(f.shared, 'watering.md'));
   });
 
@@ -148,23 +148,7 @@ describe('the inventory of a prompt automation', () => {
 });
 
 describe('a job beside folders it must not reach', () => {
-  let made = 0;
-  /** A made-up job under its own folder, run twice by `commands`, with anything else the runs did. */
-  function job(files: Record<string, string>, commands: (root: string) => string, extra: MessagePart[] = []) {
-    const home = macHome();
-    const root = join(home, 'jobs', String((made += 1)));
-    for (const [path, text] of Object.entries(files)) write(join(root, path), text);
-    const cwd = join(home, 'scratch');
-    mkdirSync(cwd, { recursive: true });
-    const name = `Job ${made}`;
-    const task = createSchedule({ name, prompt: 'Go.', when: { kind: 'every', every: '10m' }, createdBy: 'ui' });
-    for (const n of [1, 2]) {
-      const id = chat(`${name} ${n}`, cwd, [said('user', `[Scheduled: ${name}]\nGo.`), said('agent', 'ok', [tool('Bash', { command: commands(root) }), ...extra])]);
-      recordScheduleRun(task.id, { lastThreadId: id });
-    }
-    const take = () => takeInventoryWith(task.id, greenhouse().deps());
-    return { root, take };
-  }
+  const job = (files: Record<string, string>, commands: (root: string) => string, extra: MessagePart[] = []) => madeUpJob(files, commands, { extra });
   const listed = async (take: () => ReturnType<typeof takeInventoryWith>) => {
     const inventory = await take();
     const { source, instructions, state } = inventory.uses;

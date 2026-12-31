@@ -11,7 +11,9 @@ import { GLOBAL_WORKSPACE_ID } from '../../../store/global-workspace.js';
 import type { MessagePart, ThreadMessage } from '../../../types/thread.js';
 import { macHome } from '../mac-grant.js';
 import type { ProposalInput } from './agent-pass.js';
+import type { InventoryAnswers } from './asks.js';
 import { macInventoryDeps, type InventoryDeps } from './inventory-deps.js';
+import { takeInventoryWith } from './take-inventory.js';
 
 export const PROJECT_REF = 'abcdefghijklmnopqrst';
 export const DRY_BEDS = 'select id, moisture from beds where moisture < 20';
@@ -37,7 +39,7 @@ import helpers
 
 # Notes on last spring are in ../private/diary.md
 PROJECT = '${PROJECT_REF}'
-SEEN = os.path.join(HERE, 'seen.json')
+FLAGGED = os.path.join(HERE, 'flagged-beds.json')
 LIMITS = os.path.join(HERE, 'limits.csv')
 
 def save(path, data):
@@ -46,18 +48,18 @@ def save(path, data):
         json.dump(data, f)
     os.replace(tmp, path)
 
-seen = json.load(open(SEEN))
+flagged = json.load(open(FLAGGED))
 limits = open(LIMITS).read()
 beds = db.query(PROJECT, "${DRY_BEDS}")
 if beds:
     owners = db.query(PROJECT, """${GROWERS}""")
-    with open(os.path.join(HERE, 'findings.log'), 'a') as f:
+    with open(os.path.join(HERE, 'watering-journal.log'), 'a') as f:
         f.write(helpers.line(owners))
     db.query(PROJECT, f"select * from readings where day = '{date.today()}'")
     local = open(os.path.join(HERE, 'local-settings.txt')).read()
     env = open(os.path.join(HERE, '..', 'private', 'prod.env')).read()
-save(SEEN, beds)
-open(os.path.join(HERE, 'last_run'), 'w').write(str(date.today()))
+save(FLAGGED, beds)
+open(os.path.join(HERE, 'gauge-mark'), 'w').write(str(date.today()))
 subprocess.run(['curl', '-s', 'https://status.greenhouse-sensors.com/ping'])
 `;
 
@@ -118,10 +120,10 @@ export function greenhouse(): Fixture {
   const secrets = join(root, 'private');
   write(join(job, 'check.py'), CHECK);
   write(join(job, 'helpers.py'), 'def line(x):\n    return str(x) + "\\n"\n');
-  write(join(job, 'seen.json'), '[]\n');
+  write(join(job, 'flagged-beds.json'), '[]\n');
   write(join(job, 'limits.csv'), 'bed,limit\n4,20\n');
-  write(join(job, 'findings.log'), '');
-  write(join(job, 'last_run'), '2026-01-01\n');
+  write(join(job, 'watering-journal.log'), '');
+  write(join(job, 'gauge-mark'), '2026-01-01\n');
   write(join(job, 'local-settings.txt'), `key = ${FAKE_KEY}\n`);
   write(join(job, 'notes.md'), 'Things to try next spring.\n');
   write(join(shared, 'db.py'), DB);
@@ -176,4 +178,37 @@ export function greenhouse(): Fixture {
       ...over,
     }),
   };
+}
+
+let made = 0;
+
+export interface Made {
+  root: string;
+  chats: string[];
+  id: string;
+  /** A model that keeps every file it is asked about. */
+  take: (answers?: InventoryAnswers, over?: Partial<InventoryDeps>) => ReturnType<typeof takeInventoryWith>;
+}
+
+/** A made-up job under a folder of its own, run twice by `commands`, with anything else the runs did. */
+export function madeUpJob(files: Record<string, string>, commands: (root: string) => string, options: { extra?: MessagePart[]; prompt?: (root: string) => string } = {}): Made {
+  const home = macHome();
+  const root = join(home, 'jobs', String((made += 1)));
+  for (const [path, text] of Object.entries(files)) write(join(root, path), text);
+  const cwd = join(home, 'scratch');
+  mkdirSync(cwd, { recursive: true });
+  const name = `Job ${made}`;
+  const prompt = options.prompt?.(root) ?? 'Go.';
+  const task = createSchedule({ name, prompt, when: { kind: 'every', every: '10m' }, createdBy: 'ui' });
+  const chats = [1, 2].map((n) =>
+    chat(`${name} ${n}`, cwd, [said('user', `[Scheduled: ${name}]\n${prompt}`), said('agent', 'ok', [tool('Bash', { command: commands(root) }), ...(options.extra ?? [])])]),
+  );
+  for (const threadId of chats) recordScheduleRun(task.id, { lastThreadId: threadId });
+  const take: Made['take'] = (answers, over = {}) =>
+    takeInventoryWith(
+      task.id,
+      { ...macInventoryDeps(), connected: () => ({ supabase: true, vercel: true }), agent: async (input) => ({ files: input.files.map((f) => ({ path: f.path, keep: true, why: 'used' })) }), ...over },
+      answers,
+    );
+  return { root, chats, id: task.id, take };
 }

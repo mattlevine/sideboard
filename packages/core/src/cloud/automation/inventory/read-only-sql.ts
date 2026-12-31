@@ -80,8 +80,17 @@ const words = (list: string) => new Set(list.split(' '));
 const CHANGES = words('insert update delete drop alter create truncate grant revoke merge call do copy lock vacuum into execute prepare listen notify set reset begin commit rollback');
 /** Words that open a bracket without being a function. */
 const SYNTAX = words(
-  'select from where and or not in exists any all some as on join using values union intersect except case when then else over filter group order by having limit offset lateral within materialized recursive array row distinct between like ilike is interval end with partition cast extract nulls window asc desc',
+  'select from where and or not in exists any all some as on join using values union intersect except case when then else by having limit offset lateral array row distinct between like ilike is interval with partition cast extract',
 );
+/** Words that open a bracket only after the word or bracket they follow. */
+const AFTER: Record<string, (before: string) => boolean> = {
+  filter: (b) => b === ')',
+  over: (b) => b === ')',
+  group: (b) => b === 'within',
+  materialized: (b) => b === 'as' || b === 'not',
+};
+/** Never offered to a person to allow: they reach past the project's own tables, or change a run's rights. */
+const NEVER_OFFERED = /^(pg_|lo_|dblink|http|set_config$|setval$|nextval$|query_to_xml|database_to_xml|schema_to_xml|table_to_xml|cursor_to_xml)/;
 /** Built-in functions that only read. */
 const READS = words(
   'count sum avg min max coalesce nullif greatest least now clock_timestamp transaction_timestamp statement_timestamp date_trunc date_part date_bin to_char to_timestamp to_date to_number age make_interval make_date make_timestamp timezone ' +
@@ -93,33 +102,67 @@ const READS = words(
     'numeric decimal varchar char character int integer bigint smallint float timestamp timestamptz time date text boolean uuid',
 );
 
-/** Why a run nobody watches may not have this query listed; null when it only reads. */
-export function queryProblem(sql: string): string | null {
-  if (sql.length > RUN_QUERY_CHARS) return 'it is too long';
-  if (HIDDEN.test(sql)) return 'it has hidden characters';
-  const tokens = lex(sql);
-  if (!tokens) return 'a quote or comment in it is not closed';
-  const first = tokens.find((t) => t.text !== '(');
-  if (!first || first.kind !== 'word' || (first.text !== 'select' && first.text !== 'with')) return 'it does not only read';
-  const end = tokens.findIndex((t) => t.kind === 'punct' && t.text === ';');
-  if (end >= 0 && tokens.slice(end).some((t) => t.text !== ';')) return 'it is more than one statement';
-  for (const [i, t] of tokens.entries()) {
-    if (t.kind === 'word' && CHANGES.has(t.text)) return 'it can change something';
-    if (tokens[i + 1]?.text !== '(' || (t.kind !== 'word' && t.kind !== 'quoted')) continue;
-    const qualified = tokens[i - 1]?.text === '.';
-    if (t.kind === 'word' && !qualified && SYNTAX.has(t.text)) continue;
-    // A name before a bracket that is not a call: `with name (a) as`, `) as name (a)`, `name (a) as (`.
-    const names = tokens[i - 1]?.text === 'with' || tokens[i - 1]?.text === 'recursive' || tokens[i - 1]?.text === 'as' || tokens[i - 1]?.text === ',';
-    if (names && columnList(tokens, i + 1)) continue;
-    const ours = !qualified || tokens[i - 2]?.text === 'pg_catalog';
-    if (!ours || !READS.has(t.text)) return `it calls ${qualified ? `${tokens[i - 2]?.text}.` : ''}${t.text.slice(0, 60)}(), which may change something`;
-  }
-  return null;
+export interface QueryCheck {
+  /** Why it may not be listed, whatever the person allows; null when only the calls are in question. */
+  problem: string | null;
+  /** Functions it calls that are not known to only read, as written. */
+  calls: string[];
 }
 
-/** Whether the bracket at `open` holds only names and is followed by `as`: a column list, not arguments. */
-function columnList(tokens: readonly SqlToken[], open: number): boolean {
-  let i = open + 1;
+/** Whether a person may allow a run to call `name`: one of the project's own, by the look of it. */
+export const offerable = (name: string): boolean => {
+  const [schema, fn] = name.includes('.') ? [name.slice(0, name.indexOf('.')), name.slice(name.indexOf('.') + 1)] : ['public', name];
+  return schema === 'public' && !fn.includes('.') && !NEVER_OFFERED.test(fn);
+};
+
+export function checkQuery(sql: string): QueryCheck {
+  const refuse = (problem: string): QueryCheck => ({ problem, calls: [] });
+  if (sql.length > RUN_QUERY_CHARS) return refuse('it is too long');
+  if (HIDDEN.test(sql)) return refuse('it has hidden characters');
+  const tokens = lex(sql);
+  if (!tokens) return refuse('a quote or comment in it is not closed');
+  const first = tokens.find((t) => t.text !== '(');
+  if (!first || first.kind !== 'word' || (first.text !== 'select' && first.text !== 'with')) return refuse('it does not only read');
+  const end = tokens.findIndex((t) => t.kind === 'punct' && t.text === ';');
+  if (end >= 0 && tokens.slice(end).some((t) => t.text !== ';')) return refuse('it is more than one statement');
+  const calls = new Set<string>();
+  for (const [i, t] of tokens.entries()) {
+    if (t.kind === 'word' && CHANGES.has(t.text)) return refuse('it can change something');
+    if (tokens[i + 1]?.text !== '(' || (t.kind !== 'word' && t.kind !== 'quoted')) continue;
+    const before = tokens[i - 1]?.text ?? '';
+    const qualified = before === '.';
+    if (t.kind === 'word' && !qualified && (SYNTAX.has(t.text) || AFTER[t.text]?.(before))) continue;
+    if (!qualified && namesColumns(tokens, i)) continue;
+    const ours = !qualified || tokens[i - 2]?.text === 'pg_catalog';
+    if (!ours || !READS.has(t.text)) calls.add(`${qualified ? `${tokens[i - 2]?.text}.` : ''}${t.text.slice(0, 60)}`);
+  }
+  return { problem: null, calls: [...calls] };
+}
+
+/** Why a run nobody watches may not have this query listed, given what the person allows it to call; null when it may. */
+export function queryProblem(sql: string, allowed: ReadonlySet<string> = new Set()): string | null {
+  const { problem, calls } = checkQuery(sql);
+  if (problem) return problem;
+  const call = calls.find((c) => !(allowed.has(c) && offerable(c)));
+  return call === undefined ? null : `it calls ${call}(), which may change something`;
+}
+
+/**
+ * Whether the bracket after `tokens[at]` is a list of column names, not a
+ * call: `with name (a) as (`, `, name (a) as (` after another such query, or
+ * an alias `as name (a)`.
+ */
+function namesColumns(tokens: readonly SqlToken[], at: number): boolean {
+  let i = at + 2;
   for (; tokens[i] && tokens[i]!.text !== ')'; i += 1) if (tokens[i]!.kind !== 'word' && tokens[i]!.kind !== 'quoted' && tokens[i]!.text !== ',') return false;
-  return tokens[i + 1]?.text === 'as';
+  if (i === at + 2) return false;
+  const [before, earlier] = [tokens[at - 1]?.text, tokens[at - 2]?.text];
+  if (before === 'as') return true;
+  if (before !== 'with' && before !== 'recursive' && !(before === ',' && earlier === ')')) return false;
+  // A named query's columns are followed by its body.
+  let next = i + 1;
+  if (tokens[next]?.text !== 'as') return false;
+  next += 1;
+  while (tokens[next]?.text === 'not' || tokens[next]?.text === 'materialized') next += 1;
+  return tokens[next]?.text === '(';
 }
