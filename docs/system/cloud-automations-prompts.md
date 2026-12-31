@@ -18,7 +18,7 @@ Command automations can already run in the person's cloud ([cloud-automations-sa
 
 ## What a run uses
 
-The Mac is to work this out and show it once, as the approval (`RunInventory`, `TakeInventory`); nothing does yet. `RunUses` is part of the signed spec. `parseRunUses` takes it on every side.
+The Mac works this out ([cloud-automations-inventory.md](cloud-automations-inventory.md), `RunInventory`, `TakeInventory`) and is to show it once, as the approval; nothing calls it yet. `RunUses` is part of the signed spec. `parseRunUses` takes it on every side.
 
 | Field | What |
 |---|---|
@@ -155,6 +155,6 @@ Built, and reached where the host lists both features (`CloudHostOptions.lists`;
 
 - **A run's folder** (workspace): take `run-files` (`parseRunBundle`) and answer with the bundle's `runDigest`, lay source read-only and state writable at their Mac paths after any reset, apply `sealed` from the boot, answer `run-return` with the state of a turn that counted and the paths that were missing. Files for a run it has already taken change nothing. It runs `command` as its own user, and not on code an earlier agent could have changed.
 - **Keys and limits** (host proxy): the connections' tokens stay with the host (`keyValue`), the sealed rules, and each run's requests held to `limits` and, for database queries, to the spec's `queries` (`queryAllowed`). Each part that is built comes out of what makes a spec not ready.
-- **Inventory** (Mac): a `TakeInventory`. It reads each query as the exact text the source sends and lists the rest in `notCovered`. A source edit that changes them is a changed spec, which waits for the person, so it is not sent as a new version under the old one. A trial run before arming exercises what only happens when something is found, on made-up data, or says it did not. It also has to keep secrets out of the files it proposes: the parser goes by the path, so a key in a file with an ordinary name passes it.
+- **Trial run** (Mac and host): before arming, one run in the cloud on made-up data that takes the path only a finding takes, or says it did not. It has no message or result field yet. A source edit that changes the queries is a changed spec, which waits for the person, so it is not sent as a new version under the old one.
 - **Approval and the way home** (Mac): `PromptCloudRecord` in a file of its own, the upload, and what the Mac does with a row that has `promptAutomation`. Until then, such a row is a cloud workspace like any other to the Mac, and its return carries files: a chat-only return needs `noCheckout` for the kind in `cloud/workspace/handover.ts`. A host without `prompt-automations` lists no rows, so the Mac claims none. The upload turns `scheduleProjectPath` into `PromptProject`, and sends `prompt-seen` for the files the Mac has. Nothing yet keeps a return's `missing` paths or its command's record, or raises an alert for files that are behind the Mac's. `prompt-remove` archives the workspace, so chats that should stay reachable there go home first.
 - **A run already going on the Mac** continuing in the cloud, chat-bound automations (a run sent into a person's workspace has that workspace's keys and servers, so these need their own narrowing), data files, orchestration tools and the ticket trigger.
