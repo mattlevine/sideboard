@@ -76,6 +76,8 @@ There is nothing to turn on. **Settings → Cloud** is there for everyone, and s
 
 `sideboard cloud status` shows health, the code, the relay state and any problem. It also lists a Sprites token named `flyctl` if you have run `fly sprites …`: `fly` makes that one for itself from your login.
 
+`sideboard cloud records` prints, as JSON, what this Mac already has: the cloud host's history (`--since <seq>` for entries after one), when it was last synced, and the hosts and devices this Mac knows of. It reads local files only and needs no sign-in. It exits 2, and `status` in the output says why, when the copy is missing, older than a day (`--max-age <hours>`), from an earlier cloud host or does not verify. For an earlier cloud host it names the devices but cannot say which were removed. The history syncs when Sideboard connects to your cloud host, so it can read as old while Sideboard has stayed connected. It does not print keys, tokens, error text or anything you wrote in a chat.
+
 ## Sign in to Claude
 
 Claude in a cloud workspace runs on your own subscription. Once your cloud host is approved:
