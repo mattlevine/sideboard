@@ -172,6 +172,21 @@ export interface HostPromptRecord {
   phonePaused?: true;
 }
 
+/** What an inventory was taken from (inventory/take-inventory.ts). */
+export interface InventorySeen {
+  /** Path → what was there, for every file looked at. */
+  stamps: Record<string, string | null>;
+  /** What the job's words and code reach, whether or not it was listed. */
+  reach: string[];
+  /** The prompt, schedule and project it was taken for. */
+  basis: string;
+  /**
+   * What `reach` was worked out from. Past runs age out, so a later check reads
+   * these again whether or not one still names them.
+   */
+  analyzed: { cwd: string; read: string[]; runs: string[]; instructions: string[] };
+}
+
 /**
  * This Mac's, one per switched-on prompt automation, in a file of its own beside
  * `automation-cloud.json`. The file is only a record: nothing is sent unless the
@@ -193,7 +208,7 @@ export interface PromptCloudRecord {
    * What the inventory saw when this was approved, so an edit that only changes
    * a file's contents is told from one that reaches further.
    */
-  seen?: { stamps: Record<string, string | null>; reach: string[]; basis: string };
+  seen?: InventorySeen;
   /** What the person answered, to take the inventory again the same way. */
   answers?: InventoryAnswers;
 }

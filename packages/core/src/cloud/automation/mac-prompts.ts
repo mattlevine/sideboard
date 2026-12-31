@@ -155,6 +155,7 @@ export function macPrompts(deps: MacPromptsDeps) {
     return {
       id,
       ...shown,
+      claude: (getSchedule(id)?.agent ?? approval.defaultAgent()) === 'claude',
       ...(note ? { status: `${shown.status} ${note}` } : {}),
       approvedAt: record && !record.removed ? (record.approval?.at ?? null) : null,
     };

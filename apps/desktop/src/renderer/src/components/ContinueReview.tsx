@@ -153,22 +153,32 @@ export function ContinueReview({
         )}
 
         {supabase && (
-          <Part title="Supabase project">
-            <select
-              className="settings-select"
-              value={answers.supabaseProject ?? supabase.projects.find((p) => p.selected)?.id ?? ''}
-              disabled={working}
-              onChange={(e) => answer({ supabaseProject: e.target.value })}
-            >
-              <option value="" disabled>
-                Choose a project
-              </option>
-              {supabase.projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                </option>
+          <Part title="Supabase projects it may query">
+            <ul>
+              {supabase.found.map((project) => (
+                <li key={project.id}>{project.name}</li>
               ))}
-            </select>
+            </ul>
+            {supabase.choose && (
+              <label className="settings-field">
+                {supabase.found.length ? 'One more that its code does not name' : 'Its code does not name it'}
+                <select
+                  className="settings-select"
+                  value={answers.supabaseProject ?? ''}
+                  disabled={working}
+                  onChange={(e) => answer({ supabaseProject: e.target.value })}
+                >
+                  <option value="" disabled>
+                    Choose a project
+                  </option>
+                  {supabase.choose.map((project) => (
+                    <option key={project.id} value={project.id}>
+                      {project.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </Part>
         )}
 

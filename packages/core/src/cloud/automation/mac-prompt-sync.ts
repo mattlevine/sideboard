@@ -10,8 +10,8 @@
  */
 import { cloudApprovalSealMatches } from '../../store/command-definition.js';
 import type { ConnectorCloudChoices } from '../../store/connector-cloud-choices.js';
-import { getSchedule, listSchedules } from '../../store/schedules.js';
-import { dropPromptCloudRecord, promptCloudRecord, readPromptCloudRecords } from '../../store/schedule-prompt-cloud.js';
+import { getSchedule, listSchedules, listSchedulesStrict } from '../../store/schedules.js';
+import { dropPromptCloudRecord, promptCloudRecord, putPromptCloudRecord, readPromptCloudRecords } from '../../store/schedule-prompt-cloud.js';
 import type { ScheduledTask } from '../../store/schedule-types.js';
 import { restoreState, dropState } from '../../orchestrator/command-state.js';
 import type { CloudClient } from '../client/cloud-client.js';
@@ -104,6 +104,8 @@ export class MacPromptSync {
   private readonly askedTrial = new Set<string>();
   /** Turned off here, and the host told so this session: that also takes over a phone's pause. */
   private readonly saidOff = new Set<string>();
+  /** Unpauses with no answer yet: the cloud may be running them, so this Mac keeps claiming. */
+  private readonly lifting = new Set<string>();
   private lookedAt = 0;
   /** Why the last pass could not finish one, in words for the person. */
   readonly problems = new Map<string, string>();
@@ -152,6 +154,8 @@ export class MacPromptSync {
 
   /** The rows the host listed. */
   listed(prompts: unknown): void {
+    // What the host says now is how each stands.
+    this.lifting.clear();
     this.rows = new Map((Array.isArray(prompts) ? (prompts as HostPromptRow[]) : []).map((row) => [row.id, row]));
   }
 
@@ -199,7 +203,7 @@ export class MacPromptSync {
       if (`${this.problems.get(record.id)}|${this.waiting.get(record.id)?.join()}` !== before) this.deps.changed?.();
     }
     await this.removeUnknown(client);
-    if (this.deps.manages()) rememberPromptRows([...this.rows.values()]);
+    if (this.deps.manages()) rememberPromptRows([...this.rows.values()], this.lifting);
   }
 
   /** Rows this Mac has no record of (the file was lost): their tokens must not stay on the host. */
@@ -217,13 +221,14 @@ export class MacPromptSync {
     const parts: string[] = [];
     for (let at = 0; at < text.length; at += MIRROR_PART_CHARS) parts.push(text.slice(at, at + MIRROR_PART_CHARS));
     const row = (await sendInParts(client, { type: 'automation-part', ok: 'automation-ok' }, parts)) as HostPromptRow | null;
+    this.lifting.delete(id);
     if (row) this.rows.set(id, row);
     else this.rows.delete(id);
     this.deps.changed?.();
   }
 
   private forget(id: string): void {
-    for (const map of [this.seen, this.cache, this.sentKeys, this.problems, this.waiting, this.saidOff]) map.delete(id);
+    for (const map of [this.seen, this.cache, this.sentKeys, this.problems, this.waiting, this.saidOff, this.lifting]) map.delete(id);
     this.state.forget(id);
   }
 
@@ -279,7 +284,7 @@ export class MacPromptSync {
 
   /** What the files reach now that the person did not approve, in words. */
   private async newReach(record: PromptCloudRecord, version: string, task: ScheduledTask): Promise<string[]> {
-    if (!record.seen) return ['What it uses'];
+    if (!record.seen?.analyzed) return ['What it uses'];
     const key = `${record.approval!.sig} ${version} ${task.updatedAt}`;
     let found = this.reach.get(key);
     if (!found) this.reach.set(key, (found = await inventoryChanges(record.id, { seen: record.seen }, this.deps.inventory(), record.answers)));
@@ -298,17 +303,19 @@ export class MacPromptSync {
   private async one(client: CloudClient, record: PromptCloudRecord, task: ScheduledTask | null): Promise<void> {
     const { id } = record;
     const known = this.rows.get(id) ?? null;
-    if (record.removed || !task) {
+    // Deleted only where the whole file says so: one that cannot be read lists nothing.
+    if (record.removed || (!task && !listSchedulesStrict().some((t) => t.id === id))) {
       // Sent even when the host holds nothing: an approval from before it is then refused.
       await this.send(client, id, { cmd: 'prompt-remove', id, at: Math.max(this.deps.next(), record.signedAt + 1) });
       dropPromptCloudRecord(id);
       this.forget(id);
       return;
     }
+    if (!task) return;
     const spec = approvedSpec(client, record);
     const token = spec ? this.tokens(spec) : { keys: {}, problem: null, unreadable: false };
     // With the connections unreadable a pause may be said, never lifted: one may be why it is paused.
-    if (known) await this.sayPaused(client, known, task, spec, Boolean(token.problem), !token.unreadable);
+    if (known) await this.sayPaused(client, record, known, task, spec, Boolean(token.problem), !token.unreadable);
     if (!spec) throw new Error('Approve it again');
     if (token.unreadable) throw new Error('Your connections can’t be read, so nothing is copied');
     if (token.problem) throw new Error(`${token.problem}. Or switch this off to delete your cloud’s copy of the token.`);
@@ -368,17 +375,39 @@ export class MacPromptSync {
     if (!this.stillWanted(record, spec)) return;
     await this.trial(client, task, this.rows.get(id) ?? null);
     const held = this.rows.get(id);
-    if (held) await this.sayPaused(client, held, task, spec, false);
+    if (held) await this.sayPaused(client, record, held, task, spec, false);
     await this.syncState(client, spec);
   }
 
   /** Asked right before something is sent: the person may have switched it off, or its token back, during the pass. */
   private stillWanted(record: PromptCloudRecord, spec: PromptAutomationSpec): boolean {
     const now = promptCloudRecord(record.id);
-    return Boolean(now && !now.removed && now.approval?.sig === record.approval?.sig && !this.tokens(spec).problem);
+    if (!now || now.removed || now.approval?.sig !== record.approval?.sig) return false;
+    const tokens = this.tokens(spec);
+    return !tokens.problem && !tokens.unreadable;
   }
 
-  private async sayPaused(client: CloudClient, held: HostPromptRow, task: ScheduledTask, spec: PromptAutomationSpec | null, tokenGone: boolean, mayLift = true): Promise<void> {
+  /**
+   * Written down before the cloud may run it: from here this Mac claims each
+   * firing, also where the answer to the unpause is lost.
+   */
+  private claimFirst(id: string, held: HostPromptRow, spec: PromptAutomationSpec): void {
+    const record = promptCloudRecord(id);
+    if (!record) return;
+    const hostSpec = [spec, record.hostSpec].find((s) => s && promptSpecHash(s) === held.specHash) ?? spec;
+    putPromptCloudRecord({ ...record, hostSpec });
+    this.lifting.add(id);
+  }
+
+  private async sayPaused(
+    client: CloudClient,
+    record: PromptCloudRecord,
+    held: HostPromptRow,
+    task: ScheduledTask,
+    spec: PromptAutomationSpec | null,
+    tokenGone: boolean,
+    mayLift = true,
+  ): Promise<void> {
     if (task.enabled) this.saidOff.delete(held.id);
     const unsaid = !task.enabled && !this.saidOff.has(held.id);
     if (this.toPause(held, task, spec, tokenGone) === held.paused && !unsaid) return;
@@ -388,7 +417,12 @@ export class MacPromptSync {
     const paused = this.toPause(held, now, spec, tokenGone);
     // A phone's pause of a row already paused stays on the host until the Mac says its own.
     const takeOver = !now.enabled && !this.saidOff.has(held.id);
-    if ((paused === held.paused && !takeOver) || (!paused && !mayLift)) return;
+    if (paused === held.paused && !takeOver) return;
+    if (!paused) {
+      // Asked again here: it may have been switched off, or its token taken back, while the phone was asked.
+      if (!mayLift || !spec || !this.stillWanted(record, spec)) return;
+      this.claimFirst(held.id, held, spec);
+    }
     await this.send(client, held.id, { cmd: 'prompt-pause', id: held.id, paused });
     if (!now.enabled) this.saidOff.add(held.id);
   }

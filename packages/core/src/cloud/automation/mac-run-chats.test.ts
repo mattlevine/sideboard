@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { putPromptCloudRecord } from '../../store/schedule-prompt-cloud.js';
-import { createSchedule, deleteSchedule, getSchedule } from '../../store/schedules.js';
+import { createSchedule, deleteSchedule, getSchedule, updateSchedule } from '../../store/schedules.js';
 import { deleteThreadRecord, listThreads, readThread } from '../../store/thread-store.js';
 import type { ThreadMessage } from '../../types/thread.js';
 import type { CloudClient } from '../client/cloud-client.js';
@@ -18,6 +18,8 @@ let clock = 0;
 const made = new Set<string>();
 const pages = new Map<string, ThreadMessage[] | null>();
 let row: CloudRow;
+/** Long chats, by id: whether the machine runs. Stopped, only the newest page is there. */
+const long = new Map<string, boolean>();
 
 const ts = (n: number) => new Date(Date.UTC(2027, 0, 1, 8, n)).toISOString();
 
@@ -30,9 +32,12 @@ const client = {
   get state() {
     return { rows: { [row.workspaceId]: row } };
   },
-  request: async (message: { type: string; rid?: string; chatId?: string }) => {
-    const messages = pages.get(message.chatId!);
-    const result = messages ? { page: { messages, more: false, from: 0, status: 'idle', lastError: null }, live: false, at: 1 } : null;
+  request: async (message: { type: string; rid?: string; chatId?: string; before?: number }) => {
+    const running = long.get(message.chatId!);
+    const messages = message.before === undefined ? pages.get(message.chatId!) : null;
+    const result = messages
+      ? { page: { messages, more: running !== undefined, from: running === undefined ? 0 : 10, status: 'idle', lastError: null }, live: running === true, at: 1 }
+      : null;
     return { type: 'workspace-page-result', rid: message.rid, result };
   },
 } as unknown as CloudClient;
@@ -56,6 +61,7 @@ beforeEach(() => {
   previous = process.env.SIDEBOARD_APP_DATA;
   process.env.SIDEBOARD_APP_DATA = appData;
   pages.clear();
+  long.clear();
   id = createSchedule({ name: 'Morning check', prompt: 'Look.', when: { kind: 'every', every: '2h' }, createdBy: 'ui' }).id;
   putPromptCloudRecord({ id, approval: null, signedAt: 1, seal: '', removed: false });
   row = { workspaceId: 'ws_madeupmade', title: '', machine: null, lifecycle: 'live', setup: null, chats: {}, asks: {}, sources: {}, outOfDate: false, updatedAt: 1, promptAutomation: id, kind: 'automation' };
@@ -121,6 +127,44 @@ describe('chats of cloud runs', () => {
     ran('auto_found', 'Bed 4 is dry.');
     await expect(bring.home(id)).resolves.toBe(true);
     expect(here()).toEqual(['auto_found']);
+  });
+
+  it('brings home the end of a long run from a stopped workspace, and says the rest is not there', async () => {
+    ran('auto_long', 'Bed 4 is dry.');
+    long.set('auto_long', true);
+    const bring = chats();
+    // Running, an older page that did not come is asked for again.
+    await expect(bring.home(id)).resolves.toBe(false);
+    expect(here()).toEqual([]);
+    long.set('auto_long', false);
+    await expect(bring.home(id)).resolves.toBe(true);
+    const messages = readThread('auto_long')!.messages;
+    expect(messages[0]!.text).toContain('Only the end of it could be read. The rest is in your cloud.');
+    expect(messages.map((m) => m.text)).toContain('Bed 4 is dry.');
+  });
+
+  it('does not hold the state back for one archived on the phone that cannot be read', async () => {
+    ran('auto_put_away', 'Bed 4 is dry.', { archived: true });
+    const kept = pages.get('auto_put_away')!;
+    pages.set('auto_put_away', null);
+    const bring = chats();
+    await expect(bring.home(id)).resolves.toBe(true);
+    pages.set('auto_put_away', kept);
+    await bring.pass();
+    expect(here()).toEqual(['auto_put_away']);
+  });
+
+  it('keeps five quiet ones where the automation keeps its own chats open', async () => {
+    updateSchedule(id, { archiveChat: false });
+    const bring = chats();
+    ran('auto_found', 'Bed 4 is dry.');
+    for (let i = 1; i <= 8; i += 1) {
+      ran(`auto_q${i}`, 'OK');
+      await bring.pass();
+    }
+    expect(here().filter((chatId) => chatId.startsWith('auto_q'))).toHaveLength(5);
+    expect(readThread('auto_q8')!.status).toBe('archived');
+    expect(readThread('auto_found')!.status).toBe('idle');
   });
 
   it('does nothing where this copy of Sideboard did not approve', async () => {

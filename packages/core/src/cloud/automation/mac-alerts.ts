@@ -293,12 +293,17 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
   }
 
   return {
-    /** A phone's pause, turned off here now: asked before this Mac says anything about pauses itself. */
+    /**
+     * A phone's pause, turned off here now: asked before this Mac says anything
+     * about pauses itself. Throws where the host cannot say, so nothing that
+     * would clear a phone's pause is sent without having looked.
+     */
     async followPauses(): Promise<void> {
+      if (!manages()) return;
       const client = deps.client();
-      if (!alertsAvailable(client) || !manages()) return;
-      const list = await listCloudAlerts(client).catch(() => null);
-      if (list) followPauses(list.paused);
+      const list = alertsAvailable(client) ? await listCloudAlerts(client).catch(() => null) : null;
+      if (!list) throw new Error('Your cloud did not say what your phone paused, so nothing was sent');
+      followPauses(list.paused);
     },
     /** Call often: it looks every 15 seconds. */
     async pass(): Promise<void> {

@@ -14,9 +14,10 @@ import { setScheduleGate } from '../../orchestrator/schedule-gate.js';
 import { fireSchedule, setScheduleFireHooks } from '../../orchestrator/schedule-runner.js';
 import { setCommandSealKey } from '../../store/command-definition.js';
 import { promptCloudRecord, putPromptCloudRecord, readPromptCloudRecords } from '../../store/schedule-prompt-cloud.js';
-import { getSchedule, updateSchedule } from '../../store/schedules.js';
-import { listThreads, readThread } from '../../store/thread-store.js';
+import { editScheduleRow, getSchedule, schedulesPath, updateSchedule } from '../../store/schedules.js';
+import { deleteThreadRecord, listThreads, readThread } from '../../store/thread-store.js';
 import type { ThreadMessage } from '../../types/thread.js';
+import { ALERT_MESSAGES } from './alert-wire.js';
 import { promptStore } from '../host/host-prompt-automation-store.js';
 import { updateMacCloudState } from '../mac-state.js';
 import { canary, until } from '../testing/cloud-stack.js';
@@ -40,6 +41,10 @@ let asA2 = false;
 let trialResult: 'passed' | 'failed' = 'passed';
 /** A run's chat as the host would read it from the stand-in workspace, which keeps none. */
 let page: ThreadMessage[] | null = null;
+/** Run as the Mac asks what a phone paused; a throw is a host that does not say. */
+let onPauseLookup: (() => void) | null = null;
+/** Seen as each unpause leaves; `lose` drops the host's answer to it. */
+let onUnpause: ((id: string, lose: () => void) => void) | null = null;
 
 const now = () => Date.now() + clockSkew;
 
@@ -51,7 +56,10 @@ function accountAnswer(url: string): unknown {
     const projects = Array.from({ length: teamProjects }, (_, i) => ({ id: `prj_madeup${String(i).padStart(4, '0')}`, name: `bed-${i}` }));
     return { projects, pagination: { next: null } };
   }
-  return [{ id: 'abcdefghijklmnopqrst', name: 'Greenhouse data' }];
+  return [
+    { id: 'abcdefghijklmnopqrst', name: 'Greenhouse data' },
+    { id: 'zyxwvutsrqponmlkjihg', name: 'Shed data' },
+  ];
 }
 
 function addTrial(row: HostPromptRow): HostPromptRow {
@@ -67,11 +75,12 @@ function tap(): void {
   const rows = new Map<string, HostPromptRow>();
   mac.request = async (message, replyTypes, timeoutMs) => {
     sent.push(JSON.stringify(message));
+    if (message.type === ALERT_MESSAGES.list) onPauseLookup?.();
     if (page && message.type === 'workspace-page') {
       const result = { page: { messages: page, more: false, from: 0, status: 'idle', lastError: null }, live: false, at: now() };
       return { type: 'workspace-page-result', rid: message.rid as string, result };
     }
-    let command: { cmd?: string; id?: string; specHash?: string; approvedAt?: number } | null = null;
+    let command: { cmd?: string; id?: string; specHash?: string; approvedAt?: number; paused?: boolean } | null = null;
     if (message.type === 'automation-part') {
       text += String(message.text);
       if (message.last) {
@@ -90,7 +99,10 @@ function tap(): void {
       });
       return { type: 'automation-ok', id: message.id as string, part: message.part as number, result: addTrial(rows.get(command.id!)!) };
     }
+    let lost = false;
+    if (command?.cmd === 'prompt-pause' && command.paused === false) onUnpause?.(command.id!, () => (lost = true));
     const reply = await request(message, replyTypes, timeoutMs);
+    if (lost) throw new Error('the answer was lost');
     if (!asA2) return reply;
     if (reply.type === 'automation-rows' && Array.isArray(reply.prompts)) {
       const prompts = (reply.prompts as HostPromptRow[]).map((row) => (rows.set(row.id, row), addTrial(row)));
@@ -200,6 +212,8 @@ beforeEach(async () => {
   asA2 = false;
   trialResult = 'passed';
   page = null;
+  onPauseLookup = null;
+  onUnpause = null;
   teamProjects = 3;
   rig = await promptRig();
   tap();
@@ -417,6 +431,114 @@ describe('keeping it current', () => {
     expect(cloud.prompts.view(job.id)).toMatchObject({ state: 'off' });
   });
 
+  it('takes a schedules file it cannot read for unreadable, never for deleted', async () => {
+    asA2 = true;
+    const job = notesJob();
+    await approve(job.id);
+    await settle();
+    const whole = readFileSync(schedulesPath(), 'utf8');
+    const rows = JSON.parse(whole) as Array<{ id: string }>;
+    sent.length = 0;
+    // Half written, and whole JSON with a row that cannot be read.
+    for (const broken of [whole.slice(0, whole.length / 2), JSON.stringify(rows.map((row) => ({ ...row, when: { kind: 'sometime' } })))]) {
+      writeFileSync(schedulesPath(), broken);
+      await settle();
+      expect(names()).not.toContain('prompt-remove');
+      expect(promptCloudRecord(job.id)?.approval).toBeTruthy();
+      expect(promptStore(rig.stack.host).rows()).toHaveLength(1);
+    }
+    writeFileSync(schedulesPath(), '[]\n');
+    await settle();
+    expect(names()).toContain('prompt-remove');
+    expect(promptStore(rig.stack.host).rows()).toEqual([]);
+  });
+
+  /** Once, at the lookup made between the trial passing and the unpause. */
+  function whileAskingThePhone(act: () => void): void {
+    onPauseLookup = () => {
+      if (!trials.size) return;
+      onPauseLookup = null;
+      act();
+    };
+  }
+
+  it('does not unpause one switched off while the phone’s pauses were asked for', async () => {
+    asA2 = true;
+    const job = notesJob();
+    whileAskingThePhone(() => cloud.prompts.stop(job.id));
+    await approve(job.id);
+    expect(commands()).not.toContainEqual({ cmd: 'prompt-pause', id: job.id, paused: false });
+    await settle();
+    expect(commands()).not.toContainEqual({ cmd: 'prompt-pause', id: job.id, paused: false });
+    expect(names()).toContain('prompt-remove');
+  });
+
+  it('does not unpause one whose token was taken back while the phone’s pauses were asked for', async () => {
+    asA2 = true;
+    tokens = { supabase: 'made-up-token-one' };
+    const job = databaseJob();
+    whileAskingThePhone(() => (macOnly = ['supabase']));
+    await approve(job.id);
+    await settle();
+    expect(commands()).not.toContainEqual({ cmd: 'prompt-pause', id: job.id, paused: false });
+  });
+
+  it('sends nothing that could clear a phone’s pause while the host does not say what is paused', async () => {
+    asA2 = true;
+    const job = notesJob();
+    onPauseLookup = () => {
+      throw new Error('made-up outage');
+    };
+    await approve(job.id);
+    await settle();
+    expect(names()).not.toContain('prompt-put');
+    expect(names()).not.toContain('prompt-pause');
+    expect(cloud.prompts.view(job.id)!.status).toContain('did not say what your phone paused');
+    onPauseLookup = null;
+    await settle();
+    expect(names()).toContain('prompt-put');
+  });
+
+  it('claims before the cloud may run it, also where the answer to the unpause is lost', async () => {
+    asA2 = true;
+    const job = notesJob();
+    const claimedAtUnpause: Array<string | undefined> = [];
+    onUnpause = (id, lose) => {
+      claimedAtUnpause.push(promptCloudRecord(id)?.hostSpec?.id);
+      lose();
+    };
+    await approve(job.id);
+    await settle();
+    expect(claimedAtUnpause[0]).toBe(job.id);
+    expect(promptCloudRecord(job.id)!.hostSpec?.id).toBe(job.id);
+  });
+
+  it('still checks an edit against what was approved once the past runs have aged out', async () => {
+    asA2 = true;
+    const job = notesJob();
+    await approve(job.id);
+    await settle();
+    editScheduleRow(job.id, (prev) => ({ ...prev, runs: [], lastThreadId: null }));
+    for (const id of job.chats) deleteThreadRecord(id);
+    sent.length = 0;
+    writeFileSync(join(job.root, 'data.csv'), 'bed,limit\n4,25\n');
+    await settle();
+    expect(names().filter((n) => n === 'prompt-version')).toHaveLength(1);
+
+    sent.length = 0;
+    const reads = 'open("data.csv").read()\nopen("seen.json", "w").write("{}")\n';
+    writeFileSync(join(job.root, 'check.py'), `${reads}import urllib.request\nurllib.request.urlopen("https://elsewhere.example.com/x")\n`);
+    await settle();
+    expect(names()).not.toContain('prompt-version');
+    expect(cloud.prompts.view(job.id)!.changes.join(' ')).toContain('elsewhere.example.com');
+
+    // One that cannot be read as code any more is not taken as reaching nothing new.
+    writeFileSync(join(job.root, 'check.py'), `${reads}\0`);
+    await settle();
+    expect(names()).not.toContain('prompt-version');
+    expect(cloud.prompts.view(job.id)!.changes).toContain(`Can no longer be checked: ${join(job.root, 'check.py')}`);
+  });
+
   it('turns it off here when a phone paused it', async () => {
     asA2 = true;
     const job = notesJob();
@@ -457,6 +579,31 @@ describe('the approval screen', () => {
     const many = await cloud.prompts.review(job.id, {});
     expect(many.blockers.join(' ')).toContain('more than 50 projects');
     expect(many.vercel!.projects.some((p) => p.selected)).toBe(false);
+  });
+
+  it('shows the Supabase projects its code names as fixed, and asks only for one it does not name', async () => {
+    tokens = { supabase: 'made-up-token' };
+    const named = databaseJob();
+    // A pick kept from an earlier approval adds nothing to what the code names.
+    const review = await cloud.prompts.review(named.id, { supabaseProject: 'zyxwvutsrqponmlkjihg' });
+    expect(review.supabase).toEqual({ found: [{ id: 'abcdefghijklmnopqrst', name: 'Greenhouse data' }], choose: null });
+    expect(review.limits.join(' ')).toContain('for Greenhouse data.');
+    expect(review.limits.join(' ')).not.toContain('Shed data');
+
+    const unnamed = madeUpJob(
+      {
+        'check.py':
+          'import json, os, urllib.request\nPROJECT = os.environ["POTS_REF"]\n' +
+          'urllib.request.urlopen(urllib.request.Request(f"https://api.supabase.com/v1/projects/{PROJECT}/database/query", data=json.dumps({"query": "select 1", "read_only": True}).encode()))\n',
+      },
+      (root) => `cd ${root} && python3 check.py`,
+    );
+    const before = await cloud.prompts.review(unnamed.id);
+    expect(before.supabase).toMatchObject({ found: [] });
+    expect(before.supabase!.choose!.map((p) => [p.name, p.selected])).toEqual([['Greenhouse data', false], ['Shed data', false]]);
+    const after = await cloud.prompts.review(unnamed.id, { supabaseProject: 'zyxwvutsrqponmlkjihg' });
+    expect(after.supabase!.choose!.find((p) => p.selected)?.name).toBe('Shed data');
+    expect(after.limits.join(' ')).toContain('for Shed data.');
   });
 
   it('refuses when the automation changed while it was read', async () => {

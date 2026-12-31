@@ -2,7 +2,9 @@
  * The Mac's side of "Continue in cloud when the Mac is closed"
  * (docs/system/cloud-automations-mac.md): the inventory, the person's account
  * names and the Mac's own checks, put together as the approval screen; then the
- * signature. Nothing is sent here.
+ * signature. Nothing goes to the cloud here. The inventory has a model on this
+ * Mac read the job's prompt and files, so the screen is asked for only once the
+ * person has been told that and gone on.
  *
  * Only the desktop app can approve: the seal needs the command automations'
  * key, which no agent tool or CLI command loads.
@@ -147,14 +149,18 @@ async function accounts(taken: TakenInventory, answers: InventoryAnswers, tokens
     }
   }
   const supabase = taken.uses.limits?.supabase?.projects ?? [];
-  if (tokens?.supabase && (asks('supabase-project') || supabase.length)) {
+  if (tokens?.supabase && taken.supabase) {
+    const { named, open } = taken.supabase;
     try {
       const found = await supabaseProjects(tokens.supabase, fetchImpl);
       for (const p of found) out.names.set(p.id, p.name);
       const has = new Set(found.map((p) => p.id));
       const unknown = supabase.filter((id) => !has.has(id));
       if (unknown.length) out.problems.push(`The connected Supabase account does not have the project ${unknown.join(', ')}`);
-      out.supabase = { projects: picks(found, answers.supabaseProject ? [...supabase, answers.supabaseProject] : supabase) };
+      out.supabase = {
+        found: named.map((id) => ({ id, name: out.names.get(id) ?? id })),
+        choose: open ? picks(found, answers.supabaseProject ? [answers.supabaseProject] : []) : null,
+      };
     } catch (err) {
       out.problems.push(err instanceof Error ? err.message : String(err));
     }

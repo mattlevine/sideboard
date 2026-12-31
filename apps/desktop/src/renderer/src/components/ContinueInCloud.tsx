@@ -23,13 +23,16 @@ export function useCloudPromptLines(): Record<string, string> {
 
 /**
  * The switch on a saved prompt automation
- * (docs/system/cloud-automations-mac.md). Turning it on opens what one run
- * would use; nothing leaves the Mac until the person approves that. It shows
- * only when the cloud host can run prompt automations.
+ * (docs/system/cloud-automations-mac.md). Turning it on first says that
+ * preparing the list of what a run uses sends the job to Claude; nothing is
+ * sent until the person goes on, and nothing to the cloud until they approve
+ * the list. It shows only when the cloud host can run prompt automations.
  */
 export function ContinueInCloud({ id, unsaved }: { id: string; unsaved: boolean }) {
   const [view, setView] = useState<CloudPromptView | null>(null);
   const [review, setReview] = useState<CloudPromptReview | null>(null);
+  /** Told that preparing the list sends the job to Claude, and not yet gone on. */
+  const [asking, setAsking] = useState(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** Counts up when what is being worked out is no longer wanted. */
@@ -58,6 +61,7 @@ export function ContinueInCloud({ id, unsaved }: { id: string; unsaved: boolean 
 
   const open = (answers?: InventoryAnswers) =>
     act(async (current) => {
+      setAsking(false);
       const next = await window.sideboard.reviewCloudPrompt(id, answers);
       if (current()) setReview(next);
     });
@@ -77,6 +81,7 @@ export function ContinueInCloud({ id, unsaved }: { id: string; unsaved: boolean 
 
   const close = () => {
     wanted.current += 1;
+    setAsking(false);
     setWorking(false);
     setError(null);
     setReview(null);
@@ -89,7 +94,7 @@ export function ContinueInCloud({ id, unsaved }: { id: string; unsaved: boolean 
           type="checkbox"
           checked={on}
           disabled={working || (!on && unsaved)}
-          onChange={() => void (on ? stop() : open())}
+          onChange={() => (on ? void stop() : setAsking(!asking))}
         />
         Continue in cloud when the Mac is closed
       </label>
@@ -99,7 +104,7 @@ export function ContinueInCloud({ id, unsaved }: { id: string; unsaved: boolean 
         </div>
       ) : (
         <p className="settings-hint">
-          You see what a run uses before anything leaves this Mac. <SiteLink page="continueInCloud">What this does</SiteLink>
+          You see what a run uses before anything is copied to your cloud. <SiteLink page="continueInCloud">What this does</SiteLink>
         </p>
       )}
       {!on && unsaved && <p className="settings-hint">Save your changes first.</p>}
@@ -114,10 +119,25 @@ export function ContinueInCloud({ id, unsaved }: { id: string; unsaved: boolean 
       )}
       {on && (view.state === 'changed' || view.state === 'not-ready') && (
         <div className="settings-actions">
-          <button type="button" className="primary" disabled={working || unsaved} onClick={() => void open()}>
+          <button type="button" className="primary" disabled={working || unsaved || asking} onClick={() => setAsking(true)}>
             Review and approve again
           </button>
         </div>
+      )}
+      {asking && (
+        <>
+          <p className="settings-hint" role="status">
+            Preparing the list sends this job’s prompt and files to Claude{view.claude ? ', as running it does' : ''}.
+          </p>
+          <div className="settings-actions">
+            <button type="button" className="primary" disabled={working || unsaved} onClick={() => void open()}>
+              Continue
+            </button>
+            <button type="button" onClick={close}>
+              Cancel
+            </button>
+          </div>
+        </>
       )}
       {working && !review && (
         <p className="settings-hint" role="status">

@@ -66,7 +66,7 @@ Each automation lists its last 10 runs. History keeps the last 5 archived chats 
 
 If your [cloud](/docs/remote/) can run prompt automations, a saved prompt automation has **Continue in cloud when the Mac is closed**. It is off until you turn it on.
 
-Turning it on works out what one run uses and shows it to you: the prompt, the files and why each one, every database query in full, the sites it may reach, and what cannot follow it. Nothing leaves the Mac until you approve that, in the app. An agent or the command line cannot.
+Turning it on first tells you that preparing the list of what a run uses sends the job’s prompt and files to Claude, as running a Claude job does, and waits for you to continue. The list shows the prompt, the files and why each one, every database query in full, the sites it may reach, and what cannot follow. Nothing is copied to your cloud until you approve it, in the app. An agent or the command line cannot.
 
 - **What is copied:** the prompt, those files, and your Vercel or Supabase token when the job reads them. A connection set to **This Mac only** is never copied.
 - **Reach:** with a token or a project key it reaches only the sites you approved, plus GitHub and its AI model. Without one it can browse the web.

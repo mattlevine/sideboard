@@ -1,6 +1,6 @@
 # What a prompt automation uses
 
-The person does not describe an automation as files and limits: the Mac works it out and shows it once, as the approval ([cloud-automations-prompts.md](cloud-automations-prompts.md#what-a-run-uses)). `takeInventory(scheduleId, answers?)` (`cloud/automation/inventory/take-inventory.ts`) returns a `RunInventory`, with `asks`, `unchecked` and `outsideInstructions` beside it. The approval screen calls it ([cloud-automations-mac.md](cloud-automations-mac.md)); it sends nothing. It reads the job's code as text and runs none of it.
+The person does not describe an automation as files and limits: the Mac works it out and shows it once, as the approval ([cloud-automations-prompts.md](cloud-automations-prompts.md#what-a-run-uses)). `takeInventory(scheduleId, answers?)` (`cloud/automation/inventory/take-inventory.ts`) returns a `RunInventory`, with `asks`, `unchecked` and `outsideInstructions` beside it. The approval screen calls it ([cloud-automations-mac.md](cloud-automations-mac.md)), once the person has been told what is sent. It sends nothing to the cloud; its model is sent the prompt, commands and code. It reads the job's code as text and runs none of it.
 
 **The line it holds:** the automation's own folder and what the job actually uses, one file at a time. No folder is ever listed, because the folders beside a job's own can hold private material.
 
@@ -68,7 +68,7 @@ Supabase's log reads (`/analytics/endpoints/logs`) are SQL of its log store. The
 
 ## Re-check
 
-`TakenInventory.seen` keeps a stamp of every file looked at, except those a run writes, and what the job's words and code reach. `inventoryStale` compares stamps and the prompt, schedule and project. `inventoryChanges` reads the files again with the person's answers, asks no model, and returns what is reached now and was not: a file, instruction file, site, key, program, query, query the run would go without, Supabase project, Vercel id, team name or `--all`. Empty means an edit changed only contents, which follow without asking.
+`TakenInventory.seen` keeps a stamp of every file looked at, except those a run writes, and what the job's words and code reach. `inventoryStale` compares stamps and the prompt, schedule and project. `inventoryChanges` reads the files again with the person's answers, together with the ones the approval read (`seen.analyzed`, since past runs age out), asks no model, and returns what is reached now and was not: a file, instruction file, site, key, program, query, query the run would go without, Supabase project, Vercel id, team name or `--all`. A file the approval read that can no longer be read as code is returned too. Empty means an edit changed only contents, which follow without asking.
 
 ## What it can miss
 

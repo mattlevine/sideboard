@@ -23,6 +23,8 @@ export interface CloudPromptView {
   state: CloudPromptState;
   /** One or two short sentences under the switch. */
   status: string;
+  /** The job runs on Claude, which also prepares the list. */
+  claude: boolean;
   /** The line in the list; null: nothing to say. */
   line: string | null;
   approvedAt: number | null;
@@ -82,7 +84,12 @@ export interface CloudPromptReview {
     /** The list was cut. */
     more: boolean;
   } | null;
-  supabase: { projects: CloudPromptPick[] } | null;
+  supabase: {
+    /** Named by its code: always included. */
+    found: Array<{ id: string; name: string }>;
+    /** The account's, to say the one its code does not name; null: it names them all. */
+    choose: CloudPromptPick[] | null;
+  } | null;
   postsTo: { chatId: string; title: string } | null;
   /** To pick the chat it posts to, when that could not be told. */
   postChoices: Array<{ id: string; title: string }>;
@@ -99,7 +106,10 @@ export interface CloudPromptApi {
   getCloudPrompt(id: string): Promise<CloudPromptView | null>;
   /** The list line of each one that has something to say, by id. */
   listCloudPromptLines(): Promise<Record<string, string>>;
-  /** Works out what a run uses. Sends nothing. Takes a while the first time. */
+  /**
+   * Works out what a run uses, sending the job's prompt and files to Claude for
+   * that: call it only once the person has gone on. Nothing goes to the cloud.
+   */
   reviewCloudPrompt(id: string, answers?: InventoryAnswers): Promise<CloudPromptReview>;
   /** Asks the person once more in a native dialog; false: they said no. */
   approveCloudPrompt(token: string): Promise<boolean>;

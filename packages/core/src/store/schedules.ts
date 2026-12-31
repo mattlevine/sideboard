@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   computeNextRunAt,
@@ -132,30 +132,49 @@ function normalizeTask(raw: ScheduledTask): ScheduledTask {
   };
 }
 
-export function readAll(): ScheduledTask[] {
+/** `whole`: throws where the file, or a row of it, cannot be read, rather than leave it out. */
+function readRows(whole: boolean): ScheduledTask[] {
   const path = schedulesPath();
   if (!existsSync(path)) return [];
+  const unreadable = () => new Error('Your automations file can’t be read whole, so nothing is changed');
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(readFileSync(path, 'utf8')) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .map((row) => {
-        try {
-          return normalizeTask(row as ScheduledTask);
-        } catch {
-          return null;
-        }
-      })
-      .filter((row): row is ScheduledTask =>
-        Boolean(row?.id && (row.prompt || row.when?.kind === 'ticket-assigned')),
-      );
+    parsed = JSON.parse(readFileSync(path, 'utf8'));
   } catch {
+    if (whole) throw unreadable();
     return [];
   }
+  if (!Array.isArray(parsed)) {
+    if (whole) throw unreadable();
+    return [];
+  }
+  return parsed.flatMap((raw) => {
+    try {
+      const row = normalizeTask(raw as ScheduledTask);
+      if (row.id && (row.prompt || row.when.kind === 'ticket-assigned')) return [row];
+    } catch {
+      // Judged below.
+    }
+    if (whole) throw unreadable();
+    return [];
+  });
 }
 
+export function readAll(): ScheduledTask[] {
+  return readRows(false);
+}
+
+/** Throws when the file cannot be read whole, so a caller never takes that for "deleted". */
+export function listSchedulesStrict(): ScheduledTask[] {
+  return readRows(true);
+}
+
+/** Replaced in one step: another process never reads half of it. */
 export function writeAll(rows: ScheduledTask[]): void {
-  writePrivateFile(schedulesPath(), `${JSON.stringify(rows, null, 2)}\n`);
+  const path = schedulesPath();
+  const tmp = `${path}.${process.pid}.tmp`;
+  writePrivateFile(tmp, `${JSON.stringify(rows, null, 2)}\n`);
+  renameSync(tmp, path);
 }
 
 /** Read-modify-write one row by exact id. `edit` returns null to leave it. Null when the id is gone. */

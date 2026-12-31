@@ -113,7 +113,7 @@ export CURSOR_API_KEY=&quot;cursor_...&quot;</code></pre>
 <p>Each automation lists its last 10 runs. History keeps the last 5 archived chats it started.</p>
 <h2 id="continue-in-cloud">Continue in cloud</h2>
 <p>If your <a href="/docs/remote/">cloud</a> can run prompt automations, a saved prompt automation has <strong>Continue in cloud when the Mac is closed</strong>. It is off until you turn it on.</p>
-<p>Turning it on works out what one run uses and shows it to you: the prompt, the files and why each one, every database query in full, the sites it may reach, and what cannot follow it. Nothing leaves the Mac until you approve that, in the app. An agent or the command line cannot.</p>
+<p>Turning it on first tells you that preparing the list of what a run uses sends the job’s prompt and files to Claude, as running a Claude job does, and waits for you to continue. The list shows the prompt, the files and why each one, every database query in full, the sites it may reach, and what cannot follow. Nothing is copied to your cloud until you approve it, in the app. An agent or the command line cannot.</p>
 <ul>
 <li><strong>What is copied:</strong> the prompt, those files, and your Vercel or Supabase token when the job reads them. A connection set to <strong>This Mac only</strong> is never copied.</li>
 <li><strong>Reach:</strong> with a token or a project key it reaches only the sites you approved, plus GitHub and its AI model. Without one it can browse the web.</li>

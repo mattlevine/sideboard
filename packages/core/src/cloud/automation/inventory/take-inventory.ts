@@ -3,7 +3,8 @@
  * (docs/system/cloud-automations-inventory.md): what its job uses, worked out
  * so the person does not have to describe it. It reads past runs and follows
  * the files they name, has a model propose with a reason for each, and holds
- * that to the code gate. It sends nothing and runs none of the job's code.
+ * that to the code gate. It sends nothing to the cloud and runs none of the
+ * job's code; the model is sent the job's prompt, commands and code.
  */
 import { posix } from 'node:path';
 import { canonicalJson, sha256B64url, utf8 } from '../../encoding.js';
@@ -14,7 +15,7 @@ import { listProjectId } from '../../list-ids.js';
 import { namedFileStamp } from '../named-files.js';
 import { parseRunUses } from '../run-uses-spec.js';
 import type { RunInventory, RunUses, TakeInventory } from '../run-uses.js';
-import type { PromptProject } from '../prompt-types.js';
+import type { InventorySeen, PromptProject } from '../prompt-types.js';
 import type { InventoryAnswers, InventoryAsk } from './asks.js';
 import { gateFiles, isFileThere, passing, type Candidate, type Gated, type GateRules, type ListedFile } from './file-gate.js';
 import { followFiles, under, type Followed, type Found } from './follow-files.js';
@@ -26,14 +27,7 @@ import { readsLogSource } from './source-logs.js';
 import { readQueries, unchecked, type QueryRead, type Unchecked } from './source-queries.js';
 import { linkedVercel, VERCEL_IDS, vercelScope } from './vercel-ids.js';
 
-export interface InventorySeen {
-  /** Path → what was there, for every file looked at. */
-  stamps: Record<string, string | null>;
-  /** What the job's words and code reach, whether or not it was listed. */
-  reach: string[];
-  /** The prompt, schedule and project it was taken for. */
-  basis: string;
-}
+export type { InventorySeen };
 
 /** A `RunInventory`, with what the approval screen asks and shows apart, and what tells later whether it holds. */
 export interface TakenInventory extends RunInventory {
@@ -41,6 +35,8 @@ export interface TakenInventory extends RunInventory {
   asks: InventoryAsk[];
   /** Queries the run cannot send: shown apart from `notCovered`'s notes, and switched on only once accepted. */
   unchecked: Unchecked[];
+  /** The Supabase projects its code names, and whether the person has one to say. */
+  supabase: Parts['supabase'];
   /** Listed instruction and memory files from outside the job's folder: shown apart, and `without` removes them. */
   outsideInstructions: string[];
   seen: InventorySeen;
@@ -92,7 +88,7 @@ function instructionFiles(task: ScheduledTask, past: PastRuns, followed: Followe
   return [...out].map(([path, why]) => ({ path, why }));
 }
 
-async function collect(scheduleId: string, deps: InventoryDeps, answers: InventoryAnswers = {}): Promise<Collected> {
+async function collect(scheduleId: string, deps: InventoryDeps, answers: InventoryAnswers = {}, keep?: InventorySeen['analyzed']): Promise<Collected> {
   const task = deps.task(scheduleId);
   if (!task) throw new Error(`Automation not found: ${scheduleId}`);
   const { home } = deps;
@@ -107,7 +103,7 @@ async function collect(scheduleId: string, deps: InventoryDeps, answers: Invento
   }
 
   const past = readPastRuns({ task, chat: deps.chat }, { home, cwd: home });
-  const followed = followFiles({ prompt: task.prompt, past, projectPath: repoPath, home, privateDirs: deps.privateDirs });
+  const followed = followFiles({ prompt: task.prompt, past, projectPath: repoPath, home, privateDirs: deps.privateDirs, keep });
   if (!past.runs) blockers.push('Run it on this Mac first: what it uses is read from its runs');
 
   const own = (path: string) => followed.jobDirs.some((dir) => under(dir, path)) || (repoPath !== null && under(repoPath, path));
@@ -119,6 +115,10 @@ async function collect(scheduleId: string, deps: InventoryDeps, answers: Invento
     if (without.has(path)) continue;
     const had = candidates.get(path);
     candidates.set(path, { read: true, write: false, needed: false, ...had, path, instructions: true, coded: true, why: [why] });
+  }
+  for (const path of keep?.instructions ?? []) {
+    if (candidates.get(path)?.instructions || without.has(path) || !isFileThere(path)) continue;
+    candidates.set(path, { path, read: true, write: false, needed: false, instructions: true, coded: true, why: ['Approved before'] });
   }
   // `@path` in an instruction file loads another with it.
   for (const c of [...candidates.values()].filter((x) => x.instructions)) {
@@ -165,7 +165,13 @@ async function collect(scheduleId: string, deps: InventoryDeps, answers: Invento
   // A file the job writes changes with every run: that is not a change to what it uses.
   const written = new Set([...candidates.values()].filter((c) => c.write && !c.needed && !c.instructions).map((c) => c.path));
   const stamps = Object.fromEntries(Object.entries({ ...followed.stamps, ...Object.fromEntries(link.from.map((p) => [p, namedFileStamp(p)])) }).filter(([path]) => !written.has(path)));
-  return { task, past, followed, project, repoPath, candidates, rules, blockers, own, queryTexts, seen: { stamps, reach: [...new Set(reach)].sort(), basis: basisOf(task, repoPath) } };
+  const analyzed = {
+    cwd: followed.cwd,
+    read: followed.read,
+    runs: [...followed.runs].sort(),
+    instructions: [...candidates.values()].filter((c) => c.instructions).map((c) => c.path).sort(),
+  };
+  return { task, past, followed, project, repoPath, candidates, rules, blockers, own, queryTexts, seen: { stamps, reach: [...new Set(reach)].sort(), basis: basisOf(task, repoPath), analyzed } };
 }
 
 function importsOf(path: string, deps: InventoryDeps): string[] {
@@ -307,6 +313,7 @@ export async function takeInventoryWith(scheduleId: string, deps: InventoryDeps,
     notCovered: [...new Set(notCovered)],
     blockers: [...new Set(blockers)],
     asks,
+    supabase: parts.supabase,
     unchecked: lost,
     outsideInstructions: uses.instructions.filter((p) => !c.own(p)),
     seen: { ...c.seen, stamps: { ...c.seen.stamps, ...Object.fromEntries(stamped.map((p) => [p, namedFileStamp(p)])) } },
@@ -341,7 +348,8 @@ export function inventoryStale(taken: Pick<TakenInventory, 'seen'>, task: Schedu
 /**
  * What the job's words and code reach now that they did not when `approved` was
  * taken, in words. Empty: an edit changed no more than contents, which follow
- * without asking. It reads the files again and asks no model.
+ * without asking. It reads the files again and asks no model. A file the
+ * approval read and this cannot is reported too: what it reaches is not known.
  */
 export async function inventoryChanges(
   scheduleId: string,
@@ -350,9 +358,14 @@ export async function inventoryChanges(
   /** As the approval was taken: a file the person left out is not one it newly reaches. */
   answers: InventoryAnswers = {},
 ): Promise<string[]> {
-  const now = await collect(scheduleId, deps, answers);
-  const before = new Set(approved.seen.reach);
-  return now.seen.reach.filter((item) => !before.has(item)).map((item) => inWords(item, now.queryTexts));
+  const { analyzed, reach } = approved.seen;
+  const now = await collect(scheduleId, deps, answers, analyzed);
+  const before = new Set(reach);
+  const read = new Set(now.followed.read);
+  return [
+    ...now.seen.reach.filter((item) => !before.has(item)).map((item) => inWords(item, now.queryTexts)),
+    ...(analyzed?.read ?? []).filter((path) => isFileThere(path) && !read.has(path)).map((path) => `Can no longer be checked: ${path}`),
+  ];
 }
 
 function inWords(item: string, queries: ReadonlyMap<string, string>): string {
