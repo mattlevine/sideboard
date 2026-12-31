@@ -26,37 +26,23 @@ The Mac is to work this out and show it once, as the approval (`RunInventory`, `
 | `source`, `instructions` | Files it reads, read-only; `instructions` are the agent's instruction and memory files |
 | `state` | Files it writes, data only (`state-file-rule.ts`); they come back to the Mac |
 | `limits` | The connections it uses (`vercel`, `supabase`) and what each may be asked, as a command grant's |
+| `queries` | Every database query it may send, in the exact text: at most 100, 8,000 characters each and 100,000 together, with no hidden characters |
 | `projectKeys` | The project's cloud keys it gets, by name. Never a connection's token, GitHub's or an agent's own |
 | `mcp`, `tools` | Shared MCP servers by id; programs it needs |
 | `network` | `sealed` with the sites it may reach, or `open` |
 | `command` | A program the job always runs |
 | `postsTo` | The Mac chat it posts to, and the agent for a cloud chat that stands in for it |
 
-Files are single files under the Mac's home folder (`named-files.ts`), at most 50 together and 5 MB each for source and state. A path spelled as a folder is refused; the parser reads no disk, so a folder spelled like a file is the Mac's to refuse when it reads it (`readNamedFile`). Nor may a run name a file of keys or a sign-in, to read or to write (`secret-paths.ts`): `.env` files, key files, the tools' sign-in folders, anything in `~/.claude` or `~/.codex` that is not an instruction or memory file, and `~/Library` outside synced documents, Sideboard's own app data with it. A command automation's files are checked as before.
+Files are single files under the Mac's home folder (`named-files.ts`), at most 50 together and 5 MB each for source and state. A path spelled as a folder is refused; the parser reads no disk, so a folder spelled like a file is the Mac's to refuse when it reads it (`readNamedFile`). Nor may a run name a file of keys or a sign-in, to read or to write (`secret-paths.ts`): `.env` files (also `prod.env` and the like), key, secrets and service-account files, the tools' sign-in folders, anything in `~/.claude` or `~/.codex` that is not an instruction or memory file, and `~/Library` outside synced documents, Sideboard's own app data with it. A command automation's files are checked as before.
 
 A site is a public host name; private names, GitHub, the connections' vendors and the agents' vendors are never listed.
 
 - **A sealed run** (`isSealedRun`) is to reach only its sites, its connections' vendor hosts and what its agent and GitHub need: no web tools, no GitHub writes, no HTML artifacts, no remote images.
 - **An open run holds nothing that reads data** (`readsData`): no connection, project key or MCP server. The parser refuses the mix.
-- **Database queries are pre-approved.** A run nobody watches may send an `sql` query only when it is one already approved, word for word (`queryAllowed`). The approved ones are recorded from a run of `command` with no agent in it (below), so a job with no command sends none. Logs and metrics are bound by `limits`.
+- **Database queries are pre-approved.** A run nobody watches may send an `sql` query only when the signed spec carries it, word for word (`queryAllowed`). The Mac is to read them from the approved source without running it, so one sent only when something is found is covered, and to show them with the rest; where it cannot read one, it says so (`RunInventory.notCovered`) and the cloud refuses that query. Nothing the run does adds one. A script that writes the date, or anything else that changes, into a query sends a text nobody approved: the database has to work it out (`now()`). Logs and metrics are bound by `limits`, not by their text.
 - **One machine is sealed or open for good** (`PromptAutomationRef.sealed`): a change makes a new workspace.
 
 Nothing enforces the sealed rules or the query list yet, so the host does not run a spec that needs them (below). Nor does it narrow to `projectKeys` and `mcp` yet: a run still gets every confirmed cloud-only key of its project and every shared MCP server offered to its workspace, also when its spec lists none. Narrowing both is the host's storage slice (below), and `host-prompt-automation-release.test.ts` fails if the feature is listed while either is not narrowed.
-
-### The record run
-
-The wire is defined (`run-folder-wire.ts`, `run-uses.ts`); neither side is built. It is needed by a command with a database connection (`needsRecordRun`).
-
-| Step | Who | What |
-|---|---|---|
-| Ask | host | After the bundle and before `prompt-run`: `run-record`, when `recordRunAsk` says so, with the commit this version was last recorded at. With no project, a version is recorded once; with one, the workspace is always asked, since its checkout moves |
-| Run | workspace | Reset the checkout. Still at that commit: answer `ran: false`. Else lay the bundle out, answer, and run the command as its own user with no agent process alive. Nothing is posted and what it writes is discarded |
-| Environment | host | One launch-env request with harness `record` (`RECORD_LAUNCH`), answered once, for that run's machine: the listed project keys and the connections' placeholders. No sign-in, no MCP server |
-| Return | workspace | `run-return` with `of: 'record'`, `pending` until the command ends, then the command's record and no state (`parseRecordReturn`) |
-| Keep | host | `RunApproved`: version, commit and the queries its own proxy saw, encrypted beside the approvals and removed with the automation. Stored only if the command counted and nothing was refused; otherwise the run fails with why |
-| Use | host | A turn may send `approvedQueries(version, …)` and no other query. The `prompt-run` stays on the recorded commit |
-
-A query the command sends only when it finds something is not recorded, and one with the date written into its text matches once.
 
 ## A Mac that does not claim them
 
@@ -82,7 +68,7 @@ Before the claim layer counts the time limit against a run it is not following, 
 | `cloud/automation/prompt-types.ts` | Spec, signed approval, upload commands, host row, Mac and host records, feature name, limits |
 | `cloud/automation/prompt-spec.ts` | `parsePromptSpec`, sign and verify, `promptVersionOf`, `promptRunLimitMs`, `claimedPrompt`, `parsePromptCommand` |
 | `cloud/automation/run-uses.ts`, `run-uses-spec.ts`, `secret-paths.ts` | What a run uses, the Mac inventory's shape, the parsers of both uses and files, and the files never named |
-| `cloud/workspace/run-folder-wire.ts` | A run's files to the workspace (`run-files`), the record run (`run-record`) and what comes back (`run-return`), in parts |
+| `cloud/workspace/run-folder-wire.ts` | A run's files to the workspace (`run-files`) and its state back (`run-return`), in parts |
 | `cloud/automation/cloud-switch.ts` | The label, and `isCloudSwitchOn(record)`. An existing command approval reads as on |
 | `cloud/automation/types.ts` | `ClaimedAutomation` |
 | `cloud/workspace/wire.ts` | `WorkspaceKind`, `hasNoCheckout`, `PromptAutomationRef` on the boot |
@@ -113,7 +99,7 @@ A claim on the Mac exists only in the desktop app. `run_schedule` from an agent'
 
 ## In the workspace
 
-Built (`cloud/workspace/`): the image says it runs the `automation` kind, and takes a `prompt-run` operation only from `PROMPT_RUN_PRINCIPAL`. Nothing lays a run's files out, records or returns yet: it ignores `run-files`, `run-record` and `run-return`, and refuses a `prompt-run` that names a `bundle`.
+Built (`cloud/workspace/`): the image says it runs the `automation` kind, and takes a `prompt-run` operation only from `PROMPT_RUN_PRINCIPAL`. Nothing lays a run's files out or returns them yet: it ignores `run-files` and `run-return`, and refuses a `prompt-run` that names a `bundle`.
 
 | File | Does |
 |---|---|
@@ -126,6 +112,7 @@ Built (`cloud/workspace/`): the image says it runs the `automation` kind, and ta
 - **A run id runs once**, whatever operation carries it. The same operation id sent again, also after either side restarts, is answered from its receipt on the volume (a refusal included); another operation id for a run already taken answers `applied` with `already`.
 - **The reset happens inside the run's turn**, in setup's queue, not while the operation is handled: a first run waits for the clone and setup, and Stop still works. A reset that fails ends the run with the reason, and the agent is not started. The host's own follow-up to that turn (the runner's retry or crash-continue, which answers no message) resets first too, so it cannot start on an earlier run's files. A message the person sends afterwards is theirs and runs on the files as they are.
 - **Nothing is thrown away.** Uncommitted and untracked files are stashed, a commit that only that checkout holds gets a `sideboard/kept-…` branch, and ignored files stay.
+- **The reset is not a clean checkout.** An earlier run's agent had a shell there, and a file marked skip-worktree, one listed in `.git/info/exclude` or a rewritten remote URL outlives the reset. Nothing may be trusted because it ran.
 - **Only an automation's own workspace is reset**, only when asked, and only when it has a repository. A `prompt-run` into a person's workspace runs on the files as they are.
 - **Refused while another chat there is working**, when it would reset: the files would move under it.
 - **A new run chat is `startedBy: person`**: they signed its words. An existing chat keeps its settings.
@@ -156,9 +143,9 @@ Built, and reached where the host lists both features (`CloudHostOptions.lists`;
 
 ### Later
 
-- **A run's folder** (workspace): take `run-files` (`parseRunBundle`), lay source read-only and state writable at their Mac paths after any reset, apply `sealed` from the boot, answer `run-return` with the state of a turn that counted and the paths that were missing, and run the command of `run-record` (the Run and Return rows above).
-- **Storage** (host): the files, keys, versions and state sets of `PromptAutomationCommand`, checked with `runFilesProblem`, `verifySet` and `promptVersionOf`; send the bundle, keep its `runDigest` for a resend, take the return with `parseRunReturn`; take `prompt-keys` only where `runKeysProblem` is null for the held spec (the command carries none; `prompt-put` is checked by its parser); release only the spec's `projectKeys` and offer only the MCP servers in `mcp`; the Ask, Environment, Keep and Use rows above.
-- **Keys and limits** (host proxy): the connections' tokens stay with the host, the sealed rules, each run's requests held to `limits` and `queryAllowed`, and recorded during a record run.
-- **Inventory** (Mac): a `TakeInventory`. It also has to keep secrets out of the files it proposes: the parser goes by the path, so a key in a file with an ordinary name passes it.
+- **A run's folder** (workspace): take `run-files` (`parseRunBundle`), lay source read-only and state writable at their Mac paths after any reset, apply `sealed` from the boot, answer `run-return` with the state of a turn that counted and the paths that were missing. It runs `command` as its own user, and not on code an earlier agent could have changed.
+- **Storage** (host): the files, keys, versions and state sets of `PromptAutomationCommand`, checked with `runFilesProblem`, `verifySet` and `promptVersionOf`; send the bundle, keep its `runDigest` for a resend, take the return with `parseRunReturn`; take `prompt-keys` only where `runKeysProblem` is null for the held spec (the command carries none; `prompt-put` is checked by its parser); release only the spec's `projectKeys` and offer only the MCP servers in `mcp`.
+- **Keys and limits** (host proxy): the connections' tokens stay with the host, the sealed rules, and each run's requests held to `limits` and, for database queries, to the spec's `queries` (`queryAllowed`).
+- **Inventory** (Mac): a `TakeInventory`. It reads each query as the exact text the source sends and lists the rest in `notCovered`. A source edit that changes them is a changed spec, which waits for the person, so it is not sent as a new version under the old one. A trial run before arming exercises what only happens when something is found, on made-up data, or says it did not. It also has to keep secrets out of the files it proposes: the parser goes by the path, so a key in a file with an ordinary name passes it.
 - **Approval and the way home** (Mac): `PromptCloudRecord` in a file of its own, the upload, and what the Mac does with a row that has `promptAutomation`. Until then, such a row is a cloud workspace like any other to the Mac, and its return carries files: a chat-only return needs `noCheckout` for the kind in `cloud/workspace/handover.ts`. A host without `prompt-automations` lists no rows, so the Mac claims none. The upload turns `scheduleProjectPath` into `PromptProject`. `prompt-remove` archives the workspace, so chats that should stay reachable there go home first.
 - **A run already going on the Mac** continuing in the cloud, chat-bound automations, data files, orchestration tools and the ticket trigger.

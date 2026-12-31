@@ -1,9 +1,9 @@
 /** F17: what a cloud run uses, and the files that go with it (docs/system/cloud-automations-prompts.md). All data is made up. */
 import { describe, expect, it } from 'vitest';
 import { USES_NOTHING } from '../testing/run-uses-fixture.js';
-import { parseRecordReturn, parseRunBundle, parseRunRecordAnswer, parseRunReturn, RUN_PART_CHARS, RUN_PARTS_MAX, runDigest, runParts, type RunBundle, type RunReturn } from '../workspace/run-folder-wire.js';
+import { parseRunBundle, parseRunReturn, RUN_PART_CHARS, RUN_PARTS_MAX, runDigest, runParts, type RunBundle, type RunReturn } from '../workspace/run-folder-wire.js';
 import { parseRunUses, runFilesProblem, runHostProblem } from './run-uses-spec.js';
-import { approvedQueries, connectionsOf, needsRecordRun, queryAllowed, recordRunAsk, RUN_FILES_MAX, RUN_HOSTS_MAX, type RunApproved, type RunUses } from './run-uses.js';
+import { connectionsOf, queryAllowed, RUN_FILES_MAX, RUN_HOSTS_MAX, RUN_QUERIES_CHARS, RUN_QUERIES_MAX, RUN_QUERY_CHARS, type RunUses } from './run-uses.js';
 import type { AutomationFile, AutomationQuery } from './types.js';
 
 const HOME = '/Users/alex';
@@ -16,6 +16,7 @@ const uses: RunUses = {
   state: [`${AT}/last.json`],
   limits: { supabase: { projects: ['widgets'], settingFields: [], maxWindowMinutes: 60 }, maxRequestsPerRun: 20 },
   projectKeys: [],
+  queries: [{ project: 'widgets', text: 'select count(*) from parts' }],
   mcp: ['catalogue'],
   tools: ['python3'],
   network: { mode: 'sealed', hosts: ['status.example.com'] },
@@ -53,9 +54,9 @@ describe('what a run uses', () => {
     ['a file that is where it starts', { source: [AT] }],
     ['more files than the cap', { source: Array.from({ length: RUN_FILES_MAX }, (_, i) => `${AT}/f${i}.py`) }],
     ['more sites than the cap', { network: { mode: 'sealed', hosts: Array.from({ length: RUN_HOSTS_MAX + 1 }, (_, i) => `s${i}.example.com`) } }],
-    ['a connection on an open network', { network: open, mcp: [] }],
-    ['a project key on an open network', { network: open, limits: null, mcp: [], projectKeys: ['WIDGET_TOKEN'] }],
-    ['an MCP server on an open network', { network: open, limits: null }],
+    ['a connection on an open network', { network: open, mcp: [], queries: [] }],
+    ['a project key on an open network', { network: open, limits: null, queries: [], mcp: [], projectKeys: ['WIDGET_TOKEN'] }],
+    ['an MCP server on an open network', { network: open, limits: null, queries: [] }],
     ['a connection’s token as a project key', { projectKeys: ['SUPABASE_ACCESS_TOKEN'] }],
     ['an agent’s own key', { projectKeys: ['CLAUDE_CODE_OAUTH_TOKEN'] }],
     ['limits that name no vendor', { limits: { maxRequestsPerRun: 1 } }],
@@ -93,6 +94,17 @@ describe('what a run uses', () => {
     `${AT}/.env.local`,
     `${AT}/.Env.production`,
     `${AT}/.envrc`,
+    `${AT}/prod.env`,
+    `${AT}/secrets.env`,
+    `${AT}/.env-local`,
+    `${AT}/.env_prod`,
+    `${AT}/prod.env.bak`,
+    `${AT}/service-account.json`,
+    `${AT}/serviceAccountKey.json`,
+    `${AT}/acme-service-account-4f.json`,
+    `${AT}/client_secret_web.json`,
+    `${AT}/secrets.yaml`,
+    `${AT}/token.json`,
     `${HOME}/.claude/.credentials.json`,
     `${HOME}/.claude.json`,
     `${HOME}/.claude/settings.json`,
@@ -129,56 +141,47 @@ describe('what a run uses', () => {
     `${HOME}/.codex/AGENTS.md`,
     `${AT}/env.example`,
     `${AT}/keys.py`,
+    `${AT}/env.py`,
+    `${AT}/environment.json`,
+    `${AT}/accounts.json`,
+    `${AT}/tokenizer.py`,
     `${HOME}/Library/Mobile Documents/com~apple~CloudDocs/stock/parts.csv`,
   ])('still takes %s', (path) => {
     expect(parseRunUses({ ...USES_NOTHING, source: [path] }, HOME)).not.toBeNull();
   });
 
-  it('sends a database query only as approved, and other reads within their limits', () => {
-    const approved: AutomationQuery[] = [{ kind: 'sql', project: 'widgets', text: 'select count(*) from parts' }];
-    expect(queryAllowed(approved[0]!, approved)).toBe(true);
-    expect(queryAllowed({ ...approved[0]!, text: 'select * from parts' }, approved)).toBe(false);
-    expect(queryAllowed({ ...approved[0]!, project: 'gadgets' }, approved)).toBe(false);
-    expect(queryAllowed(approved[0]!, [])).toBe(false);
+  it('sends a database query only as the signed spec carries it, and other reads within their limits', () => {
+    const approved = uses.queries;
+    const sql: AutomationQuery = { kind: 'sql', ...approved[0]! };
+    expect(queryAllowed(sql, approved)).toBe(true);
+    expect(queryAllowed({ ...sql, text: 'select * from parts' }, approved)).toBe(false);
+    expect(queryAllowed({ ...sql, text: `${sql.text} ` }, approved)).toBe(false);
+    expect(queryAllowed({ ...sql, project: 'gadgets' }, approved)).toBe(false);
+    expect(queryAllowed(sql, [])).toBe(false);
     expect(queryAllowed({ kind: 'log', project: 'widgets', text: 'select 1' }, [])).toBe(true);
     expect(queryAllowed({ kind: 'metrics', project: 'widgets', text: '{}' }, [])).toBe(true);
   });
-});
 
-describe('a command job’s queries', () => {
-  const held: RunApproved = { v: 2, version: 'v1', commit: 'a'.repeat(40), queries: [{ kind: 'sql', project: 'widgets', text: 'select count(*) from parts' }] };
-  const run = { uses, project: true, version: 'v1' };
-
-  it('are recorded by a run of the command, asked for when there may be something new', () => {
-    expect(needsRecordRun(uses)).toBe(true);
-    expect(recordRunAsk(run, null)).toEqual({ recorded: null });
-    expect(recordRunAsk(run, held)).toEqual({ recorded: held.commit });
-    expect(recordRunAsk({ ...run, version: 'v2' }, held)).toEqual({ recorded: null });
-    // With no checkout nothing moves under a version.
-    expect(recordRunAsk({ ...run, project: false }, { ...held, commit: null })).toBeNull();
-    expect(recordRunAsk({ ...run, uses: { ...uses, command: null } }, null)).toBeNull();
-    expect(recordRunAsk({ ...run, uses: { ...uses, limits: null } }, null)).toBeNull();
+  const query = (text: string, project = 'widgets') => ({ project, text });
+  it('takes queries that read over several lines, with no command to run them', () => {
+    const many = { ...uses, command: null, queries: [query('select id\n\tfrom parts\n where kind = \'bolt\''), query('select 2')] };
+    expect(parseRunUses(many, HOME)).toEqual(many);
   });
 
-  it('are what that version may send, and nothing for another', () => {
-    expect(queryAllowed(held.queries[0]!, approvedQueries('v1', held))).toBe(true);
-    expect(queryAllowed(held.queries[0]!, approvedQueries('v2', held))).toBe(false);
-    expect(approvedQueries('v1', null)).toEqual([]);
-  });
-
-  it('come from a machine that says it ran the command and kept no state', () => {
-    expect(parseRunRecordAnswer({ ok: true, commit: null, ran: true })).not.toBeNull();
-    expect(parseRunRecordAnswer({ ok: true, commit: held.commit, ran: false })).toEqual({ ok: true, commit: held.commit, ran: false });
-    expect(parseRunRecordAnswer({ ok: false, error: 'no checkout' })).not.toBeNull();
-    expect(parseRunRecordAnswer({ ok: true, commit: 'main', ran: true })).toBeNull();
-    expect(parseRunRecordAnswer({ ok: true, commit: null })).toBeNull();
-
-    const command = { attempts: [{ status: 'exit 0', output: '' }], quiet: true, counted: true };
-    const back = { v: 2, run: 'cloud-1', state: null, command, missing: [] };
-    const sent = { run: 'cloud-1', uses };
-    expect(parseRecordReturn(JSON.stringify(back), sent)).toEqual(back);
-    expect(parseRecordReturn(JSON.stringify({ ...back, state: [file(`${AT}/last.json`, 'state', '{}')] }), sent)).toBeNull();
-    expect(parseRecordReturn(JSON.stringify({ ...back, command: null }), sent)).toBeNull();
+  it.each<[string, Partial<Record<keyof RunUses, unknown>>]>([
+    ['a query with no database connection', { limits: null }],
+    ['a query of a project the limits do not name', { queries: [query('select 1', 'gadgets')] }],
+    ['the same query twice', { queries: [query('select 1'), query('select 1')] }],
+    ['an empty query', { queries: [query(' \n')] }],
+    ['text the screen would not show as it is', { queries: [query('select 1 \u202e--')] }],
+    ['a zero-width character', { queries: [query('select\u200b 1')] }],
+    ['a query that is too long', { queries: [query(`select '${'x'.repeat(RUN_QUERY_CHARS)}'`)] }],
+    ['more queries than the cap', { queries: Array.from({ length: RUN_QUERIES_MAX + 1 }, (_, i) => query(`select ${i}`)) }],
+    ['more query text than the cap', { queries: Array.from({ length: 20 }, (_, i) => query(`select ${i} -- ${'x'.repeat(RUN_QUERIES_CHARS / 20)}`)) }],
+    ['a query with a kind of its own', { queries: [{ kind: 'log', project: 'widgets', text: 'select 1' }] }],
+    ['no list of queries', { queries: undefined }],
+  ])('is refused with %s', (_what, change) => {
+    expect(parseRunUses({ ...uses, ...change }, HOME)).toBeNull();
   });
 });
 

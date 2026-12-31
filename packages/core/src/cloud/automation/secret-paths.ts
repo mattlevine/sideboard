@@ -21,12 +21,18 @@ const NAMES = new Set([
   'auth.json',
   'oauth_creds.json',
   'credentials',
-  'credentials.json',
-  'secrets.json',
+  'token.json',
   '.zsh_history',
   '.bash_history',
 ]);
-const PATTERNS = [/^\.env(\..*)?$/, /^id_(rsa|dsa|ecdsa|ed25519)(?!.*\.pub$)/, /\.(pem|key|p12|pfx|keystore|jks|ppk)$/];
+const PATTERNS = [
+  // `.env`, `.env.local`, `.env-local`, `prod.env`, `secrets.env.bak`; `env.example` and `env.py` are not.
+  /\.env($|[._-])/,
+  /^(secrets?|credentials?|client[_-]secrets?)([._-].*)?\.(json|ya?ml|toml|env|txt|ini)$/,
+  /service[._-]?account.*\.json$/,
+  /^id_(rsa|dsa|ecdsa|ed25519)(?!.*\.pub$)/,
+  /\.(pem|key|p12|pfx|keystore|jks|ppk)$/,
+];
 /** Folders of a tool's sign-in, wherever they are. */
 const FOLDERS = ['.config/gh', '.config/gcloud', '.config/github-copilot', '.copilot', '.docker', '.kube', '.azure', '.fly', '.supabase', '.vercel', '.terraform.d'];
 /** In an agent's own home folder, only what instructs it: its settings, sign-in and transcripts are beside it. */

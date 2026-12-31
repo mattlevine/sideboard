@@ -7,6 +7,7 @@ export const USES_NOTHING: RunUses = {
   instructions: [],
   state: [],
   limits: null,
+  queries: [],
   projectKeys: [],
   mcp: [],
   tools: [],

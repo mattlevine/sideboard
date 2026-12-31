@@ -15,6 +15,10 @@ export const RUN_HOSTS_MAX = 20;
 export const RUN_TOOLS_MAX = 20;
 export const RUN_PROJECT_KEYS_MAX = 20;
 export const RUN_MCP_MAX = 10;
+export const RUN_QUERIES_MAX = 100;
+/** Characters in one query, and in all of them together. */
+export const RUN_QUERY_CHARS = 8_000;
+export const RUN_QUERIES_CHARS = 100_000;
 
 /**
  * `sealed`: the run reaches `hosts`, the vendor hosts of its connections, and
@@ -26,10 +30,19 @@ export type RunNetwork = { mode: 'sealed'; hosts: string[] } | { mode: 'open' };
 
 /**
  * A program the job always runs, without a shell. It is to be run by a user of
- * its own, which owns the state files; a run of it with no agent is to record
- * the database queries the automation may send.
+ * its own, which owns the state files.
  */
 export type RunCommand = Pick<AutomationGrant, 'command' | 'cwd' | 'timeoutMinutes'>;
+
+/**
+ * A database query a run may send, in the exact text it sends it: read on the
+ * Mac from the approved source, without running it, and shown to the person.
+ */
+export interface RunQuery {
+  /** One of `limits.supabase.projects`. */
+  project: string;
+  text: string;
+}
 
 /** A Mac chat the run posts to. A cloud that lacks it starts a chat of its own with this agent. */
 export interface RunPostTarget {
@@ -53,6 +66,8 @@ export interface RunUses {
    * what each may be asked. The host holds them; the run gets placeholders.
    */
   limits: AutomationLimits | null;
+  /** Every database query it may send. A query the source only sends when it finds something is here too. */
+  queries: RunQuery[];
   /** Names of the project's cloud-only keys it gets. No other key is released. */
   projectKeys: string[];
   /** Ids of the shared MCP servers it may use. No other is offered. */
@@ -77,48 +92,12 @@ export const isSealedRun = (uses: Pick<RunUses, 'network'>): boolean => uses.net
 
 /**
  * Whether a run nobody watches may send this request, within its limits. A
- * database query (`sql`) must be one already approved, word for word; no model
- * writes one. Logs, metrics and settings are reads the limits already bound.
+ * database query (`sql`) must be one the signed spec carries (`uses.queries`),
+ * word for word, whatever code sends it. Logs, metrics and settings are reads
+ * the limits already bound.
  */
-export const queryAllowed = (query: AutomationQuery, approved: readonly AutomationQuery[]): boolean =>
-  query.kind !== 'sql' || approved.some((q) => q.kind === 'sql' && q.project === query.project && q.text === query.text);
-
-/**
- * Whether its queries have to be recorded from a run of the command with no
- * agent (run-folder-wire.ts, `run-record`) before a turn may send any.
- */
-export const needsRecordRun = (uses: Pick<RunUses, 'command' | 'limits'>): boolean => uses.command !== null && Boolean(uses.limits?.supabase);
-
-/**
- * What the cloud host keeps of a record run, one for each automation: stored
- * only when the command counted and none of its requests was refused.
- */
-export interface RunApproved {
-  v: 2;
-  /** `promptVersionOf` what was recorded. */
-  version: string;
-  /** The checkout's commit the command ran at; null: no project. */
-  commit: string | null;
-  queries: AutomationQuery[];
-}
-
-/**
- * Whether the host sends `run-record` before this run's turn, and the
- * `recorded` to send with it; null: what it holds stands. A project's checkout
- * can move under the same version, so there the workspace is always asked.
- */
-export function recordRunAsk(
-  run: { uses: Pick<RunUses, 'command' | 'limits'>; project: boolean; version: string },
-  held: RunApproved | null,
-): { recorded: string | null } | null {
-  if (!needsRecordRun(run.uses)) return null;
-  const same = held?.version === run.version ? held : null;
-  if (same && !run.project) return null;
-  return { recorded: same?.commit ?? null };
-}
-
-/** The queries a run of `version` may send, for `queryAllowed`: those recorded for it, else none. */
-export const approvedQueries = (version: string, held: RunApproved | null): AutomationQuery[] => (held?.version === version ? held.queries : []);
+export const queryAllowed = (query: AutomationQuery, approved: readonly RunQuery[]): boolean =>
+  query.kind !== 'sql' || approved.some((q) => q.project === query.project && q.text === query.text);
 
 /** What the Mac proposes for one automation, for the approval screen. */
 export interface RunInventory {
@@ -129,6 +108,11 @@ export interface RunInventory {
   reasons: { item: string; why: string }[];
   /** What the run will not have in the cloud, in words for the person. */
   cannotFollow: string[];
+  /**
+   * Where the source sends a database query that could not be read as fixed
+   * text, in words for the person: the cloud refuses that query.
+   */
+  notCovered: string[];
   /** Why it cannot be switched on; empty: it can. */
   blockers: string[];
 }

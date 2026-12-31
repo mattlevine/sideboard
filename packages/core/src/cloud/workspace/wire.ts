@@ -272,10 +272,8 @@ export type HostToWorkspace =
   | { type: 'op-status'; id: string; ops: { opId: string; owner: string }[] }
   /** One part of a prompt run's bundle, before its `prompt-run` (run-folder-wire.ts). The last is answered with a `reply` to `id` (`RunFilesAnswer`). */
   | { type: 'run-files'; id: string; run: string; part: number; parts: number; data: string }
-  /** The command alone, with no agent, to learn what queries it sends (run-folder-wire.ts). `bundle`: `runDigest` of the run's; `recorded`: the commit this version was recorded at. Answered with a `reply` to `id` (`RunRecordAnswer`) before the command ends. */
-  | { type: 'run-record'; id: string; run: string; bundle: string; recorded: string | null }
-  /** One part of what the record run, or the turn, leaves (`RunReturnAnswer`, a `reply` to `id`). */
-  | { type: 'run-return'; id: string; run: string; part: number; of: 'record' | 'turn' }
+  /** One part of what a run leaves, after its turn (`RunReturnAnswer`, a `reply` to `id`). */
+  | { type: 'run-return'; id: string; run: string; part: number }
   /** Ask for events the host never journaled (it crashed between commit and journal). */
   | { type: 'replay'; wgen: string; afterSeq: number }
   /** F2: the person's devices, as signed log entries. The workspace checks them itself (device-trust.ts). */

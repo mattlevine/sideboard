@@ -104,6 +104,19 @@ describe('a prompt automation’s spec', () => {
     expect(Buffer.byteLength(frame)).toBeLessThan(1024 * 1024);
   });
 
+  it('carries its queries under the person’s signature', () => {
+    const device = generateSigningKeyPair();
+    const limits = { supabase: { projects: ['widgets'], settingFields: [], maxWindowMinutes: 60 }, maxRequestsPerRun: 5 };
+    const uses = { ...USES_NOTHING, limits, queries: [{ project: 'widgets', text: 'select count(*) from parts' }], network: { mode: 'sealed' as const, hosts: [] } };
+    const signed = signPromptSpec(device, { spec: { ...spec, uses }, host: 'host-1', at: T0 });
+    const by = { signer: device.publicKey, host: 'host-1' };
+    expect(verifyPromptSpec(signed, by)?.uses.queries).toEqual(uses.queries);
+    const added = { ...uses, queries: [...uses.queries, { project: 'widgets', text: 'select * from parts' }] };
+    expect(verifyPromptSpec({ ...signed, spec: { ...signed.spec, uses: added } }, by)).toBeNull();
+    // Another query is another version, so files sent for the old one do not stand for it.
+    expect(promptVersionOf({ ...spec, uses: added }, [])).not.toBe(promptVersionOf({ ...spec, uses }, []));
+  });
+
   it('crosses as its own commands', () => {
     const device = generateSigningKeyPair();
     const approval = signPromptSpec(device, { spec, host: 'host-1', at: T0 });

@@ -17,10 +17,14 @@ import {
   RUN_HOSTS_MAX,
   RUN_MCP_MAX,
   RUN_PROJECT_KEYS_MAX,
+  RUN_QUERIES_CHARS,
+  RUN_QUERIES_MAX,
+  RUN_QUERY_CHARS,
   RUN_TOOLS_MAX,
   type RunCommand,
   type RunNetwork,
   type RunPostTarget,
+  type RunQuery,
   type RunUses,
 } from './run-uses.js';
 import { stateFileProblem } from './state-file-rule.js';
@@ -31,6 +35,8 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
 const TOOL = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 const MCP = /^[A-Za-z0-9._:-]{1,128}$/;
 const CHAT = /^[^\s\u0000-\u001f]{1,200}$/;
+/** Characters a screen hides or reorders. A query is shown to the person, so it holds none; tabs and line ends stay. */
+const UNSEEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
 /** A public name: labels, then a top-level one that is not a number, so no address. */
 const HOST = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
 /**
@@ -86,6 +92,25 @@ function networkOf(raw: unknown): RunNetwork | null {
   return hosts && { mode: 'sealed', hosts };
 }
 
+/** The database queries, each of a project the limits name. */
+function queriesOf(raw: unknown, limits: AutomationLimits | null | undefined): RunQuery[] | null {
+  if (!Array.isArray(raw) || raw.length > RUN_QUERIES_MAX) return null;
+  const projects = new Set(limits?.supabase?.projects ?? []);
+  const seen = new Set<string>();
+  const queries: RunQuery[] = [];
+  let chars = 0;
+  for (const q of raw as Array<RunQuery | null>) {
+    if (!q || typeof q.project !== 'string' || !projects.has(q.project)) return null;
+    if (typeof q.text !== 'string' || !q.text.trim() || q.text.length > RUN_QUERY_CHARS || UNSEEN.test(q.text)) return null;
+    chars += q.text.length;
+    const key = JSON.stringify([q.project, q.text]);
+    if (seen.has(key)) return null;
+    seen.add(key);
+    queries.push({ project: q.project, text: q.text });
+  }
+  return chars > RUN_QUERIES_CHARS ? null : queries;
+}
+
 /** `undefined`: not limits. */
 function limitsOf(raw: unknown): AutomationLimits | null | undefined {
   if (raw === null) return null;
@@ -139,7 +164,8 @@ export function parseRunUses(raw: unknown, home: string): RunUses | null {
   const limits = limitsOf(u.limits);
   const command = commandOf(u.command, home);
   const postsTo = postTargetOf(u.postsTo);
-  if (!source || !instructions || !state || !projectKeys || !mcp || !tools || !network) return null;
+  const queries = queriesOf(u.queries, limits);
+  if (!source || !instructions || !state || !queries || !projectKeys || !mcp || !tools || !network) return null;
   if (limits === undefined || command === undefined || postsTo === undefined) return null;
   if (u.folder !== null && !homeOrUnder(u.folder, home)) return null;
 
@@ -150,7 +176,7 @@ export function parseRunUses(raw: unknown, home: string): RunUses | null {
   if (files.some((p) => files.some((other) => under(p, other)) || folders.some((f) => f === p || under(p, f)))) return null;
   if (network.mode === 'open' && readsData({ limits, projectKeys, mcp })) return null;
 
-  const clean: RunUses = { folder: u.folder, source, instructions, state, limits, projectKeys, mcp, tools, network, command, postsTo };
+  const clean: RunUses = { folder: u.folder, source, instructions, state, limits, queries, projectKeys, mcp, tools, network, command, postsTo };
   return canonicalJson(clean) === canonicalJson(u) ? clean : null;
 }
 

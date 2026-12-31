@@ -8,7 +8,6 @@ import { pushSecrets } from '../client/client-flows.js';
 import { until } from '../testing/cloud-stack.js';
 import { serverItem } from '../testing/mcp-env.js';
 import { HOUR, promptRig, type PromptRig } from '../testing/prompt-run-rig.js';
-import { RECORD_LAUNCH } from '../workspace/run-folder-wire.js';
 import type { VaultItem } from './host-store.js';
 import { shippedHostLists } from './host-options.js';
 import { releasableItems } from './launch-release.js';
@@ -37,8 +36,6 @@ describe('a run whose spec names no project key and no MCP server', () => {
     r.pass(2 * HOUR);
     await until(() => r.ops().length === 1, 5000, 'the run sent');
     const [machine] = [...r.stands.values()];
-    // No record launch until the host has asked for one (run-folder-wire.ts).
-    await expect(machine!.launchEnv(RECORD_LAUNCH)).rejects.toThrow('another harness');
     const launch = await machine!.launchEnv(spec.agent);
 
     // Both are there to be given: a launch that is not an automation's run gets them.

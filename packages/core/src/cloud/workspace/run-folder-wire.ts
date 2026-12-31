@@ -4,19 +4,6 @@
  * channel in parts: a `prompt-run` frame has no room for files. The host sends
  * the bundle as `run-files`, names it in `prompt-run`, and asks for the return
  * as `run-return`, before the machine stops.
- *
- * **The record run** comes between the two where `recordRunAsk` says so: the
- * approved command alone, with no agent, to learn which database queries it
- * sends. The host sends `run-record` after the bundle. The workspace resets the
- * checkout; still at `recorded`, it answers `ran: false` and starts nothing.
- * Otherwise it lays the bundle out, answers, and runs `uses.command` in
- * `uses.folder` as the command's own user, with no agent process alive and the
- * environment of a {@link RECORD_LAUNCH} launch. It posts nothing and keeps
- * nothing the command wrote: the state set is laid again from the bundle before
- * the turn. The host asks `run-return` with `of: 'record'` until the answer is
- * not `pending`, reads it with `parseRecordReturn`, and takes the queries from
- * its own proxy, never from the machine. The `prompt-run` that follows does not
- * move the checkout from the commit of that answer.
  */
 import { parseRunUses, runFilesProblem } from '../automation/run-uses-spec.js';
 import type { RunUses } from '../automation/run-uses.js';
@@ -59,28 +46,8 @@ export const RUN_MISSING_MAX = 100;
 
 /** A workspace's `reply` to the last `run-files` part. `bundle`: {@link runDigest} of what it took. */
 export type RunFilesAnswer = { ok: false; error: string } | { ok: true; bundle: string };
-/** A workspace's `reply` to `run-return`. `pending`: the record run's command is still going. */
-export type RunReturnAnswer = { ok: false; error: string } | { ok: true; pending: true } | { ok: true; parts: number; data: string };
-/** A workspace's `reply` to `run-record`. `commit`: the checkout's after the reset; null with no project. */
-export type RunRecordAnswer = { ok: false; error: string } | { ok: true; commit: string | null; ran: boolean };
-
-/**
- * The `harness` of the launch-env request the record run's environment comes
- * from. The host answers it once, for the run it sent `run-record` and that
- * run's machine only: the listed `projectKeys` and the connections'
- * placeholders, whose requests it records; no sign-in and no MCP server.
- */
-export const RECORD_LAUNCH = 'record';
-
-const COMMIT = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
-
-export function parseRunRecordAnswer(body: unknown): RunRecordAnswer | null {
-  const a = body as { ok?: unknown; error?: unknown; commit?: unknown; ran?: unknown } | null;
-  if (a?.ok === false) return typeof a.error === 'string' ? { ok: false, error: a.error.slice(0, 500) } : null;
-  if (a?.ok !== true || typeof a.ran !== 'boolean') return null;
-  if (a.commit !== null && (typeof a.commit !== 'string' || !COMMIT.test(a.commit))) return null;
-  return { ok: true, commit: a.commit, ran: a.ran };
-}
+/** A workspace's `reply` to `run-return`. */
+export type RunReturnAnswer = { ok: false; error: string } | { ok: true; parts: number; data: string };
 
 /** A bundle's name, as `prompt-run` gives it. */
 export const runDigest = (text: string): string => sha256B64url(utf8(text));
@@ -129,10 +96,4 @@ export function parseRunReturn(text: string, sent: Pick<RunBundle, 'run' | 'uses
   if (!Array.isArray(r.missing) || r.missing.length > RUN_MISSING_MAX) return null;
   if (!r.missing.every((p) => typeof p === 'string' && p.length <= 1024)) return null;
   return { v: 2, run: r.run, state: r.state, command, missing: r.missing };
-}
-
-/** The record run's return: the command's record, and no state, which is thrown away. */
-export function parseRecordReturn(text: string, sent: Pick<RunBundle, 'run' | 'uses'>): RunReturn | null {
-  const r = parseRunReturn(text, sent);
-  return r && r.state === null && r.command !== null ? r : null;
 }
