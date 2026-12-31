@@ -382,6 +382,19 @@ export function postponeSchedule(id: string, at: Date = new Date()): ScheduledTa
   return next;
 }
 
+/**
+ * A run the person's cloud made, in the history where it happened. It moves no
+ * timer and says nothing of this Mac's last run.
+ */
+export function addCloudRun(id: string, run: { at: string; threadId: string; error?: string }): void {
+  editScheduleRow(id, (prev) => {
+    if (prev.runs.some((r) => r.threadId === run.threadId)) return null;
+    const entry: ScheduleRunRecord = { at: run.at, threadId: run.threadId, ...(run.error ? { error: run.error } : {}), cloud: true };
+    const runs = [entry, ...prev.runs].sort((a, b) => Number(Boolean(b.running)) - Number(Boolean(a.running)) || b.at.localeCompare(a.at));
+    return { ...prev, runs: capRuns(runs, SCHEDULE_RUN_HISTORY_LIMIT) };
+  });
+}
+
 export function recordScheduleRun(
   id: string,
   result: {

@@ -94,6 +94,9 @@ export async function adoptCloudWorkspaces(client: CloudClient, failed: Map<stri
   const wanted = visibleRows(client.state.rows ?? {})
     // One whose work is on a Mac takes nothing more, so a chat of it deleted here is not made again.
     .filter((row) => row.lifecycle === 'live' && !row.returned && (row.repo || row.kind === 'orchestration'))
+    // An automation's run workspace is never adopted: its chats come home as records (automation/mac-run-chats.ts),
+    // and a worktree here would take the files a run was given for changes of the checkout.
+    .filter((row) => !row.promptAutomation && row.kind !== 'automation')
     // F11: a workspace the cloud took over runs chats this Mac has, under their own ids. They are not made again.
     // One this Mac is to take back has its chats here under the cloud's ids, and one added there since is new.
     .filter((row) => (row.forMac && !row.kept) || !Object.keys(row.chats).some((chatId) => readThread(chatId)))

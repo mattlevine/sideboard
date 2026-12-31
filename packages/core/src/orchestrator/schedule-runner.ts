@@ -17,6 +17,8 @@ import { claimScheduleRun, noteScheduleRunChat, releaseScheduleClaim } from '../
 import { findThreadByRef } from '../store/thread-store.js';
 import { persistPendingFileAttachments } from '../composer/stage-files.js';
 import { armCommandAutomations } from './command-runner.js';
+import { beforeCloudRun } from './command-state.js';
+import { promptCloudRecord } from '../store/schedule-prompt-cloud.js';
 import {
   armScheduleRunSweep,
   clearScheduleRunWatch,
@@ -26,7 +28,7 @@ import {
   watchScheduleTurns,
 } from './schedule-outcome.js';
 import type { GateRun } from './schedule-gate.js';
-import { claimFromGate, gateFor, timerAt } from './schedule-gated.js';
+import { claimFromGate, gateFor, heldForCloud, PROMPT_HELD_ERROR, timerAt } from './schedule-gated.js';
 import { scheduleOptionsAfterRefusedAgentSwitch, scheduleSendOptions } from './schedule-send-options.js';
 import type { AgentKind, Thread, ThreadOptionsPatch } from '../types/thread.js';
 import { fireTicketAssigned, resetTicketAssignWatch } from './ticket-assign-watch.js';
@@ -287,6 +289,7 @@ export async function fireSchedule(
   if (firingHere(found.id)) return found;
   const fresh = getSchedule(found.id) ?? found; // Expiring a stale fire here rewrites the row.
   if (fresh.pendingRun && claimIsLive(fresh.id, fresh.pendingRun)) return fresh;
+  if (heldForCloud(fresh.id)) throw new Error(PROMPT_HELD_ERROR);
   const fire: LocalFire = {
     startedAt: Date.now(),
     watchdog: setTimeout(() => expireLocalFire(fresh.id, fire), SCHEDULE_FIRE_STALE_MS),
@@ -355,6 +358,8 @@ export async function fireSchedule(
   try {
     if (schedule.when.kind === 'ticket-assigned') return await fireTicketAssigned(schedule);
     deps = fireHooks ?? (await defaultDeps());
+    // What a cloud run of it saw is written here first (cloud/automation/mac-state-files.ts).
+    if (promptCloudRecord(schedule.id)) await beforeCloudRun(schedule.id);
     const prompt = formatScheduledPrompt(schedule.name, schedule.prompt);
     const target = schedule.threadId ? deps.findThread(schedule.threadId) : null;
     if (schedule.threadId && (!target || target.status === 'archived')) {

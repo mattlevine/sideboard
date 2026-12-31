@@ -7,6 +7,7 @@
  * settles it; a sweep settles one whose end this process never saw (a restart,
  * a queued prompt the person removed).
  */
+import { countedCloudRun } from './command-state.js';
 import { PROMPT_RUN_LIMIT_MS } from '../cloud/automation/prompt-types.js';
 import { cloudLink } from '../cloud/cloud-led.js';
 import { editScheduleRow, listSchedules, recordScheduleRun, type ScheduledTask } from '../store/schedules.js';
@@ -152,6 +153,8 @@ function settle(open: OpenRun, error: string | null): void {
     return { ...prev, runs, lastError: runs[0]?.at === run.at ? error : prev.lastError };
   });
   const key = keyOf(task.id, run.at);
+  // Before the claim closes, so the cloud hears of the state this run left.
+  if (error === null) countedCloudRun(task.id);
   claims.get(key)?.done(error === null);
   claims.delete(key);
   unrun.delete(key);

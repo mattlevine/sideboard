@@ -1,7 +1,8 @@
 /**
  * Cloud runs as the desktop uses them (docs/system/cloud-automations-grant.md):
  * what the Cloud runs section shows, the person's approval and stop, the sync
- * loop, and the key expiry warnings.
+ * loop, and the key expiry warnings. Prompt automations go through the same
+ * loop (mac-prompts.ts).
  */
 import type { CloudRunsView } from '../../ipc/cloud-automation-types.js';
 import type { CloudResponderView } from '../../ipc/cloud-responder-types.js';
@@ -12,6 +13,8 @@ import { readCloudAlerts } from '../../store/cloud-alerts.js';
 import { getCommandAutomation } from '../../store/command-automations.js';
 import { appDataDir } from '../../store/paths.js';
 import { cloudRunsRecord, putCloudRunsRecord, readCloudRuns } from '../../store/schedule-cloud.js';
+import { promptCloudRecord, readPromptCloudRecords } from '../../store/schedule-prompt-cloud.js';
+import { macPrompts, type MacPromptsDeps } from './mac-prompts.js';
 import type { CloudClient } from '../client/cloud-client.js';
 import { cloudHostApproved, updateMacCloudState } from '../mac-state.js';
 import {
@@ -42,6 +45,8 @@ const POLL_MS = 2000;
 
 export interface MacAutomationsDeps extends MacSyncDeps {
   pollMs?: number;
+  /** For tests: what the prompt automations read of this Mac. */
+  mac?: MacPromptsDeps['mac'];
 }
 
 const BLANK: CloudRunsDraft = {
@@ -55,8 +60,23 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
   const now = () => deps.now?.() ?? Date.now();
   const alerts = macCloudAlerts(deps);
   const responders = new MacResponderSync({ now, changed: deps.changed });
+  /** The responders and the prompt automations ride the command automations' pass. */
+  const also: NonNullable<MacSyncDeps['also']> = {
+    listed: (rows, promptRows) => {
+      responders.listed(rows);
+      prompts.sync.listed(promptRows);
+    },
+    wantsList: () => prompts.sync.wantsList(),
+    run: async (client, held, manages) => {
+      await responders.run(client, held, manages);
+      await prompts.sync.run(client);
+    },
+    owes: () => responders.owes() || prompts.sync.owes(),
+    newest: () => Math.max(responders.newest(), prompts.sync.newest()),
+  };
   // The cloud's state is written here only once its alerts are in Needs you.
-  const sync = new MacAutomationSync({ running: isCommandRunning, also: responders, alertsDelivered: (id) => alerts.delivered(id), ...deps });
+  const sync: MacAutomationSync = new MacAutomationSync({ running: isCommandRunning, also, alertsDelivered: (id) => alerts.delivered(id), ...deps });
+  const prompts = macPrompts({ client: deps.client, dir: deps.dir, now: deps.now, stillMs: deps.stillMs, changed: deps.changed, alerts, next: () => sync.next(), mac: deps.mac });
   setCloudAutomationSource(recordedCloudAutomations);
   let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -64,9 +84,18 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
   const hooks: CloudStateHooks = {
     beforeRun: (id) => {
       const record = cloudRunsRecord(id);
-      return record?.approval && !record.removed ? sync.beforeRun(id) : Promise.resolve();
+      if (record?.approval && !record.removed) return sync.beforeRun(id);
+      if (!promptCloudRecord(id)) return Promise.resolve();
+      return sync.turn(
+        (signal) => prompts.sync.beforeRun(id, signal),
+        (err) => prompts.sync.problems.set(id, err instanceof Error ? err.message : String(err)),
+      );
     },
-    counted: (id) => sync.state.counted(id),
+    // Each takes only its own.
+    counted: (id) => {
+      sync.state.counted(id);
+      prompts.sync.state.counted(id);
+    },
   };
   setCloudStateHooks(hooks);
 
@@ -81,10 +110,10 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
     return host !== null && cloudHostApproved(deps.dir()) && readCloudRuns().supportedHost === host;
   };
 
-  /** The alerts look after the sync, whether or not it worked. */
+  /** The alerts and the run chats look after the sync, whether or not it worked. */
   const both = (): Promise<void> => {
     const synced = sync.pass();
-    return synced.finally(() => alerts.pass());
+    return synced.finally(() => alerts.pass()).finally(() => prompts.chats.pass());
   };
   const watch = (): void => {
     if (timer) return;
@@ -97,7 +126,7 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
     return both();
   };
   // Already approved: looked at from the start, so a Mac that never reaches its cloud says so.
-  if (readCloudRuns().rows.length) watch();
+  if (readCloudRuns().rows.length || readPromptCloudRecords().length) watch();
 
   /** None once the host is locked or gone: its keys went with it. */
   const warnings = (): CloudKeyWarning[] =>
@@ -202,13 +231,15 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
     /** The host's cards, with the automations it says stopped or are behind among the notices. */
     withAlerts<C extends { notices: CloudNotice[] }>(cards: C): C {
       const raised = alerts.notices().map((n): CloudNotice => ({ askId: `automation-${n.id}`, title: n.title, raised: n.raised, text: n.text }));
-      return { ...cards, notices: [...cards.notices, ...raised] };
+      return { ...cards, notices: [...cards.notices, ...raised, ...prompts.chats.notices()] };
     },
     /** The Mac woke: it has not had a chance to reach its cloud yet. */
     wake: (): void => alerts.wake(),
     /** A new session: ask the host again, and keep looking at the named files. */
     reset: (): void => {
       sync.reset();
+      prompts.sync.reset();
+      prompts.chats.reset();
       alerts.reset();
       void pass().catch(() => undefined);
     },
@@ -220,12 +251,36 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
     /** Locked, or the host was removed. */
     hostGone: () => {
       responders.clear();
+      prompts.sync.hostGone();
       sync.hostGone();
     },
     available,
     /** The host also runs prompt automations, so the app shows what one needs for that. */
     promptsAvailable: (): boolean => available() && deps.client()?.hostLists.includes(PROMPT_AUTOMATIONS_FEATURE) === true,
     view,
+    /** "Continue in cloud when the Mac is closed". Nothing where the host does not run prompt automations. */
+    prompts: {
+      view: (id: string) => (available() && deps.client()?.hostLists.includes(PROMPT_AUTOMATIONS_FEATURE) ? prompts.view(id) : null),
+      lines: (): Record<string, string> => (available() && deps.client()?.hostLists.includes(PROMPT_AUTOMATIONS_FEATURE) ? prompts.lines() : {}),
+      async review(id: string, answers?: Parameters<typeof prompts.review>[1]) {
+        approver();
+        return prompts.review(id, answers);
+      },
+      reviewed: prompts.reviewed,
+      approve(token: string): void {
+        const { client, host, at } = approver();
+        if (!client.hostLists.includes(PROMPT_AUTOMATIONS_FEATURE)) throw new Error('Your cloud host cannot run prompt automations.');
+        prompts.commit(token, { device: client.device, host, now: at });
+        updateMacCloudState((s) => ({ ...s, automationsHome: appDataDir() }), deps.dir());
+        void pass().catch(() => undefined);
+        deps.changed?.();
+      },
+      stop(id: string): void {
+        prompts.stop(id);
+        void pass().catch(() => undefined);
+        deps.changed?.();
+      },
+    },
     warnings,
     newWarnings,
     /** Everything checked and read, for the confirmation the person answers. */

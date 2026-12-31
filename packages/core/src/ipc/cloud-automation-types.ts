@@ -5,6 +5,7 @@
 import type { CloudKeyWarning, CloudRunsDraft } from '../cloud/automation/mac-grant.js';
 import type { CloudResponderApi } from './cloud-responder-types.js';
 import type { CommandSaveResult } from './command-types.js';
+import type { CloudPromptApi } from './cloud-prompt-types.js';
 
 export type { CloudKeyWarning, CloudRunsDraft } from '../cloud/automation/mac-grant.js';
 
@@ -29,7 +30,7 @@ export interface CloudRunsView {
   warnings: CloudKeyWarning[];
 }
 
-export interface CloudAutomationApi extends CloudResponderApi {
+export interface CloudAutomationApi extends CloudResponderApi, CloudPromptApi {
   /** Null while the cloud host cannot run automations, or for any other kind: then nothing is shown. */
   getCloudRuns(id: string): Promise<CloudRunsView | null>;
   /** Asks the person in a native dialog listing everything, then signs with this Mac's key. */

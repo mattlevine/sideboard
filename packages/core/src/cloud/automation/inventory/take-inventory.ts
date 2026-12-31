@@ -343,8 +343,14 @@ export function inventoryStale(taken: Pick<TakenInventory, 'seen'>, task: Schedu
  * taken, in words. Empty: an edit changed no more than contents, which follow
  * without asking. It reads the files again and asks no model.
  */
-export async function inventoryChanges(scheduleId: string, approved: Pick<TakenInventory, 'seen'>, deps: InventoryDeps = macInventoryDeps()): Promise<string[]> {
-  const now = await collect(scheduleId, deps);
+export async function inventoryChanges(
+  scheduleId: string,
+  approved: Pick<TakenInventory, 'seen'>,
+  deps: InventoryDeps = macInventoryDeps(),
+  /** As the approval was taken: a file the person left out is not one it newly reaches. */
+  answers: InventoryAnswers = {},
+): Promise<string[]> {
+  const now = await collect(scheduleId, deps, answers);
   const before = new Set(approved.seen.reach);
   return now.seen.reach.filter((item) => !before.has(item)).map((item) => inWords(item, now.queryTexts));
 }

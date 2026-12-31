@@ -1,6 +1,6 @@
 # What a prompt automation uses
 
-The person does not describe an automation as files and limits: the Mac works it out and shows it once, as the approval ([cloud-automations-prompts.md](cloud-automations-prompts.md#what-a-run-uses)). `takeInventory(scheduleId, answers?)` (`cloud/automation/inventory/take-inventory.ts`) returns a `RunInventory`, with `asks`, `unchecked` and `outsideInstructions` beside it. **Nothing calls it yet**, and it sends nothing. It reads the job's code as text and runs none of it.
+The person does not describe an automation as files and limits: the Mac works it out and shows it once, as the approval ([cloud-automations-prompts.md](cloud-automations-prompts.md#what-a-run-uses)). `takeInventory(scheduleId, answers?)` (`cloud/automation/inventory/take-inventory.ts`) returns a `RunInventory`, with `asks`, `unchecked` and `outsideInstructions` beside it. The approval screen calls it ([cloud-automations-mac.md](cloud-automations-mac.md)); it sends nothing. It reads the job's code as text and runs none of it.
 
 **The line it holds:** the automation's own folder and what the job actually uses, one file at a time. No folder is ever listed, because the folders beside a job's own can hold private material.
 
@@ -8,7 +8,7 @@ The person does not describe an automation as files and limits: the Mac works it
 
 | Step | File | What |
 |---|---|---|
-| Past runs | `past-runs.ts` | Commands, files, tools, MCP servers and messages sent, from the kept run chats, and from the turns that answered what a run posted to another chat. A reply is the turn whose message is the very text a run sent, at that time. No other turn of that chat is read. Sites, MCP servers and the web come from the runs themselves, never a reply |
+| Past runs | `past-runs.ts` | Commands, files, tools, MCP servers and messages sent, from the kept run chats of runs on this Mac (a cloud run's chat holds words only), and from the turns that answered what a run posted to another chat. A reply is the turn whose message is the very text a run sent, at that time. No other turn of that chat is read. Sites, MCP servers and the web come from the runs themselves, never a reply |
 | Follow | `follow-files.ts`, `prompt-names.ts`, `source-*.ts`, `shell-words.ts` | What the scripts its runs start import, open, write and start in turn (Python, JavaScript and TypeScript, shell), their key names, sites, programs and queries. A script only a reply ran is listed, not followed |
 | Instructions | `take-inventory.ts` | The agent's instruction file, those where the job runs, `MEMORY.md` there, what they `@`-import, and skills past runs used |
 | Proposal | `agent-pass.ts` | `claude -p` with no tools, no MCP, no settings and no saved session, in an empty folder: keep or set aside each file, with a reason |
@@ -22,6 +22,7 @@ A job with no past run cannot be switched on, and neither can one the proposal d
 - Not refused by path (`secret-paths.ts`); such a file is never opened.
 - No key in it (`secret-content.ts`): known shapes, `password = "…"` spellings, and any value this Mac holds as a key.
 - Within 50 files, 5 MB read and 5 MB written. A file that is left out takes none of it.
+- At most 50 Vercel projects; more is a blocker and the person chooses, never a silent cut.
 - A file the job writes is state only if it holds data. Code, instructions and `.md` stay read-only and are said so.
 - A file the checkout brings is not listed: tracked, and the same as `origin/HEAD`.
 - **The job's own folder is where the script its runs start first is**, not one it changes to, nor one a later step is in. Outside it a file is taken only when a past run used it, or the job's code opens, loads or starts it. What is merely named there is reported.
@@ -67,7 +68,7 @@ Supabase's log reads (`/analytics/endpoints/logs`) are SQL of its log store. The
 
 ## Re-check
 
-`TakenInventory.seen` keeps a stamp of every file looked at, except those a run writes, and what the job's words and code reach. `inventoryStale` compares stamps and the prompt, schedule and project. `inventoryChanges` reads the files again, asks no model, and returns what is reached now and was not: a file, instruction file, site, key, program, query, query the run would go without, Supabase project, Vercel id, team name or `--all`. Empty means an edit changed only contents, which follow without asking.
+`TakenInventory.seen` keeps a stamp of every file looked at, except those a run writes, and what the job's words and code reach. `inventoryStale` compares stamps and the prompt, schedule and project. `inventoryChanges` reads the files again with the person's answers, asks no model, and returns what is reached now and was not: a file, instruction file, site, key, program, query, query the run would go without, Supabase project, Vercel id, team name or `--all`. Empty means an edit changed only contents, which follow without asking.
 
 ## What it can miss
 

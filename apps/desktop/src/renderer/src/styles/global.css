@@ -2358,6 +2358,46 @@ body.resizing-panels webview {
   overflow-wrap: anywhere;
 }
 
+/* The approval screen of "Continue in cloud": long, over the editor it came from. */
+.cloud-review h4 {
+  margin: 8px 0 4px;
+}
+
+.cloud-review p {
+  margin: 4px 0;
+}
+
+.cloud-review ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
+.cloud-review .modal > * {
+  flex-shrink: 0;
+}
+
+.cloud-review-risk {
+  font-weight: 600;
+}
+
+.cloud-review-picks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.cloud-review .cloud-review-foot {
+  position: sticky;
+  /* Over the modal's own 16px padding, so nothing shows through below. */
+  bottom: -16px;
+  margin-bottom: -16px;
+  padding: 8px 0 16px;
+  background: var(--bg-elevated);
+}
+
 /* The editor is taller than a small window: its buttons stay in reach. */
 .automations-editor .command-editor-actions {
   position: sticky;

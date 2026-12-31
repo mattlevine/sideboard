@@ -15,6 +15,8 @@ export interface ScheduleRunRecord {
   promptSent?: boolean;
   /** The turn has not ended yet (schedule-outcome.ts). */
   running?: ScheduleRunOpen;
+  /** It ran in the person's cloud, and its chat was brought home (cloud/automation/mac-run-chats.ts). */
+  cloud?: true;
 }
 
 /** What is needed to tell, later or after a restart, how a run's turn ended. */

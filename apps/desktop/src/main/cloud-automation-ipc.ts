@@ -6,11 +6,13 @@
  */
 import { ipcMain, Notification, type BrowserWindow } from 'electron';
 import { findThreadByRef, listWorkspaces, type CloudRunsDraft, type CommandSaveResult, type MacCloudAgent } from '@sideboard-ai/core';
+import { registerCloudPromptIpc } from './cloud-prompt-ipc';
 import { confirmResponderOff, registerCloudResponderIpc } from './cloud-responder-ipc';
 import { chatName, confirmWithPerson } from './command-automation-ipc';
 
 export function registerCloudAutomationIpc(agent: () => MacCloudAgent | null, window: () => BrowserWindow | null): void {
   registerCloudResponderIpc(agent, window);
+  registerCloudPromptIpc(agent, window);
   ipcMain.handle('getCloudRuns', (_e, id: unknown) => agent()?.cloudRuns.view(String(id)) ?? null);
   ipcMain.handle('listAutomationProjects', () =>
     agent()?.cloudRuns.promptsAvailable() ? listWorkspaces().map(({ path, name }) => ({ path, name })) : null,

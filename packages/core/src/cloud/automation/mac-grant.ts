@@ -97,7 +97,7 @@ const zoneOf = (when: AutomationGrant['when']): string | undefined =>
 
 /** Each named file of one role, checked and read. Throws {@link NamedFileError}. */
 export function readGrantFiles(
-  grant: AutomationGrant,
+  grant: Pick<AutomationGrant, 'sourceFiles' | 'stateFiles' | 'home'>,
   role: AutomationFileRole,
   dirs: readonly string[],
 ): Array<NamedFile & { role: AutomationFileRole }> {

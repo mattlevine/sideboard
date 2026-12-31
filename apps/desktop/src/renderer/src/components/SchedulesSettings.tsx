@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ScheduledTask, Thread } from '@sideboard-ai/core';
 import { threadDisplayLabel } from '@sideboard/worktree-labels';
 import { AutomationEditor } from './AutomationEditor';
+import { useCloudPromptLines } from './ContinueInCloud';
 import { CommandAutomationEditor } from './CommandAutomationEditor';
 import { CommandAutomationRows } from './CommandAutomationRows';
 import { commandFromPrompt, newCommand, type CommandEditing } from './command-form';
@@ -52,6 +53,7 @@ export function SchedulesSettings({
   onOpenThread?: (threadId: string) => Promise<void> | void;
 }) {
   const [rows, setRows] = useState<ScheduledTask[]>([]);
+  const cloudLines = useCloudPromptLines();
   const [targetThreads, setTargetThreads] = useState<Thread[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [defaults, setDefaults] = useState<ThreadDefaults>(FALLBACK_DEFAULTS);
@@ -380,6 +382,7 @@ export function SchedulesSettings({
                     {' · next '}
                     {formatNext(row.nextRunAt)}
                     {row.runs.length === 0 && row.lastError ? ` · ${row.lastError}` : ''}
+                    {cloudLines[row.id] ? ` · ${cloudLines[row.id]}` : ''}
                   </span>
                 </button>
                 <button type="button" className="settings-history-restore" disabled={busy} onClick={() => void toggleEnabled(row)}>
@@ -407,6 +410,7 @@ export function SchedulesSettings({
                     {row.runs.map((run, index) => (
                       <li key={`${run.at}-${index}`} className="automation-run">
                         <span className="automation-run-when">{formatNext(run.at)}</span>
+                        {run.cloud ? <span>Cloud</span> : null}
                         <span className={run.error ? 'automation-run-bad' : 'automation-run-ok'}>
                           {run.running ? 'Running' : run.error ? 'Error' : 'Ran'}
                         </span>

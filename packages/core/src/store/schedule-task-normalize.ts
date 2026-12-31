@@ -46,7 +46,7 @@ export function normalizeRunList(raw: unknown, limit: number): ScheduleRunRecord
   const out: ScheduleRunRecord[] = [];
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
-    const row = item as { at?: unknown; threadId?: unknown; error?: unknown; promptSent?: unknown; running?: unknown };
+    const row = item as { at?: unknown; threadId?: unknown; error?: unknown; promptSent?: unknown; running?: unknown; cloud?: unknown };
     if (typeof row.at !== 'string' || !row.at.trim()) continue;
     const next: ScheduleRunRecord = {
       at: row.at,
@@ -55,6 +55,7 @@ export function normalizeRunList(raw: unknown, limit: number): ScheduleRunRecord
     };
     if (typeof row.error === 'string' && row.error.trim()) next.error = row.error;
     if (row.promptSent === true) next.promptSent = true;
+    if (row.cloud === true) next.cloud = true;
     const running = normalizeOpenRun(row.running);
     if (running) next.running = running;
     out.push(next);

@@ -16,6 +16,9 @@ import { getCommandAutomation, setCommandEnabled } from '../../store/command-aut
 import { noteCommandReportsChanged, saveCommandReport } from '../../store/command-reports.js';
 import { appDataDir } from '../../store/paths.js';
 import { readCloudRuns } from '../../store/schedule-cloud.js';
+import { readPromptCloudRecords } from '../../store/schedule-prompt-cloud.js';
+import { getSchedule, updateSchedule } from '../../store/schedules.js';
+import { armSchedules } from '../../orchestrator/schedule-runner.js';
 import { actOnCloudAlert, alertsAvailable, getCloudAlert, listCloudAlerts } from '../client/alerts-client.js';
 import type { CloudClient } from '../client/cloud-client.js';
 import { cloudHostApproved, readMacCloudState } from '../mac-state.js';
@@ -93,9 +96,10 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
 
   /** As with the sync (mac-sync.ts): a Mac that set the host up, and the one copy of Sideboard that approved. */
   const manages = () => cloudHostApproved(deps.dir()) && readMacCloudState(deps.dir()).automationsHome === appDataDir();
-  const approved = () => readCloudRuns().rows.some((r) => r.approval && !r.removed);
-  /** One this Mac asks about before it fires, and holds with no answer. */
-  const waitsHere = () => readCloudRuns().rows.some((r) => r.hostGrant && !r.removed && !r.hostGrant.safeToRunTwice);
+  const approved = () => [...readCloudRuns().rows, ...readPromptCloudRecords()].some((r) => r.approval && !r.removed);
+  /** One this Mac asks about before it fires, and holds with no answer. A prompt automation is never safe to run twice. */
+  const waitsHere = () =>
+    readCloudRuns().rows.some((r) => r.hostGrant && !r.removed && !r.hostGrant.safeToRunTwice) || readPromptCloudRecords().some((r) => r.hostSpec && !r.removed);
 
   function unreached(): void {
     // Locked or removed, the host is forgotten here (mac-sync.ts `hostGone`): there is no cloud to reach.
@@ -154,9 +158,10 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
    * and it is tried again.
    */
   async function deliver(client: CloudClient, automationId: string, rows: CloudAlertRow[], file: CloudAlertsFile): Promise<void> {
-    const automation = getCommandAutomation(automationId);
+    const command = getCommandAutomation(automationId);
+    const automation = command && command.id === automationId ? command : (getSchedule(automationId) ?? null);
     // Deleted here: the alert stays on the host and the phone.
-    if (!automation || automation.id !== automationId) return;
+    if (!automation) return;
     let saved = 0;
     try {
       for (const row of [...rows].sort((a, b) => a.at - b.at)) {
@@ -199,6 +204,13 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
   /** A phone paused one: turned off here too, so only this Mac turns it on again. */
   function followPauses(paused: readonly string[]): void {
     for (const id of paused) {
+      const task = getSchedule(id);
+      if (task?.enabled) {
+        updateSchedule(id, { enabled: false });
+        armSchedules();
+        notifications.push({ title: 'Paused from your phone', body: `“${task.name}” is off. Turn it on in Automations.` });
+        deps.changed?.();
+      }
       const row = getCommandAutomation(id);
       if (!row?.enabled) continue;
       try {
@@ -281,6 +293,13 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
   }
 
   return {
+    /** A phone's pause, turned off here now: asked before this Mac says anything about pauses itself. */
+    async followPauses(): Promise<void> {
+      const client = deps.client();
+      if (!alertsAvailable(client) || !manages()) return;
+      const list = await listCloudAlerts(client).catch(() => null);
+      if (list) followPauses(list.paused);
+    },
     /** Call often: it looks every 15 seconds. */
     async pass(): Promise<void> {
       const at = now();
