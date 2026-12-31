@@ -43,11 +43,15 @@ function unquote(text: string): string {
 const MISS = /^(?:\d+\s+)?[a-z0-9_]+\(([^"]*)"((?:[^"\\]|\\.)*)"[^]*\)\s+= -1 ENOENT\b/;
 const DIRFD = /(?:AT_FDCWD|\d+)<([^>]*)>,\s*$/;
 
+/** Longer than a call naming two paths of the longest the system takes, every byte escaped. */
+const LINE_CHARS_MAX = 40_000;
+
 /** The absolute paths a trace's calls did not find. A relative one with no folder to read it from is left out. */
 export function tracedMisses(trace: string): string[] {
   const paths: string[] = [];
   for (const line of trace.split('\n')) {
-    const m = line.includes(' ENOENT') ? MISS.exec(line) : null;
+    // A longer one was written by hand, and would overflow the match below.
+    const m = line.length <= LINE_CHARS_MAX && line.includes(' ENOENT') ? MISS.exec(line) : null;
     if (!m) continue;
     const path = unquote(m[2]!);
     const dir = DIRFD.exec(m[1]!)?.[1];

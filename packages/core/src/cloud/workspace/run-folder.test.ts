@@ -6,6 +6,7 @@ import { RIG_HOME, RIG_PROJECT, rigBundle, rigFile, rigSys } from '../testing/ru
 import { directRunFolder, RunFolders } from './run-folder.js';
 import { runCommand } from './run-folder-command.js';
 import { clearRun, collectRun, layRun, mountRun, placeOf, readLaid } from './run-folder-root.js';
+import { tracedMisses } from './run-trace.js';
 import { parseRunReturn, RUN_MISSING_MAX } from './run-folder-wire.js';
 
 /**
@@ -113,6 +114,12 @@ describe('a run’s files at their Mac paths', () => {
     writeFileSync(secret, 'not the run’s to send');
     symlinkSync(secret, at(SEEN));
     expect(collectRun(sys, true, true)).toMatchObject({ state: null });
+  });
+
+  it('reads past a line no tracer wrote, however long', () => {
+    const long = `101 openat(AT_FDCWD<${RIG_HOME}>, "${'a'.repeat(8 * 1024 * 1024)}", O_RDONLY) = -1 ENOENT (x)`;
+    const real = `101 openat(AT_FDCWD<${RIG_HOME}>, "gone.txt", O_RDONLY) = -1 ENOENT (x)`;
+    expect(tracedMisses(`${long}\n${real}`)).toEqual([`${RIG_HOME}/gone.txt`]);
   });
 
   it('lists what was asked for under the home and is not there, and nothing shells and tools look for', () => {
@@ -289,6 +296,47 @@ describe('root changes nothing through a link swapped in under its hand', () => 
     clearRun(sys);
     expect(removed).toContainEqual([sys.agent.uid, join(sys.workHome, '.config', 'pnpm')]);
     expect(existsSync(join(sys.workHome, '.config', 'pnpm'))).toBe(false);
+  });
+});
+
+describe('what a run left, asked for while it is still being taken', () => {
+  it('is answered when it is in, not before and not empty', async () => {
+    const { root } = machine();
+    const bundle = rigBundle([rigFile(SEEN, '1', 'state')]);
+    const state = [{ path: SEEN, role: 'state' as const, mtimeMs: 1, bytes: Buffer.from('2').toString('base64url') }];
+    let take!: () => void;
+    const taken = new Promise<void>((resolve) => (take = resolve));
+    let collects = 0;
+    const folders = new RunFolders({
+      storeDir: join(root, 'store'),
+      ops: {
+        run: async (job) => {
+          if (job.op === 'lay') return { place: { run: bundle.run, home: RIG_HOME, macPath: null, cwd: RIG_HOME, state: [SEEN], command: null, tracer: [] } };
+          collects += 1;
+          await taken;
+          return { collected: { run: bundle.run, state, problem: null, command: null, missing: [] } };
+        },
+      },
+      say: () => {},
+      counted: () => true,
+      working: () => false,
+      busy: () => {},
+    });
+    const sent = folders.receive({ run: bundle.run, part: 0, parts: 1, data: JSON.stringify(bundle) });
+    if (!sent?.ok) throw new Error('not taken');
+    await folders.lay(sent.bundle, { macPath: null, sealed: false }, {}, () => false);
+
+    // The turn ends, and the host asks at once.
+    folders.finish(bundle.run);
+    let answer: unknown;
+    const asked = folders.returnPart(bundle.run, 0).then((body) => (answer = body));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(answer).toBeUndefined();
+    take();
+    await asked;
+    expect(answer).toMatchObject({ ok: true, parts: 1 });
+    expect(JSON.parse((answer as { data: string }).data)).toMatchObject({ run: bundle.run, state });
+    expect(collects).toBe(1);
   });
 });
 

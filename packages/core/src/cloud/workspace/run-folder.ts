@@ -83,6 +83,8 @@ export type RunFoldersDeps = {
 export class RunFolders {
   private readonly incoming = new Map<string, (string | undefined)[]>();
   private collecting: Promise<void> = Promise.resolve();
+  /** The run being collected, so that one asked for meanwhile is not collected again. */
+  private taking: string | null = null;
   private mounted: Promise<void> | null = null;
   private command: AbortController | null = null;
 
@@ -252,7 +254,8 @@ export class RunFolders {
   /** The run's turn ended: what it leaves is taken now, before anything else writes. */
   finish(run: string): void {
     const current = this.current();
-    if (current?.run !== run || current.collected) return;
+    if (current?.run !== run || current.collected || this.taking === run) return;
+    this.taking = run;
     this.deps.busy(true);
     this.collecting = this.collecting
       .then(async () => {
@@ -264,7 +267,11 @@ export class RunFolders {
         this.write('current.json', JSON.stringify({ ...now, collected } satisfies Current));
       })
       .catch((err: Error) => this.deps.say(`collecting the run: ${err.message}`))
-      .finally(() => this.deps.busy(false));
+      .finally(() => {
+        // Cleared also after a failure: the next ask tries again. A later run's mark stays.
+        if (this.taking === run) this.taking = null;
+        this.deps.busy(false);
+      });
   }
 
   settled(): Promise<void> {
