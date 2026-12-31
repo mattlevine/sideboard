@@ -8,6 +8,9 @@ import { promptStore } from './host-prompt-automation-store.js';
 import { isProjectOf } from './host-prompt-automation-workspace.js';
 import type { WorkspaceRow } from './machine-registry.js';
 
+// What a run's launch is given of the approval's own tokens: stand-ins, and the path that fills them in.
+export { serveRunKeys } from './host-prompt-automation-keys.js';
+
 export type RunAllowance = { projectKeys: readonly string[]; mcp: readonly string[] };
 
 const NOTHING: RunAllowance = { projectKeys: [], mcp: [] };
