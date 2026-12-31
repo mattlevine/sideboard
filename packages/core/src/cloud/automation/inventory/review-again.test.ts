@@ -174,6 +174,12 @@ describe('Vercel as the CLI is told it', () => {
     expect(after.blockers).toEqual([]);
   });
 
+  it('is not read into a sentence that names Vercel', async () => {
+    const inventory = await check({ 'a/check.py': "print('Check vercel logs if this fails')\nprint('see vercel docs')\n" }).take();
+    expect(inventory.asks).toEqual([]);
+    expect(inventory.blockers).toEqual([]);
+  });
+
   it('does not take a link over the team the CLI is told', async () => {
     const { take } = check({ 'a/check.py': "import os\nos.system('vercel -S made-up-nursery logs')\n", 'a/.vercel/project.json': '{"orgId":"team_madeUpOther001","projectId":"prj_madeUpPots0001"}' });
     const inventory = await take();

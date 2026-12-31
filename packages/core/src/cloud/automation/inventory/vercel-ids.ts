@@ -70,8 +70,8 @@ export function vercelScope(
     for (const line of strings) {
       const words = line.split(/\s+/);
       const at = words.findIndex((w) => CLI.test(w));
-      // A word before it, or a flag after: a command, not a sentence naming Vercel.
-      if (at < 0 || at > 2 || !words[at + 1]) continue;
+      // With a flag that says what it reads: a command, not a sentence that names Vercel.
+      if (at < 0 || at > 2 || !words.slice(at + 1).some((w) => FLAG.test(w) || /^--(scope|team)=/.test(w) || w === '--all')) continue;
       cli = true;
       flags(words.slice(at + 1));
     }
