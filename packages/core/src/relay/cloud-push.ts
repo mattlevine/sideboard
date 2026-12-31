@@ -230,6 +230,7 @@ export class CloudPush {
   /** Keep a notice until Expo takes it. With no phone to tell, nothing is kept and no limit is used up. */
   private queue(kind: Notice['kind'], deviceId: string, accountId: string, tokens: string[], { after = 0, also }: { after?: number; also?: () => void } = {}): void {
     const now = this.now();
+    this.purgeSent(now);
     this.db.exec('BEGIN');
     try {
       also?.();
@@ -303,6 +304,10 @@ export class CloudPush {
     this.db.close();
   }
 
+  private purgeSent(now: number): void {
+    this.db.prepare('DELETE FROM cloud_push_sent WHERE sent_at < ?').run(now - KEEP_MS);
+  }
+
   private now(): number {
     return (this.opts.now ?? Date.now)();
   }
@@ -356,7 +361,7 @@ export class CloudPush {
 
   private async deliver(deviceId: string, kind: CloudPushKind, id: string): Promise<CloudPushResult> {
     const now = this.now();
-    this.db.prepare('DELETE FROM cloud_push_sent WHERE sent_at < ?').run(now - KEEP_MS);
+    this.purgeSent(now);
     if (this.db.prepare('SELECT 1 FROM cloud_push_sent WHERE device_id = ? AND push_id = ?').get(deviceId, id)) return 'duplicate';
     const tokens = this.tokens(deviceId);
     if (tokens.length === 0) return 'nobody';

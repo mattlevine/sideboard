@@ -271,6 +271,18 @@ describe('account notices', () => {
     expect(paired()).toBe(6);
   });
 
+  it('drops a limit count after 30 days, with no cloud host to do it', async () => {
+    await account();
+    await signIn();
+    const db = openDatabase(path);
+    const counted = () => db.prepare('SELECT COUNT(*) AS n FROM cloud_push_sent').get();
+    expect(counted()).toEqual({ n: 1 });
+    await minutesLater(31 * 24 * 60);
+    await signIn();
+    expect(counted()).toEqual({ n: 1 });
+    db.close();
+  });
+
   it('keeps no address, and logs no phone token or email', async () => {
     const { credential } = await account();
     await signIn();
