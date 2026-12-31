@@ -16,8 +16,11 @@ import type { Chat, QueuedSend, Turn, WorkspaceStore, WsReceipt } from './worksp
 /** A new chat's settings, as approved. A chat the automation continues keeps its own. */
 export type ChatSettings = { model: string | null; effort: ThinkingEffort | null; fast: boolean | null; planMode: boolean | null };
 
-/** A run on its turn. `reset`: the checkout has still to go back to the default branch. */
-export type TurnRun = { id: string; reset?: true; cannot?: string };
+/**
+ * A run on its turn. `reset`: the checkout has still to go back to the default
+ * branch. `files`: the digest of its bundle (run-folder-wire.ts), still to be laid out.
+ */
+export type TurnRun = { id: string; reset?: true; files?: string; cannot?: string };
 
 /** A run still waiting for its turn, with what its message is started with. */
 export type QueuedRun = TurnRun & { settings: ChatSettings; attachments: PromptAttachment[] };
@@ -77,16 +80,17 @@ export function applyPromptRun(
   if (op.principal !== PROMPT_RUN_PRINCIPAL) return refused('not this workspace’s operation');
   const p = parsePromptRun(op.payload);
   if (!p) return refused('not a run');
-  // Laying a run's files out is not built: one that names a bundle would run without them.
-  if (p.bundle !== null) return refused('this cloud workspace cannot take a run’s files yet');
+  // Only an automation's own workspace takes files, and only the ones that arrived: it would run without them.
+  const files = p.bundle !== null && ctx.boot.kind === 'automation' && ctx.boot.promptAutomation && ctx.runFiles?.(p.run, p.bundle) ? p.bundle : null;
+  if (p.bundle !== null && !files) return refused('this cloud workspace cannot take a run’s files: the ones it names are not here');
   const chats = ctx.store.allChats();
   // Sent again under another operation: one firing runs once.
   if (chats.some((c) => hasRun(c, p.run))) return { events: [], receipt: receipt('applied', { already: true }) };
   let chat = ctx.store.chat(chatId);
   if (chat?.state === 'archived') return refused('archived');
   const reset = resetsCheckout(ctx.boot, p.reset);
-  // The reset moves the files under whatever is working there.
-  if (reset && chats.some((c) => c.state === 'open' && (ctx.running.has(c.chatId) || (c.queue.length > 0 && !ctx.chats.parked(c.chatId))))) {
+  // The reset moves the files under whatever is working there, and a new run folder ends what runs.
+  if ((reset || files) && chats.some((c) => c.state === 'open' && (ctx.running.has(c.chatId) || (c.queue.length > 0 && !ctx.chats.parked(c.chatId))))) {
     return refused('another chat in this automation’s workspace is still working');
   }
   const created = !chat;
@@ -94,7 +98,7 @@ export function applyPromptRun(
   chat ??= { chatId, title: p.title, state: 'open', owner: null, startedBy: 'person', turns: [], queue: [], createdAt: ctx.now() };
   const busy = ctx.running.has(chatId) || chat.queue.length > 0;
   const settings: ChatSettings = { model: p.model, effort: p.effort, fast: p.fast, planMode: p.planMode };
-  const run: QueuedRun = { id: p.run, ...(reset ? { reset: true as const } : {}), settings, attachments: p.attachments };
+  const run: QueuedRun = { id: p.run, ...(reset ? { reset: true as const } : {}), ...(files ? { files } : {}), settings, attachments: p.attachments };
   chat.queue.push({ opId: op.opId, text: p.text, at: ctx.now(), run });
   ctx.store.upsertChat(chat);
   ctx.busy();
@@ -114,8 +118,8 @@ export function applyPromptRun(
 /** The run a turn carries, from the queued message it answers. */
 export function turnRun(sent: QueuedSend | undefined): { run?: TurnRun } {
   if (!sent?.run) return {};
-  const { id, reset } = sent.run;
-  return { run: { id, ...(reset ? { reset } : {}) } };
+  const { id, reset, files } = sent.run;
+  return { run: { id, ...(reset ? { reset } : {}), ...(files ? { files } : {}) } };
 }
 
 /** What a run's turn adds to the body of the event that ends it. */
@@ -138,6 +142,15 @@ export class PromptRunTurns {
     return Boolean(running(this.store.chat(chatId))?.run);
   }
 
+  /** Whether a run's turn ended well; null while it has no turn that ended. */
+  counted(run: string): boolean | null {
+    for (const chat of this.store.allChats()) {
+      const turn = chat.turns.find((t) => t.run?.id === run);
+      if (turn) return turn.state === 'running' ? null : turn.state === 'done' && !turn.run!.cannot;
+    }
+    return null;
+  }
+
   /** `automation_cannot_run`. False when this turn is no run's. */
   cannot(chatId: string, reason: string): boolean {
     return this.update(chatId, (run) => ({ ...run, cannot: maskTokens(reason.trim()).slice(0, CANNOT_RUN_MAX_CHARS) }));
@@ -156,26 +169,45 @@ export class PromptRunTurns {
   }
 
   /**
-   * Before the run's harness starts: its reset, once. Resolves with what to tell
-   * the agent. A reset that fails ends the run with the reason, so it never works
-   * on what an earlier run left: the host's own follow-up still owes it.
+   * Before the run's setup: its reset, and the last run's folder cleared, once.
+   * Resolves with what to tell the agent. A failure ends the run with the reason,
+   * so it never works on what an earlier run left: the host's own follow-up still
+   * owes it.
    */
-  async prepare(chatId: string, reset: () => Promise<string | null>): Promise<string | null> {
+  async prepare(chatId: string, ready: (run: TurnRun) => Promise<string | null>): Promise<string | null> {
     const run = this.runOf(chatId);
-    if (!run?.reset) return null;
+    if (!run?.reset && !run?.files) return null;
+    const why = run.reset ? 'the checkout could not be put back on the default branch' : 'the last run’s files could not be cleared';
+    // With files still to lay out, both are owed until they are.
+    return this.step(chatId, why, () => ready(run), run.files ? null : run.id);
+  }
+
+  /** After setup: the run's files laid out and its command run, once. */
+  async lay(chatId: string, lay: (files: string) => Promise<string>): Promise<string | null> {
+    const run = this.runOf(chatId);
+    if (!run?.files) return null;
+    return this.step(chatId, 'the run’s files could not be laid out', () => lay(run.files!), run.id);
+  }
+
+  private async step<T>(chatId: string, why: string, work: () => Promise<T>, done: string | null): Promise<T> {
     try {
-      const note = await reset();
+      const out = await work();
       this.store.commit(() => {
         const chat = this.store.chat(chatId)!;
-        for (const t of chat.turns) if (t.run?.id === run.id) delete t.run.reset;
+        for (const t of chat.turns) {
+          if (done && t.run?.id === done) {
+            delete t.run.reset;
+            delete t.run.files;
+          }
+        }
         // An earlier try in this same turn may have failed: the agent has not started, so `cannot` can only be that.
         delete running(chat)?.run?.cannot;
         this.store.upsertChat(chat);
         return { events: [] };
       });
-      return note;
+      return out;
     } catch (err) {
-      this.cannot(chatId, `the checkout could not be put back on the default branch: ${(err as Error).message}`);
+      this.cannot(chatId, `${why}: ${(err as Error).message}`);
       throw err;
     }
   }

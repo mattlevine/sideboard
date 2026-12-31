@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { codexSignIns } from '../host/codex-sign-in.js';
 import { HostWorkspaces, type WorkspaceDeps } from '../host/host-workspaces.js';
 import { newMachineToken } from '../host/launch-bearers.js';
+import type { RunFolderOps } from '../workspace/run-folder.js';
 import type { WorkspaceRow } from '../host/machine-registry.js';
 import { DirectSpawner, WorkspaceHost, type HarnessCommand, type AgentSpawner } from '../workspace/workspace-host.js';
 import type { HostTarget } from '../workspace/host-link.js';
@@ -68,7 +69,7 @@ export async function startWorkspaces(stack: CloudStack, deps: WorkspaceDeps & {
   ];
 
   /** `agent` runs the real command for that harness instead of the recorder; `spawner` sees what it would start. */
-  async function machine(opts: { project: string; harness?: HarnessCommand; agent?: CloudHarnessId; enabledHarnesses?: ReadonlySet<CloudHarnessId>; autonomy?: 'default' | 'full'; spawner?: AgentSpawner; marker?: 'present' | 'absent' | 'unreadable'; workspaceId?: string; machineId?: string; token?: string; repo?: string; kind?: 'orchestration' | 'automation'; promptAutomation?: PromptAutomationRef; baseEnv?: Record<string, string>; githubTrustDir?: string; onConnections?: (listed: boolean) => void; clone?: boolean; askHoldMs?: number; setupTimeoutMs?: number }): Promise<TestMachine> {
+  async function machine(opts: { project: string; harness?: HarnessCommand; agent?: CloudHarnessId; enabledHarnesses?: ReadonlySet<CloudHarnessId>; autonomy?: 'default' | 'full'; spawner?: AgentSpawner; marker?: 'present' | 'absent' | 'unreadable'; workspaceId?: string; machineId?: string; token?: string; repo?: string; kind?: 'orchestration' | 'automation'; promptAutomation?: PromptAutomationRef; baseEnv?: Record<string, string>; githubTrustDir?: string; onConnections?: (listed: boolean) => void; clone?: boolean; askHoldMs?: number; setupTimeoutMs?: number; /** Under the machine's folder: repositories are cloned from here. */ gitDir?: string; runFolder?: (dir: string) => RunFolderOps }): Promise<TestMachine> {
     const workspaceId = opts.workspaceId ?? `ws_${randomBytes(6).toString('hex')}`;
     const machineId = opts.machineId ?? `m${randomBytes(6).toString('hex')}`;
     const minted = opts.token ? { token: opts.token, tokenHash: (await import('../host/launch-bearers.js')).machineTokenHash(opts.token) } : newMachineToken();
@@ -126,6 +127,8 @@ export async function startWorkspaces(stack: CloudStack, deps: WorkspaceDeps & {
           idleReportMs: 200,
           ...(opts.askHoldMs ? { askHoldMs: opts.askHoldMs } : {}),
           ...(opts.setupTimeoutMs ? { setupTimeoutMs: opts.setupTimeoutMs } : {}),
+          ...(opts.gitDir ? { gitBase: `${join(dir, opts.gitDir)}/` } : {}),
+          ...(opts.runFolder ? { runFolder: opts.runFolder(dir) } : {}),
           writeLease: (lease) => {
             leases.push(JSON.stringify(lease));
             writeFileSync(join(dir, 'lease.json'), JSON.stringify(lease));

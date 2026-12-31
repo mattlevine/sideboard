@@ -19,6 +19,8 @@ export type CloudShowContext = TurnAskContext & {
   show(shown: CloudShown): void;
   /** What the running turn has shown so far, over all its launches. */
   budget(): ShowBudget;
+  /** A sealed run's machine: an artifact could load what is elsewhere, so none is shown. */
+  sealed?: boolean | undefined;
 };
 
 /** By document id, or `note:<id>`: the bytes of its latest revision, and that revision's text. */
@@ -93,6 +95,7 @@ export function registerCloudShowTools(server: McpServer, ctx: CloudShowContext)
       },
     },
     async (args, extra) => {
+      if (ctx.sealed) return text('A sealed automation shows no artifacts. Put the content in your reply.', true);
       // The Mac would read a `$file:` path from its own disk. A cloud chat's content is what it sends, never a path.
       if (args.content.trim().startsWith('$file:')) return text('A cloud chat cannot present a file by path. Put the content itself in `content`.', true);
       const doc = shown(ctx, 'present_artifact', args);

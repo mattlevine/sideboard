@@ -42,7 +42,7 @@ A site is a public host name; private names, GitHub, the connections' vendors an
 - **Database queries are pre-approved.** A run nobody watches may send an `sql` query only when the signed spec carries it, word for word (`queryAllowed`). The Mac is to read them from the approved source without running it, so one sent only when something is found is covered, and to show them with the rest; where it cannot read one, it says so (`RunInventory.notCovered`) and the cloud refuses that query. Nothing the run does adds one. A script that writes the date, or anything else that changes, into a query sends a text nobody approved: the database has to work it out (`now()`). Logs and metrics are bound by `limits`, not by their text.
 - **One machine is sealed or open for good** (`PromptAutomationRef.sealed`): a change makes a new workspace.
 
-Nothing enforces the sealed rules or the query list yet, so the host does not run a spec that needs them (below). A run's workspace is released only the project keys its spec names and offered only the shared MCP servers in `mcp` ([The cloud host](#the-cloud-host)).
+Of the sealed rules the workspace only turns off web tools and artifacts ([A run's folder](#a-runs-folder)): nothing limits its network or its GitHub writes yet, and nothing enforces the query list, so the host does not run a spec that needs them (below). A run's workspace is released only the project keys its spec names and offered only the shared MCP servers in `mcp` ([The cloud host](#the-cloud-host)).
 
 ## A Mac that does not claim them
 
@@ -69,6 +69,7 @@ Before the claim layer counts the time limit against a run it is not following, 
 | `cloud/automation/prompt-spec.ts` | `parsePromptSpec`, sign and verify, `promptVersionOf`, `promptRunLimitMs`, `claimedPrompt`, `parsePromptCommand` |
 | `cloud/automation/run-uses.ts`, `run-uses-spec.ts`, `secret-paths.ts` | What a run uses, the Mac inventory's shape, the parsers of both uses and files, and the files never named |
 | `cloud/workspace/run-folder-wire.ts` | A run's files to the workspace (`run-files`) and its state back (`run-return`), in parts |
+| `cloud/workspace/run-folder*.ts`, `run-trace.ts` | Laying a run's files out in the workspace and taking them back ([A run's folder](#a-runs-folder)) |
 | `cloud/automation/cloud-switch.ts` | The label, and `isCloudSwitchOn(record)`. An existing command approval reads as on |
 | `cloud/automation/types.ts` | `ClaimedAutomation` |
 | `cloud/workspace/wire.ts` | `WorkspaceKind`, `hasNoCheckout`, `PromptAutomationRef` on the boot |
@@ -102,20 +103,25 @@ A claim on the Mac exists only in the desktop app. `run_schedule` from an agent'
 
 ## In the workspace
 
-Built (`cloud/workspace/`): the image says it runs the `automation` kind, and takes a `prompt-run` operation only from `PROMPT_RUN_PRINCIPAL`. Nothing lays a run's files out or returns them yet: it ignores `run-files` and `run-return`, and refuses a `prompt-run` that names a `bundle`.
+Built (`cloud/workspace/`): the image says it runs the `automation` kind, takes a `prompt-run` operation only from `PROMPT_RUN_PRINCIPAL`, and takes and returns a run's files ([below](#a-runs-folder)).
 
 | File | Does |
 |---|---|
 | `prompt-run.ts` | The operation; the run on its queued message, then on its turn; `promptRun` on the event that ends it; `automation_cannot_run` |
 | `reset-checkout.ts` | Back to the default branch before a run |
+| `run-folder.ts` | The host process's side: `run-files`, `run-return`, and what a run's turn starts with |
+| `run-folder-root.ts`, `-home.ts`, `-sys.ts`, `-job.ts` | Root's side: the mounts, owners and records |
+| `run-folder-command.ts`, `run-trace.ts` | The approved command, and which files a run did not find |
 | `mac-path.ts` | The link from the Mac's checkout path, made by root at boot (both supervisors) |
 
 - **One run is one turn.** A follow-up in the same chat is no run. If the runner continues a crashed turn by itself, the run has already failed: a crashed turn does not count. That follow-up is still unwatched: it is told so, and what holds for the run's environment and checkout holds for it.
 - **A file never sent is not sent here.** A carried chat brings the files in the Mac's composer. A turn takes only what its message was sent with; those stay in the composer and go home with the chat.
 - **A run id runs once**, whatever operation carries it. The same operation id sent again, also after either side restarts, is answered from its receipt on the volume (a refusal included); another operation id for a run already taken answers `applied` with `already`.
 - **The reset happens inside the run's turn**, in setup's queue, not while the operation is handled: a first run waits for the clone and setup, and Stop still works. A reset that fails ends the run with the reason, and the agent is not started. The host's own follow-up to that turn (the runner's retry or crash-continue, which answers no message) resets first too, so it cannot start on an earlier run's files. A message the person sends afterwards is theirs and runs on the files as they are.
-- **Nothing is thrown away.** Uncommitted and untracked files are stashed, a commit that only that checkout holds gets a `sideboard/kept-…` branch, and ignored files stay.
-- **The reset is not a clean checkout.** An earlier run's agent had a shell there, and a file marked skip-worktree, one listed in `.git/info/exclude` or a rewritten remote URL outlives the reset. Nothing may be trusted because it ran.
+- **The kept checkout is not trusted.** An earlier run's agent had a shell in it. The reset makes `.git` again: no setting, hook, exclude or attributes file, index flag, shallow mark, replaced ref or remote of the old one is read, and commits, tags and stashes are fetched out of it, so no object is used under a name its content does not have. The remote is set from the workspace's repository, and the agent's own git settings are not read. A `commondir` file is removed, so nothing is read from where it points. A submodule's folder is compared using a repository made then, which borrows the submodule's objects and reads its index, so `git status` obeys no setting of the old one. Each submodule repository's settings are cleared before its commits are listed, and a link or a `commondir` file among them keeps the old `.git` whole.
+- **No uncommitted work or commit is lost.** Modified, staged and untracked files are stashed; with no commit checked out (a new branch with none, or a ref that cannot be read) they are stashed against the default branch. A commit only that checkout holds gets a `sideboard/kept-…` branch. What a stash cannot hold, or a tool would run or obey unasked (ignored `.claude/`, `.codex/`, `.mcp.json`, `.envrc` and the like, an untracked `.gitignore`, a submodule's files, a repository inside the checkout), is moved to `.sideboard-left/<time>/` in the agent's home. So is the whole old `.git` when something in it cannot be carried over: a ref or object that does not fetch, or a submodule commit no remote of it has. Submodule folders are emptied, one with nothing uncommitted without keeping it, and setup runs again. **The last two such folders are kept**; older ones are deleted. A folder left without write permission is given it back first, so it cannot stop the reset.
+- **What is not kept:** the repository's local git settings and hooks, commits only a reflog holds, Git LFS's local objects, and edits to the paths the last run's folder laid.
+- **Other ignored files stay** (dependencies, build output), so they are carried between runs. A run whose command starts in, or reads from, the checkout moves all of them aside, deletes `node_modules`, and runs setup again.
 - **Only an automation's own workspace is reset**, only when asked, and only when it has a repository. A `prompt-run` into a person's workspace runs on the files as they are.
 - **Refused while another chat there is working**, when it would reset: the files would move under it.
 - **A new run chat is `startedBy: person`**: they signed its words. An existing chat keeps its settings.
@@ -123,6 +129,27 @@ Built (`cloud/workspace/`): the image says it runs the `automation` kind, and ta
 - **A run gets only keys confirmed cloud-only**, in an automation's own workspace on any host (`launch-release.ts`), and none of the account's claude.ai connectors. `leave_note_for_mac` refuses in an automation workspace.
 - **No Vercel or Supabase token in a run's environment.** The host releases neither `VERCEL_TOKEN` nor `SUPABASE_ACCESS_TOKEN` to an automation's workspace; for a run sent into a person's workspace, which gets that workspace's keys, the workspace takes them out (`cloud-spawn.ts`).
 - **No env files in an automation's workspace** (`host-workspaces.ts`): a mirrored `.env` would pass none of those rules.
+
+## A run's folder
+
+A `prompt-run` may name the files of its run (`bundle`), sent before it as `run-files`. Only an automation's own workspace takes them.
+
+**Order:** end what the last run left, take its mounts down, reset the checkout, run setup, lay the files, run the approved command, run the agent's turn, collect.
+
+- **Mac paths.** Root makes the Mac's home folder at its own path, mounts a new home there and the checkout at the project's path. `HOME` is that folder, so `~` and every path in the job mean what they mean on the Mac. The turn starts in the run's `folder`, which need not be a git repository (Codex is started with `--skip-git-repo-check`).
+- **A new home each run.** Only chat transcripts come with it, so no setting, memory, shell file or program an earlier turn wrote is there. Startup files in the volume's home, and what the agent or the command left in shared folders such as `/tmp`, are removed as their owner, after write permission is given back to the folders.
+- **Read-only and writable.** Source and instruction files are root's, in sticky folders root holds, so the agent cannot change, rename or replace them. State files are the agent's, or the command's user's when the run has a command. A link in the repository where a folder is needed refuses the run. Root takes one level at a time and never acts by path on anything another user can still swap: an agent's process left running cannot turn a mode or owner change, or a mount, onto a file of the machine's.
+- **State inside the checkout** is what the Mac sends. The next reset puts those paths back first, so it is not stashed as the run's work.
+- **Root's record, not the run's.** Root does this work through one `sudo` rule (`run-folder.js`, the job on stdin) and believes only the record in its own folder. It mounts again after the machine restarts. A lay that fails, or is cut off, is cleared before the next run, whether or not that run has files.
+- **The approved command** runs before the turn as its own user (`sideboard-run`), without a shell, with the attempts and state rules a command automation has on the Mac, and no keys. It runs once. Its output is given to the agent. The host may add only this machine's trusted CAs and git settings to its environment: root starts the tracer with it. The workspace's firewall gives that user the agent's ways out of the machine and no other loopback service.
+- **`run-return`** gives the state files only of a turn that counted, and with a command only when the command counted too; otherwise `state` is null. It is all of the state files or none. It also gives the command's record and up to 100 paths under the Mac's home that the command or the run's turn looked for and did not find. They come from `strace`, so a volume it cannot run on takes no files. The paths were written beside the run and are only names to show. The host asks as the turn ends and gives each part 30 seconds, so a run is collected once and an ask meanwhile waits for that collection. In the image, the largest case (both traces past what is read, the state at its limit) took about 4 seconds on one CPU and 9 on half of one.
+- **A sealed run** turns off web search and fetch in Claude Code and web search in Codex, and refuses `present_artifact`. Other agents keep their own web tools. The network is not limited yet. A workspace is sealed or open as its boot says, and refuses files of the other kind.
+
+### Required before switch-on
+
+- **What setup leaves for the command.** Package stores and caches in the volume's home survive a reset and setup, and dependencies installed from them are carried between runs, so an earlier agent can change what the approved command runs. `~/.config/pnpm` is removed with the other startup files; the stores and caches are not.
+- **A chat-only return to the Mac** (below, **Approval and the way home**). Until it is built, a return from a run workspace would carry the files a run laid back as checkout changes.
+- **A real Sprite check** of the root `sudo` rule, the mounts and `strace`. `checkTrace` traces as the agent, but only a real machine shows that it and the turns can.
 
 ## The cloud host
 
@@ -139,7 +166,7 @@ Built, and reached where the host lists both features (`CloudHostOptions.lists`;
 - **The rest of what the Mac sends.** `prompt-state`: its state after a run that counted (a newer cloud state stays). `prompt-took`: it wrote a cloud state. `prompt-seen`: the version of the files it has. `prompt-keys`: tokens, where `runKeysProblem` is null for the held spec. `automation-state` reads the state set back.
 - **A token is read only through `keyValue`**: named by the approval, not paused, the host serving. Nothing calls it yet, and no token is sent to a workspace.
 - **One firing.** The run takes one of the four places command runs share, reads the automations' budget, finds or makes the workspace, wakes it, and forwards `prompt-run`. The operation's id comes from the claim's run id, so a resend after a lost answer is one run. The chat is `auto_<run id>`.
-- **The run's files.** A spec with a folder, a command or any file: the host sends them as `run-files` before `prompt-run`, which names their `runDigest`, and the workspace must answer with that digest. A workspace takes none yet (above), so such a firing fails there.
+- **The run's files.** A spec with a folder, a command or any file: the host sends them as `run-files` before `prompt-run`, which names their `runDigest`, and the workspace must answer with that digest. The workspace lays them out ([A run's folder](#a-runs-folder)).
 - **State comes back** from a run that counted (with a command, one whose command succeeded), under the approval it was sent under. The host asks `run-return` before it stops the machine, and keeps it as the cloud's next state set, unless the Mac replaced the set during the run. A return it cannot keep raises a `did not keep its state` alert and changes nothing of the run.
 - **Only what the approval lists.** A run's workspace gets the sign-in, GitHub as any workspace does, the project keys named in `projectKeys` and the shared MCP servers in `mcp`. With the approval gone, or naming another project: no key and no server.
 - **A restart.** What a firing needs to be followed is written down, encrypted: its run id, the time it ends, the workspace it was sent to, the approval it was sent under and the digest of the files it was sent. `resume` wakes the workspace, sends the same operation again (its receipt runs it once) and waits for the turn's event. A refusal ends the run with its reason: the workspace keeps it against the operation id, so asking again gets the same answer. A workspace with no receipt for the operation is sent the files again first, and only if they still make the same digest. A run that never reached a workspace is started. One whose automation was paused since, or whose approval changed, is stopped and nothing is sent.
@@ -153,8 +180,7 @@ Built, and reached where the host lists both features (`CloudHostOptions.lists`;
 
 ### Later
 
-- **A run's folder** (workspace): take `run-files` (`parseRunBundle`) and answer with the bundle's `runDigest`, lay source read-only and state writable at their Mac paths after any reset, apply `sealed` from the boot, answer `run-return` with the state of a turn that counted and the paths that were missing. Files for a run it has already taken change nothing. It runs `command` as its own user, and not on code an earlier agent could have changed.
-- **Keys and limits** (host proxy): the connections' tokens stay with the host (`keyValue`), the sealed rules, and each run's requests held to `limits` and, for database queries, to the spec's `queries` (`queryAllowed`). Each part that is built comes out of what makes a spec not ready.
+- **Keys and limits** (host proxy): the connections' tokens stay with the host (`keyValue`), the sealed network and read-only GitHub, keys for the approved command, and each run's requests held to `limits` and, for database queries, to the spec's `queries` (`queryAllowed`). Each part that is built comes out of what makes a spec not ready.
 - **Inventory** (Mac): a `TakeInventory`. It reads each query as the exact text the source sends and lists the rest in `notCovered`. A source edit that changes them is a changed spec, which waits for the person, so it is not sent as a new version under the old one. A trial run before arming exercises what only happens when something is found, on made-up data, or says it did not. It also has to keep secrets out of the files it proposes: the parser goes by the path, so a key in a file with an ordinary name passes it.
 - **Approval and the way home** (Mac): `PromptCloudRecord` in a file of its own, the upload, and what the Mac does with a row that has `promptAutomation`. Until then, such a row is a cloud workspace like any other to the Mac, and its return carries files: a chat-only return needs `noCheckout` for the kind in `cloud/workspace/handover.ts`. A host without `prompt-automations` lists no rows, so the Mac claims none. The upload turns `scheduleProjectPath` into `PromptProject`, and sends `prompt-seen` for the files the Mac has. Nothing yet keeps a return's `missing` paths or its command's record, or raises an alert for files that are behind the Mac's. `prompt-remove` archives the workspace, so chats that should stay reachable there go home first.
 - **A run already going on the Mac** continuing in the cloud, chat-bound automations (a run sent into a person's workspace has that workspace's keys and servers, so these need their own narrowing), data files, orchestration tools and the ticket trigger.

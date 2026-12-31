@@ -55,6 +55,8 @@ export interface IsolatedLaunch {
   permissionChannel?: boolean | undefined;
   /** Claude: the only tools of its own this turn has (`--tools`); unset, all of them. */
   builtinTools?: string | undefined;
+  /** No web search or fetch of the harness's own (a sealed cloud run). Claude and Codex. */
+  noWeb?: boolean | undefined;
 }
 
 export function normalizeTurnInput(

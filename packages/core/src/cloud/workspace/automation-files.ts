@@ -24,7 +24,7 @@ import type { AutomationBundle, AutomationFile, AutomationGrant } from '../autom
 
 export type RunUser = { uid: number; gid: number };
 
-function statOrNull(path: string): Stats | null {
+export function statOrNull(path: string): Stats | null {
   try {
     return lstatSync(path);
   } catch (err) {
@@ -74,7 +74,8 @@ export function ownStateFiles(grant: AutomationGrant, user: RunUser): void {
   for (const path of grant.stateFiles) if (statOrNull(path)?.isFile()) lchownSync(path, user.uid, user.gid);
 }
 
-function readStateFile(grant: AutomationGrant, path: string, user: RunUser, room: number): AutomationFile | null {
+/** Null: not there. Every folder from `grant.home` down to it must still be one. */
+export function readStateFile(grant: Pick<AutomationGrant, 'home'>, path: string, user: RunUser, room: number): AutomationFile | null {
   let at = grant.home;
   for (const part of posix.relative(grant.home, dirname(path)).split('/').filter(Boolean)) {
     at = join(at, part);

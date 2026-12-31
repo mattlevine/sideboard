@@ -13,6 +13,8 @@ import { V4_PRIVATE, V6_PRIVATE } from './nftables.js';
  *   (dev servers, test suites), **except every listener the platform had on
  *   loopback at boot**: its DNS on 127.0.0.1:53, the `s2dial` target behind
  *   `sprite.internal`, the `s2fly` 6PN proxy, and anything else it runs.
+ * - `sideboard-run` (a prompt run's approved command): the stub, the proxy and
+ *   the gateway route, nothing else.
  * - `sideboard`: DNS to the platform resolver, HTTPS out, and the cloud host's
  *   link: exactly the address its grant name resolved to at boot, on 8791
  *   (matched by `ct original`, like `sprite.internal`; §21.24).
@@ -31,7 +33,8 @@ import { V4_PRIVATE, V6_PRIVATE } from './nftables.js';
  */
 
 export type SpritesFirewallSpec = {
-  uids: { sideboard: number; agent: number; egress: number; sbgw: number };
+  /** `runner`: a prompt run's approved command (run-folder-command.ts). */
+  uids: { sideboard: number; agent: number; egress: number; sbgw: number; runner?: number };
   /** Loopback listeners the platform had before any service started (`ss -Hltnu`), plus the DNAT targets. */
   platformLoopback: { addr: '127.0.0.1' | '::1'; port: number; proto: 'tcp' | 'udp' }[];
   /** The DNAT target of `sprite.internal` (`table ip s2dial`): only `sbgw` reaches it. */
@@ -72,7 +75,7 @@ export function dnatPort(nftTable: string): number | null {
  * it the supervisor, from starting. Drops are counted instead.
  */
 export function spritesRuleset(spec: SpritesFirewallSpec): string {
-  const { sideboard, agent, egress, sbgw } = spec.uids;
+  const { sideboard, agent, egress, sbgw, runner } = spec.uids;
   if (spec.link && (!isServiceProxyAddress(spec.link.addr) || !Number.isInteger(spec.link.port) || spec.link.port < 1 || spec.link.port > 65535)) throw new Error(`the host link ${spec.link.addr}:${spec.link.port} is not a service-grant address`);
   const svc = `{ ${sideboard}, ${agent}, ${egress} }`;
   const net = `{ ${sideboard}, ${egress} }`;
@@ -119,6 +122,15 @@ export function spritesRuleset(spec: SpritesFirewallSpec): string {
     `    meta skuid ${agent} ip daddr 127.0.0.1 accept`,
     `    meta skuid ${agent} ip6 daddr ::1 accept`,
     `    meta skuid ${agent} counter drop`,
+    // runner: the agent's ways out, and nothing on loopback but those.
+    ...(runner === undefined
+      ? []
+      : [
+          `    meta skuid ${runner} ip daddr ${STUB_V4} meta l4proto { tcp, udp } th dport 53 accept`,
+          `    meta skuid ${runner} ip daddr ${SENTINEL_V4} tcp dport { 80, 443 } accept`,
+          `    meta skuid ${runner} ip daddr ${GATEWAY_ROUTE.host} tcp dport ${GATEWAY_ROUTE.port} accept`,
+          `    meta skuid ${runner} counter drop`,
+        ]),
     // sideboard and egress: HTTPS out to public addresses (the platform policy decides which names).
     // With open egress the names are an attacker's to point anywhere, so private ranges are dropped here too.
     `    meta skuid ${net} ip daddr != ${V4_PRIVATE} tcp dport 443 accept`,
