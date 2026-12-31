@@ -535,6 +535,31 @@ describe('keeping it current', () => {
     expect(cloud.prompts.view(job.id)!.changes).toContain(`Can no longer be checked: ${join(job.root, 'check.py')}`);
   });
 
+  it('never unpauses an earlier approval’s copy while the new one waits to go up', async () => {
+    hostTrials = true;
+    const job = notesJob();
+    await approve(job.id);
+    await settle();
+    updateSchedule(job.id, { enabled: false });
+    await settle();
+    // A run going here holds the upload of what is approved next.
+    editScheduleRow(job.id, (prev) => ({ ...prev, pendingRun: { pid: process.pid, at: new Date().toISOString() } }));
+    updateSchedule(job.id, { prompt: 'Go again.' });
+    await approve(job.id);
+    sent.length = 0;
+    updateSchedule(job.id, { enabled: true });
+    await settle();
+    expect(names()).not.toContain('prompt-put');
+    expect(commands()).not.toContainEqual({ cmd: 'prompt-pause', id: job.id, paused: false });
+
+    editScheduleRow(job.id, (prev) => ({ ...prev, pendingRun: null }));
+    await settle();
+    const after = names();
+    expect(after.indexOf('prompt-put')).toBeGreaterThanOrEqual(0);
+    expect(after.lastIndexOf('prompt-pause')).toBeGreaterThan(after.indexOf('prompt-put'));
+    expect(commands()).toContainEqual({ cmd: 'prompt-pause', id: job.id, paused: false });
+  });
+
   it('turns it off here when a phone paused it', async () => {
     hostTrials = true;
     const job = notesJob();
@@ -575,6 +600,21 @@ describe('the approval screen', () => {
     const many = await cloud.prompts.review(job.id, {});
     expect(many.blockers.join(' ')).toContain('more than 50 projects');
     expect(many.vercel!.projects.some((p) => p.selected)).toBe(false);
+  });
+
+  it('takes no more Vercel projects than a run does, so what is checked is what is signed', async () => {
+    tokens = { vercel: 'made-up-token' };
+    teamProjects = 60;
+    const job = madeUpJob({ 'check.sh': 'vercel metrics --scope garden --all\n' }, (root) => `cd ${root} && sh check.sh`);
+    const id = (i: number) => `prj_madeup${String(i).padStart(4, '0')}`;
+    // Fifty picked, then one more that sorts before them all.
+    const fifty = Array.from({ length: 50 }, (_, i) => id(i + 1));
+    const review = await approve(job.id, { vercel: { teamId: 'team_madeupgarden', projects: [...fifty, id(0)] } });
+    const checked = review.vercel!.projects.filter((p) => p.selected).map((p) => p.id);
+    expect(review.vercel!.max).toBe(50);
+    expect(checked.sort()).toEqual(fifty);
+    expect(review.answers.vercel!.projects).toEqual(fifty);
+    expect(promptCloudRecord(job.id)!.approval!.spec.uses.limits!.vercel!.projects).toEqual(fifty);
   });
 
   it('shows the Supabase projects its code names as fixed, and asks only for one it does not name', async () => {

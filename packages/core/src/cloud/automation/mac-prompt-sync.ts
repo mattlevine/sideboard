@@ -391,11 +391,10 @@ export class MacPromptSync {
    * Written down before the cloud may run it: from here this Mac claims each
    * firing, also where the answer to the unpause is lost.
    */
-  private claimFirst(id: string, held: HostPromptRow, spec: PromptAutomationSpec): void {
+  private claimFirst(id: string, spec: PromptAutomationSpec): void {
     const record = promptCloudRecord(id);
     if (!record) return;
-    const hostSpec = [spec, record.hostSpec].find((s) => s && promptSpecHash(s) === held.specHash) ?? spec;
-    putPromptCloudRecord({ ...record, hostSpec });
+    putPromptCloudRecord({ ...record, hostSpec: spec });
     this.lifting.add(id);
   }
 
@@ -419,9 +418,11 @@ export class MacPromptSync {
     const takeOver = !now.enabled && !this.saidOff.has(held.id);
     if (paused === held.paused && !takeOver) return;
     if (!paused) {
+      // Only the approval these checks are of: a row of an earlier one keeps its permissions, and waits for the new upload.
+      if (!mayLift || !spec || held.approvedAt !== record.approval?.at || held.specHash !== promptSpecHash(spec)) return;
       // Asked again here: it may have been switched off, or its token taken back, while the phone was asked.
-      if (!mayLift || !spec || !this.stillWanted(record, spec)) return;
-      this.claimFirst(held.id, held, spec);
+      if (!this.stillWanted(record, spec)) return;
+      this.claimFirst(held.id, spec);
     }
     await this.send(client, held.id, { cmd: 'prompt-pause', id: held.id, paused });
     if (!now.enabled) this.saidOff.add(held.id);

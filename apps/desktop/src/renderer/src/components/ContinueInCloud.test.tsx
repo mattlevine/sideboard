@@ -130,6 +130,17 @@ describe('Continue in cloud on a prompt automation', () => {
     expect(screen()!.textContent).toContain('One more that its code does not name');
   });
 
+  it('lets no Vercel project be picked past what a run takes', async () => {
+    const project = (name: string, selected: boolean) => ({ id: name, name, selected });
+    shown = { ...review, vercel: { teamId: 't', teams: [{ id: 't', name: 'Garden' }], projects: [project('bed-1', true), project('bed-2', true), project('bed-3', false)], max: 2, more: false } };
+    await render();
+    await openReview();
+    const box = (name: string) => [...screen()!.querySelectorAll('label')].find((l) => l.textContent === name)!.querySelector('input')!;
+    expect(box('bed-3').disabled).toBe(true);
+    expect(box('bed-1').disabled).toBe(false);
+    expect(screen()!.textContent).toContain('A run reads at most 2 projects.');
+  });
+
   it('is off until the person approves what is shown', async () => {
     await render();
     expect(toggle().checked).toBe(false);

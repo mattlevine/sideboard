@@ -135,7 +135,7 @@ async function vercelAccount(taken: TakenInventory, answers: InventoryAnswers, t
     const unknown = limits.projects.filter((id) => !has.has(id));
     if (unknown.length) out.problems.push(`The connected Vercel account’s team does not have ${unknown.join(', ')}: choose its projects`);
   }
-  out.vercel = { teams: teams.map(({ id, name }) => ({ id, name })), teamId, projects: picks(found.projects, selected), more: found.more };
+  out.vercel = { teams: teams.map(({ id, name }) => ({ id, name })), teamId, projects: picks(found.projects, selected), max: VERCEL_PROJECTS_MAX, more: found.more };
 }
 
 async function accounts(taken: TakenInventory, answers: InventoryAnswers, tokens: ConnectionTokens | null, fetchImpl?: AccountFetch): Promise<Accounts> {
@@ -207,7 +207,8 @@ export async function preparePromptRun(id: string, asked: InventoryAnswers, deps
   const task = inventory.task(id);
   if (!task) throw new Error(`Automation not found: ${id}`);
   const tokens = deps.tokens();
-  let answers = asked;
+  // No more than a run takes, the first picked: what is shown as chosen is what is signed.
+  let answers = asked.vercel ? { ...asked, vercel: { ...asked.vercel, projects: [...new Set(asked.vercel.projects)].slice(0, VERCEL_PROJECTS_MAX) } } : asked;
   let taken = await takeInventoryWith(id, inventory, answers);
   let account = await accounts(taken, answers, tokens, deps.fetch);
   if (account.filled) {

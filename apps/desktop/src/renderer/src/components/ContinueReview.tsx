@@ -143,11 +143,12 @@ export function ContinueReview({
                   key={project.id}
                   label={project.name}
                   checked={project.selected}
-                  disabled={working}
+                  disabled={working || (!project.selected && chosenProjects.length >= vercel.max)}
                   onChange={(on) => answer({ vercel: { teamId: vercel.teamId!, projects: toggled(chosenProjects, project.id, on) } })}
                 />
               ))}
             </div>
+            {chosenProjects.length >= vercel.max && <p className="settings-hint">A run reads at most {vercel.max} projects.</p>}
             {vercel.more && <p className="settings-hint">Not every project of the team is listed.</p>}
           </Part>
         )}

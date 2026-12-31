@@ -81,6 +81,8 @@ export interface CloudPromptReview {
     teams: Array<{ id: string; name: string }>;
     teamId: string | null;
     projects: CloudPromptPick[];
+    /** The most a run takes: no more may be picked. */
+    max: number;
     /** The list was cut. */
     more: boolean;
   } | null;
