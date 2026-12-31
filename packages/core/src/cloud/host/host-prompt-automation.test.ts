@@ -5,6 +5,8 @@ import { PROMPT_RUN_PRINCIPAL } from '../workspace/prompt-run-wire.js';
 import { opFingerprint } from '../op-envelope.js';
 import { until } from '../testing/cloud-stack.js';
 import { finishes, HOUR, MIN, promptRig, type PromptRig, type RigOptions } from '../testing/prompt-run-rig.js';
+import { LABELS, workspacesAppName } from '../fly/fly-workspaces.js';
+import { USES_NOTHING } from '../testing/run-uses-fixture.js';
 import { takeoverLimits } from './machine-registry.js';
 import { promptRunsOf, STILL_WAITING } from './host-prompt-automation-run.js';
 
@@ -62,13 +64,30 @@ describe('with the Mac off', () => {
     expect(r.runsOf().every((run) => run.ok)).toBe(true);
   });
 
-  it('runs one with no project as an orchestration machine', async () => {
+  it('runs one with no project in a workspace with a shell and no repository', async () => {
     const r = await rig();
     await r.put(r.spec({ project: null }));
     r.pass(2 * HOUR);
     await until(() => r.runsOf().length === 1, 5000, 'the run');
-    expect(r.rows()[0]).toMatchObject({ kind: 'orchestration', repo: '' });
+    expect(r.rows()[0]).toMatchObject({ kind: 'automation', repo: '', promptAutomation: { macPath: null, sealed: false } });
     expect(takeoverLimits(r.rows()[0])).toBe(true);
+    expect(r.ops()[0]!.payload).toMatchObject({ bundle: null });
+  });
+
+  it('gives a run that is sealed, or no longer is, a workspace of its own', async () => {
+    const r = await rig();
+    await r.put();
+    r.pass(2 * HOUR);
+    await until(() => r.runsOf().length === 1 && r.rows()[0]?.state === 'stopped', 5000, 'first run');
+    const [first] = r.rows();
+    expect(first!.promptAutomation?.sealed).toBe(false);
+    // What a host that lost its records reads back.
+    const machines = await r.pool.fly.listMachines(workspacesAppName(r.pool.pool.config.stack));
+    expect(machines.find((m) => m.id === first!.machineId)?.metadata[LABELS.openRun]).toBe('1');
+    r.stack.host.machines.update(first!.workspaceId, { promptAutomation: { ...first!.promptAutomation!, sealed: true } });
+    r.pass(2 * HOUR);
+    await until(() => r.runsOf().length === 2, 5000, 'second run');
+    expect(r.ops()[1]!.target).not.toBe(r.ops()[0]!.target);
   });
 
   it('never fires one that is paused, or that was switched off', async () => {
@@ -87,6 +106,30 @@ describe('with the Mac off', () => {
     const r = await rig();
     const reply = await r.put(r.spec({ chatId: 'chat-1' }));
     expect(reply.result).toMatchObject({ ready: false, missing: ['continuing one chat does not work in your cloud yet'] });
+    r.pass(5 * HOUR);
+    await settle();
+    expect(r.ops()).toEqual([]);
+  });
+
+  it('never runs one with less than was approved', async () => {
+    const r = await rig();
+    const home = '/Users/alex';
+    const reads = await r.put(r.spec({ id: 'reads-files', uses: { ...USES_NOTHING, source: [`${home}/code/notes.txt`] } }));
+    expect(reads.result).toMatchObject({ ready: false, missing: ['its files cannot go to your cloud yet'] });
+    const sealed = await r.put(r.spec({ id: 'sealed-one', uses: { ...USES_NOTHING, network: { mode: 'sealed', hosts: [] } } }));
+    expect(sealed.result).toMatchObject({ ready: false, missing: ['its keys and limits do not work in your cloud yet'] });
+    const one = async (id: string, uses: Partial<typeof USES_NOTHING>, why: string) => {
+      const reply = await r.put(r.spec({ id, uses: { ...USES_NOTHING, ...uses } }));
+      expect(reply.result, id).toMatchObject({ ready: false, missing: [why] });
+    };
+    const files = 'its files cannot go to your cloud yet';
+    const limits = 'its keys and limits do not work in your cloud yet';
+    await one('writes-state', { state: [`${home}/code/last.json`] }, files);
+    await one('has-instructions', { instructions: [`${home}/code/CLAUDE.md`] }, files);
+    await one('has-a-folder', { folder: `${home}/code` }, files);
+    await one('runs-a-command', { command: { command: 'date', cwd: home, timeoutMinutes: 1 } }, limits);
+    await one('posts-back', { postsTo: { chatId: 'chat-1', title: 'Stock room', agent: 'claude', model: null } }, limits);
+    await expect(r.send({ cmd: 'prompt-keys', id: 'sealed-one', keys: {} })).rejects.toThrow('cannot keep an automation’s files or keys yet');
     r.pass(5 * HOUR);
     await settle();
     expect(r.ops()).toEqual([]);
@@ -129,10 +172,15 @@ describe('the Mac and the claim', () => {
     await r.put(r.spec({ when: { kind: 'every', every: '5m' } }));
     r.pass(6 * MIN);
     await until(() => r.ops().length === 1, 5000, 'the first run');
-    for (let i = 0; i < 4; i++) r.pass(6 * MIN);
+    // Two more due times, inside the quarter of an hour a run of so short a schedule has.
+    for (let i = 0; i < 2; i++) r.pass(6 * MIN);
     await settle();
     expect(r.ops()).toHaveLength(1);
     expect(r.runsOf()).toEqual([]);
+
+    r.pass(3 * MIN);
+    await until(() => r.runsOf().length > 0, 5000, 'ended at its limit');
+    expect(r.runsOf().at(-1)).toMatchObject({ ok: false });
   });
 });
 
@@ -317,12 +365,10 @@ describe('uploads', () => {
 
   it('refuses an approval older than one it has seen, after a delete too', async () => {
     const r = await rig();
-    const { signPromptSpec } = await import('../automation/prompt-spec.js');
-    const at = r.now();
-    const approval = signPromptSpec(r.mac.device, { spec: r.spec(), host: r.stack.host.identity.publicKey, at });
-    await r.send({ cmd: 'prompt-put', approval, paused: false });
-    await r.send({ cmd: 'prompt-remove', id: 'morning-notes', at });
-    await expect(r.send({ cmd: 'prompt-put', approval, paused: false })).rejects.toThrow();
+    const command = r.putCommand(r.spec());
+    await r.send(command);
+    await r.send({ cmd: 'prompt-remove', id: 'morning-notes', at: command.approval.at });
+    await expect(r.send(command)).rejects.toThrow('newer approval');
   });
 
   it('takes none where the host does not list prompt automations', async () => {

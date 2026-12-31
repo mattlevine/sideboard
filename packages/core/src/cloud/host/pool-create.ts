@@ -188,7 +188,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
         { guestPath: WORKSPACE_PATHS.workspace, rawValue: JSON.stringify(boot) },
       ],
       // Non-secret labels `deploy --recover` re-adopts from (§18.5).
-      metadata: { [LABELS.stack]: pool.config.stack, [LABELS.role]: 'workspace', [LABELS.workspace]: row.workspaceId, [LABELS.op]: opId, [LABELS.project]: row.project, [LABELS.repo]: row.repo, [LABELS.branch]: row.branch, ...(row.autonomy ? { [LABELS.autonomy]: row.autonomy } : {}), ...(row.harness ? { [LABELS.harness]: row.harness } : {}), ...(row.kind ? { [LABELS.kind]: row.kind } : {}), ...(row.promptAutomation ? { [LABELS.promptAutomation]: row.promptAutomation.id } : {}) },
+      metadata: { [LABELS.stack]: pool.config.stack, [LABELS.role]: 'workspace', [LABELS.workspace]: row.workspaceId, [LABELS.op]: opId, [LABELS.project]: row.project, [LABELS.repo]: row.repo, [LABELS.branch]: row.branch, ...(row.autonomy ? { [LABELS.autonomy]: row.autonomy } : {}), ...(row.harness ? { [LABELS.harness]: row.harness } : {}), ...(row.kind ? { [LABELS.kind]: row.kind } : {}), ...(row.promptAutomation ? { [LABELS.promptAutomation]: row.promptAutomation.id } : {}), ...(row.promptAutomation?.sealed === false ? { [LABELS.openRun]: '1' } : {}) },
       env: { SIDEBOARD_PREVIEW: pool.config.preview ? '1' : '0' },
     });
     pool.noteState(machine.id, machine.state);

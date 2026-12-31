@@ -76,7 +76,8 @@ describe('a host restart during a cloud prompt run', () => {
     let finish!: (result: AutomationRunResult) => void;
     const resume = vi.fn(() => new Promise<AutomationRunResult>((resolve) => (finish = resolve)));
     const after = leadOn({ resume }, before.disk, before.clock);
-    after.pass(20 * MIN);
+    // Another due time, inside the run's limit.
+    after.pass(5 * MIN);
     await turn();
     expect(resume).toHaveBeenCalledTimes(1);
     expect(resume).toHaveBeenCalledWith({ id: 'p1', due: T0 + 5 * MIN }, before.fired[0]);

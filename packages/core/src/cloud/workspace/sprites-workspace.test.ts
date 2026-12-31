@@ -231,7 +231,7 @@ describe('the supervisor inside a Sprite (§21.3, §21.9)', () => {
     const boot = (macPath: string) => {
       const files = bootFiles(host.publicKey);
       const at = `${SPRITE_BOOT_DIR}/workspace.json`;
-      files.set(at, JSON.stringify({ ...JSON.parse(files.get(at)!), promptAutomation: { id: 'p1', macPath } }));
+      files.set(at, JSON.stringify({ ...JSON.parse(files.get(at)!), promptAutomation: { id: 'p1', macPath, sealed: false } }));
       return fakeSys({ files });
     };
     const f = boot('/Users/alex/code/widgets');

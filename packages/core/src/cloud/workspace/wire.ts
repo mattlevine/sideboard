@@ -97,13 +97,21 @@ export const STACK_PROTOCOL_SINCE = '0.1.400';
  */
 export type WorkspaceKind = 'orchestration' | 'automation';
 export const isWorkspaceKind = (value: unknown): value is WorkspaceKind => value === 'orchestration' || value === 'automation';
-/** No repository, so no checkout, shell, file tools, GitHub or project keys. Ask this, not whether there is a kind. */
+/** No checkout, shell or file tools: an orchestration chat. Ask this, not whether there is a kind. */
 export const hasNoCheckout = (kind: WorkspaceKind | undefined): boolean => kind === 'orchestration';
+/**
+ * No repository to clone, and so no GitHub: an orchestration chat, or a prompt
+ * automation with no project, which still has a shell and files.
+ */
+export const hasNoRepo = (row: { kind?: WorkspaceKind; repo: string }): boolean =>
+  hasNoCheckout(row.kind) || (row.kind === 'automation' && !row.repo);
 /** A workspace or orchestration chat that a prompt automation runs in. */
 export type PromptAutomationRef = {
   id: string;
   /** The Mac's checkout path, to link to this checkout; null: none. */
   macPath: string | null;
+  /** A sealed run's (`isSealedRun`). One machine is one or the other for good, so nothing one kind left is read by the other. */
+  sealed: boolean;
 };
 /** What this image says it speaks, in its `hello`. */
 export const WORKSPACE_SPEAKS: { stackProtocol: number; features: WorkspaceKind[] } = { stackProtocol: STACK_PROTOCOL, features: ['orchestration', 'automation'] };
@@ -195,7 +203,7 @@ export type WorkspaceBoot = {
   gateway?: string[];
   /** Absent: a repository's workspace. */
   kind?: WorkspaceKind;
-  /** A prompt automation runs here: `automation`, or `orchestration` when it has no project. */
+  /** A prompt automation runs here, in a workspace of kind `automation`; `repo` is empty when it has no project. */
   promptAutomation?: PromptAutomationRef;
   stackProtocol: number;
   /** `command`: the image's test hook, which runs as Claude. */
@@ -262,6 +270,10 @@ export type HostToWorkspace =
   /** `born`: it was created in the cloud for the Mac, so its commits are counted from its clone. */
   | { type: 'handback'; id: string; step: 'build' | 'part' | 'done'; stop?: boolean; born?: boolean; package?: string; part?: number }
   | { type: 'op-status'; id: string; ops: { opId: string; owner: string }[] }
+  /** One part of a prompt run's bundle, before its `prompt-run` (run-folder-wire.ts). The last is answered with a `reply` to `id` (`RunFilesAnswer`). */
+  | { type: 'run-files'; id: string; run: string; part: number; parts: number; data: string }
+  /** One part of what a run leaves, after its turn (`RunReturnAnswer`, a `reply` to `id`). */
+  | { type: 'run-return'; id: string; run: string; part: number }
   /** Ask for events the host never journaled (it crashed between commit and journal). */
   | { type: 'replay'; wgen: string; afterSeq: number }
   /** F2: the person's devices, as signed log entries. The workspace checks them itself (device-trust.ts). */

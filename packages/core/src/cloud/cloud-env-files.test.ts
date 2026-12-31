@@ -126,7 +126,7 @@ describe('C4: env files to the cloud copy', { timeout: 90_000 }, () => {
     const { mac, env, app, local } = await setup();
     put(local, '.env', `API_URL=${VALUE}\nVERCEL_TOKEN=made-up\n`);
     await env.pass();
-    const m = await ws!.machine({ project: app, kind: 'automation', promptAutomation: { id: 'p1', macPath: null } });
+    const m = await ws!.machine({ project: app, kind: 'automation', promptAutomation: { id: 'p1', macPath: null, sealed: false } });
     execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: join(m.dir, 'checkout') });
     m.start();
     await until(() => m.host.connected, 5000, 'workspace connected');
