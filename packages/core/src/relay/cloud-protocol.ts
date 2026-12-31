@@ -63,7 +63,7 @@ export const RELAY_FEATURE_CLOUD_ALERTS = 'cloud-alerts';
  * notices (relay-account-events.md).
  */
 export type CloudPushKind = CloudHostPushKind | 'missed' | 'removed' | 'watch_ended' | 'locked' | AccountNoticeKind;
-export type AccountNoticeKind = 'signed_in' | 'provider_added' | 'mac_added' | 'mac_removed' | 'phone_added' | 'phone_off' | 'cloud_phone_removed';
+export type AccountNoticeKind = 'signed_in' | 'provider_added' | 'mac_added' | 'mac_removed' | 'phone_added' | 'phone_off' | 'cloud_phone_removed' | 'cloud_phone_replaced';
 export type CloudHostPushKind = 'needs_you' | 'ask' | 'waiting' | 'alert' | 'stopped' | 'behind' | 'version' | 'action' | 'unanswered' | 'unanswered_cap' | 'unanswered_key' | 'unanswered_declined' | 'unanswered_time';
 const HOST_PUSH_KINDS: readonly string[] = ['needs_you', 'ask', 'waiting', 'alert', 'stopped', 'behind', 'version', 'action', 'unanswered', 'unanswered_cap', 'unanswered_key', 'unanswered_declined', 'unanswered_time'] satisfies CloudHostPushKind[];
 

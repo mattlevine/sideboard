@@ -421,7 +421,7 @@ export class RelayAccountStore {
       this.db.exec('ROLLBACK');
       throw err;
     }
-    for (const accountId of left) this.opts.onEvent?.('phone_unregistered', { accountId }, { except: [id] });
+    for (const accountId of left) this.opts.onEvent?.('phone_unregistered', { accountId }, { except: [id], stopped: [id] });
   }
 
   /** Accounts with a Mac that alerts this Expo token. */

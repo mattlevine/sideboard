@@ -20,7 +20,7 @@ A fixed title (`Sideboard`), a fixed sentence for its kind, and a random id. No 
 | `removed` | A cloud host was removed from your account | The relay's own, when it forgets a host ([relay-account-events.md](relay-account-events.md)) |
 | `watch_ended` | Your cloud stopped expecting automation checks after missing one | The relay's own, when a host ends an overdue watch |
 | `locked` | Your cloud was locked and has stopped sending alerts | The relay's own, two minutes after a Lock it did not then forget the host for |
-| `signed_in`, `provider_added`, `mac_added`, `mac_removed`, `phone_added`, `phone_off`, `cloud_phone_removed` | A sentence about the account | The relay's own, for every account with alerts on, with or without a cloud host ([relay-account-events.md](relay-account-events.md#account-notices)) |
+| `signed_in`, `provider_added`, `mac_added`, `mac_removed`, `phone_added`, `phone_off`, `cloud_phone_removed`, `cloud_phone_replaced` | A sentence about the account | The relay's own, for every account with alerts on, with or without a cloud host ([relay-account-events.md](relay-account-events.md#account-notices)) |
 
 A cloud turn's own question does not push. The automation kinds need a relay that says `cloud-alerts`; to an older one the host sends `needs_you`. On the phone every kind opens as `needs_you` or `waiting`, so an app already installed takes them.
 

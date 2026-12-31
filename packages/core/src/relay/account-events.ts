@@ -21,6 +21,7 @@ export type AccountEventName =
   | 'phone_paired'
   | 'phone_unregistered'
   | 'cloud_phone_removed'
+  | 'cloud_phone_replaced'
   | 'cloud_enrolled'
   | 'cloud_locked'
   | 'cloud_forgotten'
@@ -30,8 +31,11 @@ export type AccountEventName =
 /** Ids only: never a token, an email or a name. */
 export type AccountEventIds = { accountId?: string; deviceId?: string; provider?: string; reason?: string };
 
-/** Expo tokens an event's notice also goes to, or leaves out. Never logged or kept with the event. */
-export type AccountEventPhones = { also?: string[]; except?: string[] };
+/**
+ * Expo tokens an event's notice also goes to, leaves out, or is about having
+ * stopped. Never logged or kept with the event.
+ */
+export type AccountEventPhones = { also?: string[]; except?: string[]; stopped?: string[] };
 
 export type AccountEventSink = (event: AccountEventName, ids: AccountEventIds, phones?: AccountEventPhones) => void;
 

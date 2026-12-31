@@ -22,6 +22,7 @@ const MAC_REMOVED = 'A Mac was removed from your account';
 const PHONE_PAIRED = 'A phone was paired with your account';
 const PHONE_OFF = 'A phone stopped getting alerts from your account';
 const CLOUD_PHONE_REMOVED = 'A phone was removed from your cloud host';
+const CLOUD_MOVED = 'A phone’s cloud alerts were moved';
 
 const FIRST = 'ExponentPushToken[first-phone]';
 const SECOND = 'ExponentPushToken[second-phone]';
@@ -296,8 +297,9 @@ describe('account notices', () => {
     db.close();
   });
 
-  it('tells the other phones when a phone with cloud alerts is removed from the cloud host', async () => {
-    const { credential, sessionToken } = await account();
+  /** `account()`, a second phone on another Mac, and a cloud host where the first phone has cloud alerts on. */
+  async function cloudAlerts() {
+    const { credential, phone, sessionToken } = await account();
     const second = await pair(await registerMac('mac-2', credential));
     await alertsOn(second.phone, SECOND, [second.sessionToken]);
 
@@ -317,15 +319,55 @@ describe('account notices', () => {
     await append(signOwnerBound({ ownerSecretKey: owner.secretKey, ownerSecret, host: identity.publicKey, counter: 1, time: 1 }));
     await append(entry(2, 'add-client', { client: key.publicKey, label: 'phone' }));
 
-    const fields = { deviceId: enrollment.deviceId, token: FIRST, keyId: key.publicKey, on: true };
-    const binding = await open();
-    binding.send({ type: 'cloud_push_register', ...fields, sessionTokens: [sessionToken], sig: signLine(key.secretKey, LINE_PREFIX.push, cloudPushSigningBytes(fields)) });
-    await binding.waitFor('cloud_push_registered');
+    /** `cloud_push_register`, signed with the phone's enrolled key. */
+    const cloudRegister = async (token: string, on = true) => {
+      const fields = { deviceId: enrollment.deviceId, token, keyId: key.publicKey, on };
+      const socket = await open();
+      socket.send({ type: 'cloud_push_register', ...fields, sessionTokens: [sessionToken], sig: signLine(key.secretKey, LINE_PREFIX.push, cloudPushSigningBytes(fields)) });
+      await socket.waitFor('cloud_push_registered');
+    };
+    await cloudRegister(FIRST);
     pushed.length = 0;
+    return { phone, key, append, entry, cloudRegister };
+  }
 
+  it('tells the other phones when a phone with cloud alerts is removed from the cloud host', async () => {
+    const { key, append, entry } = await cloudAlerts();
     await append(entry(3, 'remove-client', { client: key.publicKey, upTo: 0, ids: [] }));
     expect(got()).toEqual([[SECOND, CLOUD_PHONE_REMOVED]]);
     await append(entry(4, 'add-client', { client: generateSigningKeyPair().publicKey, label: 'other' }));
     expect(pushed).toHaveLength(1);
+  });
+
+  it('tells the other phones when a phone turns its cloud alerts off', async () => {
+    const { cloudRegister } = await cloudAlerts();
+    await cloudRegister('', false);
+    expect(got()).toEqual([[SECOND, PHONE_OFF]]);
+    await cloudRegister('', false); // nothing left to turn off
+    expect(pushed).toHaveLength(1);
+  });
+
+  it.each(['Mac', 'cloud'] as const)('says once that a phone turned everything off, the %s registration first', async (first) => {
+    const { phone, cloudRegister } = await cloudAlerts();
+    const off = { Mac: () => alertsOn(phone, FIRST, []), cloud: () => cloudRegister('', false) };
+    await off[first]();
+    await off[first === 'Mac' ? 'cloud' : 'Mac']();
+    expect(got()).toEqual([[SECOND, PHONE_OFF]]);
+  });
+
+  it('tells the phones an account had when a cloud registration moves to another token', async () => {
+    const { cloudRegister } = await cloudAlerts();
+    await cloudRegister(FIRST); // the same again, as on each return to the app
+    expect(pushed).toEqual([]);
+    const moved = 'ExponentPushToken[third-phone]';
+    await cloudRegister(moved);
+    // The phone that lost its cloud alerts hears of it; the one that took them does not.
+    expect(got().sort()).toEqual([[FIRST, CLOUD_MOVED], [SECOND, CLOUD_MOVED]]);
+  });
+
+  it('caps the notices of a cloud registration that keeps moving', async () => {
+    const { cloudRegister } = await cloudAlerts();
+    for (let i = 0; i < 6; i++) await cloudRegister(`ExponentPushToken[moving-phone-${i}]`);
+    expect(pushed.filter((message) => message.body === CLOUD_MOVED && message.to === SECOND)).toHaveLength(2);
   });
 });

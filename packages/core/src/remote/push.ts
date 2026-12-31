@@ -81,6 +81,7 @@ const CLOUD_SENTENCES: Partial<Record<CloudPushKind, string>> = {
   phone_added: 'A phone was paired with your account',
   phone_off: 'A phone stopped getting alerts from your account',
   cloud_phone_removed: 'A phone was removed from your cloud host',
+  cloud_phone_replaced: 'A phone’s cloud alerts were moved',
 };
 
 /**
