@@ -19,6 +19,7 @@ A fixed title (`Sideboard`), a fixed sentence for its kind, and a random id. No 
 | `missed` | Your cloud missed an automation check | The relay's own, when a host's check-in is overdue |
 | `removed` | A cloud host was removed from your account | The relay's own, when it forgets a host ([relay-account-events.md](relay-account-events.md)) |
 | `watch_ended` | Your cloud stopped expecting automation checks after missing one | The relay's own, when a host ends an overdue watch |
+| `locked` | Your cloud was locked and has stopped sending alerts | The relay's own, two minutes after a Lock it did not then forget the host for |
 
 A cloud turn's own question does not push. The automation kinds need a relay that says `cloud-alerts`; to an older one the host sends `needs_you`. On the phone every kind opens as `needs_you` or `waiting`, so an app already installed takes them.
 
@@ -55,7 +56,7 @@ No setting or flag holds these alerts off. Each of these does, until it is done:
 
 A phone does not pair with a cloud host at the relay: it reaches one with a Mac pairing's session token, which says only the account. So the phone sends `cloud_push_register` with its Expo token, **signed with the key the cloud host enrolled**, plus a session token. The relay checks the signature against its copy of the revocation log and stores one row per enrolled key. No running host is needed.
 
-- Every send filters on the keys enrolled **now**. Removing the phone, Lock, forgetting the host and deleting the account each stop it. The one exception is the relay's `removed` notice, sent as the host is forgotten ([relay-account-events.md](relay-account-events.md)).
+- Every send filters on the keys enrolled **now**. Removing the phone, Lock, forgetting the host and deleting the account each stop it. The exceptions are the relay's own `removed` and `locked` notices ([relay-account-events.md](relay-account-events.md)).
 - The phone's Mac alert switches apply: with every Mac muted or unpaired it turns cloud alerts off. Off needs only the signature.
 - A registration names one cloud device, and a host's push goes to its own device id only. Another account's host reaches none of these phones.
 

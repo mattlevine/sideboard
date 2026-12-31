@@ -31,7 +31,7 @@ import {
 import { SlackRelayHub } from '../slack/relay-hub.js';
 import { CANONICAL_SITE_HOST, serveMarketingSite } from './static.js';
 import { RemoteHub } from '../remote/hub.js';
-import { sendExpoPushes } from '../remote/push.js';
+import { pushFailure, sendExpoPushes } from '../remote/push.js';
 import { REMOTE_PING_INTERVAL_MS, REMOTE_RELAY_PATH } from '../remote/protocol.js';
 import { assertRelayAccountsDurable, RelayAccountStore } from './accounts.js';
 import { handleRelayAccountHttp, RelayLoginSessions, type RelayOAuthConfig } from './account-oauth.js';
@@ -192,7 +192,7 @@ export async function startRelayServer(
       : undefined,
     onPush: (messages) => {
       void sendExpoPushes(messages, opts.fetchImpl ?? fetch).catch((err) => {
-        log(`push: ${err instanceof Error ? err.message : err}`);
+        log(`push: ${pushFailure(err)}`);
       });
     },
     onAuthorized: (socket) => authMarks.get(socket)?.(),

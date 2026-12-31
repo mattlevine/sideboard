@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { toB64url } from '../cloud/encoding.js';
 import { LINE_PREFIX, verifyLine } from '../cloud/keys.js';
-import { cloudPushMessage, ExpoRejected, isExpoPushToken, type CloudPushMessage } from '../remote/push.js';
+import { cloudPushMessage, ExpoRejected, isExpoPushToken, pushFailure, type CloudPushMessage } from '../remote/push.js';
 import { cloudPushSigningBytes, type CloudClientMessage, type CloudPushKind, type CloudPushResult } from './cloud-protocol.js';
 import type { AccountEventSink } from './account-events.js';
 import { openDatabase } from './cloud-store-db.js';
@@ -66,16 +66,20 @@ export const CLOUD_PUSH_LIMITS: Record<CloudPushKind, readonly { max: number; wi
     { max: 1, windowMs: 15 * 60_000 },
     { max: 6, windowMs: 24 * 3_600_000 },
   ],
+  // Several devices can each sign a Lock.
+  locked: [{ max: 1, windowMs: 24 * 3_600_000 }],
 };
 /** Sent ids are kept this long, so a host that lost an answer and asks again alerts nobody twice. */
 const KEEP_MS = 30 * 24 * 3_600_000;
+/** A normal Lock forgets the host within seconds, which drops the notice. */
+export const LOCK_NOTICE_MS = 2 * 60_000;
 /** A notice Expo will not take is tried again each minute for a day. */
 const NOTICE_RETRY_MS = 60_000;
 const NOTICE_KEEP_MS = 24 * 3_600_000;
 /** Expo takes at most this many messages in a request. */
 const NOTICE_PHONES = 100;
 
-type Notice = { push_id: string; kind: 'removed' | 'watch_ended'; tokens: string; created_at: number };
+type Notice = { push_id: string; kind: 'removed' | 'watch_ended' | 'locked'; tokens: string; created_at: number };
 
 type Register = Extract<CloudClientMessage, { type: 'cloud_push_register' }>;
 
@@ -119,6 +123,8 @@ export class CloudPush {
       );
       CREATE TABLE IF NOT EXISTS cloud_notices (
         push_id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        device_id TEXT NOT NULL,
         kind TEXT NOT NULL,
         tokens TEXT NOT NULL,
         created_at INTEGER NOT NULL,
@@ -139,33 +145,55 @@ export class CloudPush {
   }
 
   /**
-   * A host's next check-in (deadman.ts). True when null ended a watch; if a
-   * check-in was already overdue then, the account's phones are told.
+   * A host's next check-in (deadman.ts). Null ends the watch, and that is
+   * recorded whether or not a notice can be queued. An overdue watch tells the
+   * account's phones, and is deleted only together with queueing that.
    */
-  deadline(deviceId: string, within: number | null): boolean {
-    const ended = this.deadman.set(deviceId, within);
-    const accountId = ended === 'overdue' ? this.store.device(deviceId)?.accountId : undefined;
-    if (accountId) this.notice('watch_ended', deviceId, accountId);
-    return ended !== null;
+  deadline(deviceId: string, within: number | null): void {
+    // Its account may just have been deleted: nothing is kept for it.
+    const accountId = this.store.device(deviceId)?.accountId;
+    if (!accountId) return;
+    if (within !== null) return this.deadman.set(deviceId, within);
+    const ended = this.deadman.ended(deviceId);
+    if (!ended) return;
+    this.opts.onEvent?.('cloud_watch_cleared', { accountId, deviceId, reason: 'host' });
+    if (ended === 'overdue') this.notice('watch_ended', deviceId, accountId, { also: () => this.deadman.forget(deviceId) });
+    else this.deadman.forget(deviceId);
   }
 
   /**
    * Tell the account's phones something the relay knows about a cloud host:
    * those with alerts on for a Mac, and those enrolled on the host. Kept until
    * Expo takes it. Call before forgetting the host, which drops its phones.
+   * `also` is written in the same transaction, so neither lands without the other.
    */
-  notice(kind: Notice['kind'], deviceId: string, accountId: string): void {
+  notice(kind: Notice['kind'], deviceId: string, accountId: string, { after = 0, also }: { after?: number; also?: () => void } = {}): void {
     const now = this.now();
-    if (this.limited(deviceId, kind, now)) return;
+    // Read first: the store has its own connection, which cannot write during this one's transaction.
+    const tokens = this.limited(deviceId, kind, now) ? [] : this.recipients(deviceId, accountId);
+    this.db.exec('BEGIN');
+    try {
+      also?.();
+      if (tokens.length > 0) {
+        const id = toB64url(randomBytes(16));
+        this.db.prepare('INSERT INTO cloud_push_sent (device_id, push_id, kind, sent_at, answered) VALUES (?, ?, ?, ?, 1)').run(deviceId, id, kind, now);
+        this.db
+          .prepare('INSERT INTO cloud_notices (push_id, account_id, device_id, kind, tokens, created_at, next_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(id, accountId, deviceId, kind, JSON.stringify(tokens), now, now + after);
+      }
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+    void this.sweepNotices();
+  }
+
+  private recipients(deviceId: string, accountId: string): string[] {
     const enrolled = new Set(this.store.evidence(deviceId)?.enrolledKeys ?? []);
     const rows = this.db.prepare('SELECT key_id, token FROM cloud_push_tokens WHERE device_id = ? ORDER BY updated_at').all(deviceId) as { key_id: string; token: string }[];
     const cloud = rows.filter((row) => enrolled.has(row.key_id)).map((row) => row.token);
-    const tokens = [...new Set([...cloud, ...this.store.accountPushTokens(accountId)])].filter(isExpoPushToken).slice(0, NOTICE_PHONES);
-    if (tokens.length === 0) return;
-    const id = toB64url(randomBytes(16));
-    this.db.prepare('INSERT INTO cloud_push_sent (device_id, push_id, kind, sent_at, answered) VALUES (?, ?, ?, ?, 1)').run(deviceId, id, kind, now);
-    this.db.prepare('INSERT INTO cloud_notices (push_id, kind, tokens, created_at, next_at) VALUES (?, ?, ?, ?, ?)').run(id, kind, JSON.stringify(tokens), now, now);
-    void this.sweepNotices();
+    return [...new Set([...cloud, ...this.store.accountPushTokens(accountId)])].filter(isExpoPushToken).slice(0, NOTICE_PHONES);
   }
 
   /** Send every notice that is due. Each is handed to Expo before this first waits. */
@@ -183,13 +211,18 @@ export class CloudPush {
     if (this.noticing.has(row.push_id)) return;
     this.noticing.add(row.push_id);
     try {
+      // Checked before sending: a day old is too late, however it got that old.
+      if (this.now() - row.created_at >= NOTICE_KEEP_MS) {
+        this.db.prepare('DELETE FROM cloud_notices WHERE push_id = ?').run(row.push_id);
+        return;
+      }
       let again = false;
       try {
         const tokens = JSON.parse(row.tokens) as string[];
         await this.opts.send(tokens.map((to) => cloudPushMessage({ to, id: row.push_id, kind: row.kind })));
       } catch (err) {
-        this.opts.onLog?.(`push: ${err instanceof Error ? err.message : String(err)}`);
-        again = !(err instanceof ExpoRejected) && this.now() - row.created_at < NOTICE_KEEP_MS;
+        this.opts.onLog?.(`push: ${pushFailure(err)}`);
+        again = !(err instanceof ExpoRejected);
       }
       if (this.closed) return;
       if (again) this.db.prepare('UPDATE cloud_notices SET next_at = ? WHERE push_id = ?').run(this.now() + NOTICE_RETRY_MS, row.push_id);
@@ -273,7 +306,7 @@ export class CloudPush {
     try {
       await this.opts.send(tokens.map((to) => cloudPushMessage({ to, id, kind })));
     } catch (err) {
-      this.opts.onLog?.(`push: ${err instanceof Error ? err.message : String(err)}`);
+      this.opts.onLog?.(`push: ${pushFailure(err)}`);
       if (!(err instanceof ExpoRejected)) {
         // Expo took nothing: the id is free again and the host asks later.
         this.db.prepare('DELETE FROM cloud_push_sent WHERE device_id = ? AND push_id = ?').run(deviceId, id);
@@ -295,6 +328,8 @@ export class CloudPush {
   forget(deviceId: string): void {
     this.db.prepare('DELETE FROM cloud_push_tokens WHERE device_id = ?').run(deviceId);
     this.db.prepare('DELETE FROM cloud_push_sent WHERE device_id = ?').run(deviceId);
+    // The removal notice says it now.
+    this.db.prepare("DELETE FROM cloud_notices WHERE device_id = ? AND kind = 'locked'").run(deviceId);
     this.deadman.forget(deviceId);
   }
 }

@@ -142,6 +142,10 @@ export class RelayCloudStore {
     return null;
   }
 
+  hasAccount(accountId: string): boolean {
+    return this.db.prepare('SELECT 1 FROM accounts WHERE id = ?').get(accountId) !== undefined;
+  }
+
   /** Expo tokens of the phones that asked for alerts from any Mac on this account, newest first. */
   accountPushTokens(accountId: string): string[] {
     const rows = this.db

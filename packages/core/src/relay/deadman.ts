@@ -61,24 +61,21 @@ export class DeadMan {
     this.opts.onLog?.(`deadline: ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  /**
-   * The host's next check-in, `within` from now; null: nothing to watch. Says
-   * whether null ended a watch, and whether that check-in was already overdue.
-   */
-  set(deviceId: string, within: number | null): 'cleared' | 'overdue' | null {
-    if (within === null) {
-      const row = this.db.prepare('SELECT due_at FROM cloud_deadlines WHERE device_id = ?').get(deviceId) as { due_at: number } | undefined;
-      if (!row) return null;
-      this.forget(deviceId);
-      return row.due_at <= this.opts.now() ? 'overdue' : 'cleared';
-    }
+  /** What ending the watch now would end: nothing, one on time, or one already overdue. */
+  ended(deviceId: string): 'cleared' | 'overdue' | null {
+    const row = this.db.prepare('SELECT due_at FROM cloud_deadlines WHERE device_id = ?').get(deviceId) as { due_at: number } | undefined;
+    if (!row) return null;
+    return row.due_at <= this.opts.now() ? 'overdue' : 'cleared';
+  }
+
+  /** The host's next check-in, `within` from now. */
+  set(deviceId: string, within: number): void {
     const due = this.opts.now() + Math.min(MAX_WITHIN_MS, Math.max(MIN_WITHIN_MS, within));
     this.db
       .prepare(
         'INSERT INTO cloud_deadlines (device_id, due_at, next_at, pushes) VALUES (?, ?, ?, 0) ON CONFLICT(device_id) DO UPDATE SET due_at = excluded.due_at, next_at = excluded.next_at, pushes = 0',
       )
       .run(deviceId, due, due);
-    return null;
   }
 
   forget(deviceId: string): void {

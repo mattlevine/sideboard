@@ -192,12 +192,12 @@ export class RelayAccountStore {
       } else if (link) {
         this.requireAccount(link);
         accountId = link;
-        attached = true;
+        attached = !this.hasProvider(accountId, issuer);
         this.insertIdentity(issuer, subject, accountId, email, verified);
       } else {
         const byEmail = verified ? this.accountIdForVerifiedEmail(email!) : undefined;
         accountId = byEmail ?? randomUUID();
-        attached = Boolean(byEmail);
+        attached = Boolean(byEmail) && !this.hasProvider(accountId, issuer);
         if (!byEmail) {
           this.db
             .prepare('INSERT INTO accounts (id, created_at, device_cap) VALUES (?, ?, ?)')
@@ -259,7 +259,7 @@ export class RelayAccountStore {
       // Cloud pushes (relay/cloud-push.ts) are keyed by a cloud device, so they go with it.
       for (const t of ['cloud_push_tokens', 'cloud_push_sent', 'cloud_deadlines']) if (has(t) && has('cloud_devices')) this.db.prepare(`DELETE FROM ${t} WHERE device_id NOT IN (SELECT device_id FROM cloud_devices)`).run();
       if (has('cloud_tombstones')) this.db.prepare('DELETE FROM cloud_tombstones WHERE account_id = ?').run(id);
-      if (has('account_events')) this.db.prepare('DELETE FROM account_events WHERE account_id = ?').run(id);
+      for (const t of ['account_events', 'cloud_notices']) if (has(t)) this.db.prepare(`DELETE FROM ${t} WHERE account_id = ?`).run(id);
       this.db.exec('COMMIT');
     } catch (err) {
       this.db.exec('ROLLBACK');
@@ -453,6 +453,12 @@ export class RelayAccountStore {
       .get(sha256(token)) as { device_id: string; device_label: string } | undefined;
     if (!row) return null;
     return { deviceId: row.device_id, deviceLabel: row.device_label };
+  }
+
+  private hasProvider(accountId: string, issuer: string): boolean {
+    const provider = (value: string) => (value.endsWith('.auth.entire.io') ? 'entire' : value); // one per region
+    const rows = this.db.prepare('SELECT issuer FROM identities WHERE account_id = ?').all(accountId) as { issuer: string }[];
+    return rows.some((row) => provider(row.issuer) === provider(issuer));
   }
 
   private requireAccount(accountId: string): void {

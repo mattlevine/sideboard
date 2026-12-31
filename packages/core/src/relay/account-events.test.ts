@@ -16,6 +16,7 @@ import { connect, type Sock } from './cloud-test-socket.js';
 import { startRelayServer, type RelayServerHandle, type RelayServerOptions } from './server.js';
 
 const REMOVED = 'A cloud host was removed from your account';
+const LOCKED = 'Your cloud was locked and has stopped sending alerts';
 const PHONE = 'ExponentPushToken[mac-paired-phone]';
 const GITHUB = 'https://github.com';
 const CURSOR = 'https://api.cursor.com/v1/origin';
@@ -115,6 +116,20 @@ describe('the account event record', () => {
     ]);
     store.close();
   });
+
+  it('records a provider as attached only when the account did not have it', () => {
+    const attached: (string | undefined)[] = [];
+    const store = new RelayAccountStore(path, { onEvent: (event, ids) => event === 'provider_attached' && attached.push(ids.provider) });
+    const who = (issuer: string, subject: string) => ({ issuer, subject, email: EMAIL, emailVerified: true });
+    const { accountId } = store.signIn(who(GITHUB, '1'));
+    store.signIn(who(GITHUB, '2')); // the same verified email
+    store.signIn({ ...who(GITHUB, '3'), email: null }, accountId); // linked while signed in
+    expect(attached).toEqual([]);
+    store.signIn(who('https://us.auth.entire.io', 'u'));
+    store.signIn(who('https://eu.auth.entire.io', 'u'));
+    expect(attached).toEqual(['https://us.auth.entire.io']);
+    store.close();
+  });
 });
 
 describe('a relay with cloud hosts', () => {
@@ -123,6 +138,10 @@ describe('a relay with cloud hosts', () => {
   let db: DatabaseSync;
   let lines: string[];
   let pushed: CloudPushMessage[];
+  /** Added to the relay's clock. */
+  let ahead: number;
+  /** What Expo answers: a status, and a message for a rejected push. */
+  let expo: { status: number; rejects?: string };
   let macToken: string;
   let accountId: string;
   let origin: string;
@@ -137,9 +156,12 @@ describe('a relay with cloud hosts', () => {
       accountsPath: path,
       onLog: (line) => lines.push(line),
       events: { store: true, ips: true },
+      cloudClock: () => Date.now() + ahead,
+      cloudDeadman: { sweepMs: 20 },
       fetchImpl: (async (url: string, init: RequestInit) => {
-        if (String(url) === EXPO_PUSH_URL) pushed.push(...(JSON.parse(String(init.body)) as CloudPushMessage[]));
-        return new Response(JSON.stringify({ data: [] }), { status: 200 });
+        if (String(url) === EXPO_PUSH_URL && expo.status === 200) pushed.push(...(JSON.parse(String(init.body)) as CloudPushMessage[]));
+        const data = expo.rejects ? [{ status: 'error', message: expo.rejects }] : [];
+        return new Response(JSON.stringify({ data }), { status: expo.status });
       }) as typeof fetch,
       ...opts,
     });
@@ -156,6 +178,8 @@ describe('a relay with cloud hosts', () => {
   beforeEach(async () => {
     lines = [];
     pushed = [];
+    ahead = 0;
+    expo = { status: 200 };
     await start();
     accounts = new RelayAccountStore(path);
     ({ credential: macToken, accountId } = accounts.signIn({ issuer: GITHUB, subject: '1', email: EMAIL, emailVerified: true }));
@@ -181,7 +205,7 @@ describe('a relay with cloud hosts', () => {
     phone.send({ type: 'push_register', token: PHONE, sessionTokens: [sessionToken] });
     phone.send({ type: 'ping' });
     await phone.waitFor('pong');
-    return { sessionToken: String(sessionToken) };
+    return { mac, phone, sessionToken: String(sessionToken) };
   }
 
   async function cloudHost() {
@@ -222,21 +246,83 @@ describe('a relay with cloud hosts', () => {
     expect(removals()).toHaveLength(1);
   });
 
-  it('tells them when Lock removes it', async () => {
-    await pairedPhone();
-    const { identity, ownerSecret, deviceId } = await cloudHost();
+  /** A cloud host whose owner then signs a Lock, sent by a device or by the host itself. */
+  async function lockedHost(from: 'a device' | 'the host') {
+    const { host, identity, ownerSecret, deviceId } = await cloudHost();
     const owner = generateSigningKeyPair();
     const bound = signOwnerBound({ ownerSecretKey: owner.secretKey, ownerSecret, host: identity.publicKey, counter: 1, time: 1 });
     const lock = signLogEntry(owner.secretKey, { host: identity.publicKey, counter: 2, kind: 'lock', target: {}, time: 2 });
     const mac = await open();
     mac.send({ type: 'cloud_attach', deviceId, accountToken: macToken });
     await mac.waitFor('cloud_attached');
-    mac.send({ type: 'cloud_log_append', entries: [bound, lock] });
-    await mac.waitFor('cloud_log_ack');
+    const sender = from === 'the host' ? host : mac;
+    sender.send({ type: 'cloud_log_append', entries: [bound, lock] });
+    await sender.waitFor('cloud_log_ack');
+    return { mac, lock, deviceId };
+  }
+
+  /** Past the Lock notice's wait, and a few of the relay's sweeps. */
+  const minutesLater = async (minutes: number) => {
+    ahead += minutes * 60_000;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  };
+
+  it('tells them when Lock removes it, and only that', async () => {
+    await pairedPhone();
+    const { mac, lock, deviceId } = await lockedHost('a device');
     mac.send({ type: 'cloud_forget', lockId: lock.id });
     await mac.waitFor('cloud_forgotten');
-    expect(removals().map((message) => message.to)).toEqual([PHONE]);
+    await minutesLater(3);
+    expect(pushed.map((message) => [message.to, message.body])).toEqual([[PHONE, REMOVED]]);
     expect(rows(db).at(-1)).toMatchObject({ event: 'cloud_forgotten', reason: 'lock', device_id: deviceId });
+  });
+
+  it.each(['a device', 'the host'] as const)('tells them of a Lock from %s when no forget follows', async (from) => {
+    await pairedPhone();
+    const { deviceId } = await lockedHost(from);
+    expect(pushed).toEqual([]);
+    await minutesLater(3);
+    expect(pushed.map((message) => [message.to, message.body])).toEqual([[PHONE, LOCKED]]);
+    expect(rows(db).at(-1)).toMatchObject({ event: 'cloud_locked', device_id: deviceId });
+  });
+
+  const queued = () => db.prepare('SELECT account_id FROM cloud_notices').all();
+
+  it('drops a deleted account’s queued notices, and the tokens in them', async () => {
+    await pairedPhone();
+    const { deviceId } = await cloudHost();
+    expo = { status: 503 };
+    await forgetRemoteCloudHost({ accountToken: macToken, origin, deviceId });
+    expect(queued()).toEqual([{ account_id: accountId }]);
+    accounts.revokeAccount(accountId);
+    expect(queued()).toEqual([]);
+    expo = { status: 200 };
+    await minutesLater(3);
+    expect(pushed).toEqual([]);
+  });
+
+  it('records and sends nothing when the sweep drops a deleted account’s connected host', async () => {
+    await handle.close();
+    await start({ cloudHubTimings: { sweepMs: 20 } });
+    await pairedPhone();
+    const { host } = await cloudHost();
+    lines.length = 0;
+    accounts.revokeAccount(accountId);
+    expect(await host.closed).toBe(4003);
+    expect(lines.filter((line) => line.startsWith('account event:'))).toEqual([]);
+    expect(rows(db)).toEqual([]);
+    expect(pushed).toEqual([]);
+  });
+
+  it('keeps Expo’s words, which can name a phone, out of the log for a Mac’s push too', async () => {
+    const { mac, phone } = await pairedPhone();
+    phone.close();
+    await mac.waitFor('phone_left');
+    expo = { status: 200, rejects: `"${PHONE}" is not a registered push notification recipient` };
+    mac.send({ type: 'push_notify', chatId: 'chat-00001', kind: 'needs_you' });
+    await minutesLater(0);
+    expect(lines).toContain('push: rejected by Expo');
+    expect(lines.join('\n')).not.toContain(PHONE);
   });
 
   it('records a host ending its watch, and says nothing to phones when it was on time', async () => {

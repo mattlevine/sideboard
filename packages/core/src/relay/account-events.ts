@@ -19,6 +19,7 @@ export type AccountEventName =
   | 'mac_registered'
   | 'phone_paired'
   | 'cloud_enrolled'
+  | 'cloud_locked'
   | 'cloud_forgotten'
   | 'cloud_watch_cleared'
   | 'cloud_watch_ended';

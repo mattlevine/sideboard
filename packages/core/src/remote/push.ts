@@ -73,6 +73,7 @@ const CLOUD_SENTENCES: Partial<Record<CloudPushKind, string>> = {
   missed: 'Your cloud missed an automation check',
   removed: 'A cloud host was removed from your account',
   watch_ended: 'Your cloud stopped expecting automation checks after missing one',
+  locked: 'Your cloud was locked and has stopped sending alerts',
 };
 
 /**
@@ -92,6 +93,14 @@ export function cloudPushMessage(input: { to: string; id: string; kind: CloudPus
 
 /** Expo took the request and turned a message down: others in it may have gone. */
 export class ExpoRejected extends Error {}
+
+/** A push failure in fixed words, for logs: Expo's own message can name the destination token. */
+export function pushFailure(err: unknown): string {
+  if (err instanceof ExpoRejected) return 'rejected by Expo';
+  const status = err instanceof Error ? /^Expo push HTTP (\d{3})$/.exec(err.message)?.[1] : undefined;
+  if (status) return `Expo HTTP ${status}`;
+  return err instanceof Error && err.name === 'TimeoutError' ? 'timed out' : 'not sent';
+}
 
 export interface PushTokenStore {
   replace(token: string, deviceIds: string[]): void;

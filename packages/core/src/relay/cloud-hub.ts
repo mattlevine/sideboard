@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { RemoteSocket } from '../remote/hub.js';
 import type { AccountEventSink } from './account-events.js';
 import { CloudEvidenceReads } from './cloud-evidence.js';
+import { LOCK_NOTICE_MS } from './cloud-push.js';
 import {
   CLOUD_BUSY,
   CLOUD_NOT_ATTACHED,
@@ -116,7 +117,7 @@ export class CloudRelayHub {
       for (const host of [...this.hosts.values()]) {
         guarded(() => {
           if (this.store.device(host.deviceId)) return;
-          this.announceRemoval(host.deviceId, host.accountId, 'relay');
+          if (this.store.hasAccount(host.accountId)) this.announceRemoval(host.deviceId, host.accountId, 'relay'); // not a deleted one
           this.forgotten(host.deviceId, 'This cloud host was removed from the account.');
         });
       }
@@ -322,7 +323,9 @@ export class CloudRelayHub {
         return;
       case 'cloud_log_append': {
         const result = this.store.appendLog(deviceId, msg.entries);
-        if (result) send(socket, { type: 'cloud_log_ack', accepted: result.accepted, refused: result.refused, committed: result.committed });
+        if (!result) return;
+        send(socket, { type: 'cloud_log_ack', accepted: result.accepted, refused: result.refused, committed: result.committed });
+        this.noteLock(deviceId, result.added);
         return;
       }
       case 'cloud_ledger_put':
@@ -336,9 +339,7 @@ export class CloudRelayHub {
           .then((result) => send(socket, { type: 'cloud_push_ack', id: msg.id, result }));
         return;
       case 'cloud_deadline':
-        if (this.opts.push?.deadline(deviceId, msg.within)) {
-          this.opts.onEvent?.('cloud_watch_cleared', { accountId: this.hosts.get(deviceId)?.accountId, deviceId, reason: 'host' });
-        }
+        this.opts.push?.deadline(deviceId, msg.within);
         return;
     }
   }
@@ -418,9 +419,18 @@ export class CloudRelayHub {
         // The host merges new revocations at once, even before the client's session is up.
         // Only entries the relay checked and newly stored, never the raw message.
         if (host && result.added.length > 0) send(host.socket, { type: 'cloud_log_added', entries: result.added });
+        this.noteLock(attachment.deviceId, result.added);
         return;
       }
     }
+  }
+
+  /** A Lock just stored. The account's phones hear of it if no `cloud_forget` follows. */
+  private noteLock(deviceId: string, added: { kind: string }[]): void {
+    const accountId = added.some((entry) => entry.kind === 'lock') ? this.store.device(deviceId)?.accountId : undefined;
+    if (!accountId) return;
+    this.opts.onEvent?.('cloud_locked', { accountId, deviceId });
+    this.opts.push?.notice('locked', deviceId, accountId, { after: LOCK_NOTICE_MS });
   }
 
   /**

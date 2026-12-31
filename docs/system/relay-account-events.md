@@ -10,12 +10,13 @@ Each is one log line, `account event: <name> account=… device=… provider=…
 |---|---|---|
 | `sign_in` | A git-host sign-in succeeded | account, provider |
 | `credential_created` | That sign-in made a new Mac credential (each one does) | account |
-| `provider_attached` | A provider the account had not used was added to it, by linking or a verified email match | account, provider |
+| `provider_attached` | A provider the account did not have was added to it, by linking or a verified email match. A second login at the same provider is not one; Entire's regions are one provider | account, provider |
 | `mac_registered` | A Mac registered for the first time | account, device |
 | `phone_paired` | A pairing code gave a phone its session token | account, device (the Mac) |
 | `cloud_enrolled` | A cloud host spent its enrollment token | account, device |
+| `cloud_locked` | A Lock entry was stored for a cloud host | account, device |
 | `cloud_forgotten` | A cloud host left the account. `reason`: `account` (`POST /remote/cloud/forget`), `lock` (`cloud_forget`), `relay` (a connected host whose row is gone) | account, device, reason |
-| `cloud_watch_cleared` | A host said to stop expecting check-ins, while the relay was | account, device, reason=`host` |
+| `cloud_watch_cleared` | A host said to stop expecting check-ins, while the relay was. Recorded before any notice is queued | account, device, reason=`host` |
 | `cloud_watch_ended` | A silent host got its last missed-check-in push | account, device |
 
 Ids only: no token, email, name or label. A value that is not shaped like an id is written as `invalid`.
@@ -35,7 +36,9 @@ The addresses are those `relayClientIp` sees ([self-hosted-relay.md](../self-hos
 
 The relay tells the account's phones: those with alerts on for one of its Macs, and those enrolled on the host with cloud alerts on. It does this before the forget, which drops the host's own phone list. There is no setting. A phone with alerts off has given the relay no push token and is not told.
 
-The notice is kept (`cloud_notices`) until Expo takes it, tried each minute for a day, so it survives a redeploy. A failure to queue it is logged and never stops the forget.
+The notice is kept (`cloud_notices`) until Expo takes it, tried each minute, so it survives a redeploy. It is not sent once it is a day old. Deleting the account deletes its queued notices and the tokens in them. A failure to queue it is logged and never stops the forget. Push failures are logged in fixed words: Expo's own message can name a phone's token.
+
+A connected host whose account was deleted is dropped with no notice and no event.
 
 | What ends the watch for missed check-ins | Phones are told |
 |---|---|
@@ -47,4 +50,8 @@ The notice is kept (`cloud_notices`) until Expo takes it, tried each minute for 
 | Fourteen missed-check-in pushes sent | No more. They had fourteen |
 | Account deletion (`revokeAccount`) | No. The account and its phones go with it |
 
-A Lock entry that is stored without a `cloud_forget` leaves the host on the account, and its own pushes, `missed` included, stop: no phone is enrolled on a locked host.
+The watch ending on a `null` and its `watch_ended` notice are one transaction. If the notice cannot be queued, the watch stays and the host's next `null`, a minute later, tries again (and records `cloud_watch_cleared` again).
+
+## A Lock with no forget
+
+A stored Lock entry stops the host's own pushes, `missed` included: no phone is enrolled on a locked host. Lock normally has the relay forget the host seconds later. If that never arrives, the host stays on the account, so two minutes after the entry is stored the account's phones get "Your cloud was locked and has stopped sending alerts", once a day at most. A forget in the meantime drops it.
