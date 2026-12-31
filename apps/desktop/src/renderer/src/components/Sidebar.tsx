@@ -28,6 +28,7 @@ import { isGroupUnread } from '../lib/unread-worktrees';
 import { pickWorktreeChat } from '../lib/worktree-tabs';
 import { useCaffeinateHold } from '../lib/caffeinate-tab';
 import { BrandMark } from './BrandMark';
+import { LeadNavButton } from './LeadNavButton';
 import { CaffeinateBadge } from './CaffeinateBadge';
 import type { NewChatTabOptions } from './ChatTabs';
 import { ProjectsBrowserModal } from './ProjectsBrowserModal';
@@ -376,17 +377,11 @@ export function Sidebar({
           </button>
         </div>
         <nav className="sidebar-nav">
-          <button
-            type="button"
-            className={`sidebar-nav-btn${view === 'thread' && leadId && selectedId === leadId ? ' active' : ''}`}
-            title="Your lead agent: it acts for you"
+          <LeadNavButton
+            lead={threads.find((t) => t.id === leadId) ?? null}
+            active={view === 'thread' && leadId != null && selectedId === leadId}
             onClick={openLead}
-          >
-            <span className="nav-glyph" aria-hidden>
-              <OrchestrationIcon size={14} />
-            </span>
-            Lead
-          </button>
+          />
           <button
             type="button"
             className={`sidebar-nav-btn${view === 'board' ? ' active' : ''}`}
