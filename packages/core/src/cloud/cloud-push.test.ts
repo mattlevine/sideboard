@@ -202,7 +202,8 @@ describe('the cloud host pushes to its owner’s phone', () => {
     const { expo, phone } = await withPhone();
     expect((await lockCloud(phone)).relayDisconnect).toBe(true);
     expect(await register(phone)).toBe(false);
-    expect(expo.sent).toEqual([]);
+    // The host says nothing more; the relay says it has left the account.
+    expect(expo.sent.map((m) => [m.to, m.body])).toEqual([[TOKEN, 'A cloud host was removed from your account']]);
   });
 
   it('takes only an enrolled key’s signature, and lets the phone turn alerts off', async () => {

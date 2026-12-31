@@ -56,9 +56,11 @@ export const RELAY_FEATURE_CLOUD_ALERTS = 'cloud-alerts';
  *
  * The automations' kinds: a run had an alert, one stopped running, the cloud is
  * behind the Mac's files or took new ones, the responder has an action to check
- * or gave no response. `missed` is the relay's own (deadman.ts): no host sends it.
+ * or gave no response. The relay's own, which no host sends: `missed`
+ * (deadman.ts), `removed` (the host left the account) and `watch_ended` (the
+ * host stopped expecting check-ins while one was overdue).
  */
-export type CloudPushKind = CloudHostPushKind | 'missed';
+export type CloudPushKind = CloudHostPushKind | 'missed' | 'removed' | 'watch_ended';
 export type CloudHostPushKind = 'needs_you' | 'ask' | 'waiting' | 'alert' | 'stopped' | 'behind' | 'version' | 'action' | 'unanswered' | 'unanswered_cap' | 'unanswered_key' | 'unanswered_declined' | 'unanswered_time';
 const HOST_PUSH_KINDS: readonly string[] = ['needs_you', 'ask', 'waiting', 'alert', 'stopped', 'behind', 'version', 'action', 'unanswered', 'unanswered_cap', 'unanswered_key', 'unanswered_declined', 'unanswered_time'] satisfies CloudHostPushKind[];
 

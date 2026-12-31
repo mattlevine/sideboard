@@ -107,6 +107,7 @@ export async function handleRelayCloudHttp(opts: {
     sendJson(opts.res, 404, { ok: false, error: 'cloud host not found' });
     return true;
   }
+  opts.hub.announceRemoval(device.deviceId, accountId, 'account');
   opts.store.forget(device.deviceId);
   opts.hub.forgotten(device.deviceId, 'This cloud host was removed from the account.');
   sendJson(opts.res, 200, { ok: true });

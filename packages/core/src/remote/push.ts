@@ -71,6 +71,8 @@ const CLOUD_SENTENCES: Partial<Record<CloudPushKind, string>> = {
   unanswered_declined: 'An alert has no response: the model declined',
   unanswered_time: 'An alert has no response: the model did not answer in time',
   missed: 'Your cloud missed an automation check',
+  removed: 'A cloud host was removed from your account',
+  watch_ended: 'Your cloud stopped expecting automation checks after missing one',
 };
 
 /**

@@ -35,6 +35,8 @@ export class DeadMan {
       sweepMs?: number;
       graceMs?: number;
       onLog?: (line: string) => void;
+      /** The last push a silent host gets has gone: the relay stops alerting for it. */
+      onEnded?: (deviceId: string) => void;
     },
   ) {
     db.exec(`
@@ -59,15 +61,24 @@ export class DeadMan {
     this.opts.onLog?.(`deadline: ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  /** The host's next check-in, `within` from now; null: nothing to watch. */
-  set(deviceId: string, within: number | null): void {
-    if (within === null) return this.forget(deviceId);
+  /**
+   * The host's next check-in, `within` from now; null: nothing to watch. Says
+   * whether null ended a watch, and whether that check-in was already overdue.
+   */
+  set(deviceId: string, within: number | null): 'cleared' | 'overdue' | null {
+    if (within === null) {
+      const row = this.db.prepare('SELECT due_at FROM cloud_deadlines WHERE device_id = ?').get(deviceId) as { due_at: number } | undefined;
+      if (!row) return null;
+      this.forget(deviceId);
+      return row.due_at <= this.opts.now() ? 'overdue' : 'cleared';
+    }
     const due = this.opts.now() + Math.min(MAX_WITHIN_MS, Math.max(MIN_WITHIN_MS, within));
     this.db
       .prepare(
         'INSERT INTO cloud_deadlines (device_id, due_at, next_at, pushes) VALUES (?, ?, ?, 0) ON CONFLICT(device_id) DO UPDATE SET due_at = excluded.due_at, next_at = excluded.next_at, pushes = 0',
       )
       .run(deviceId, due, due);
+    return null;
   }
 
   forget(deviceId: string): void {
@@ -88,9 +99,10 @@ export class DeadMan {
       const now = this.opts.now();
       const gone = result === 'sent' || result === 'nobody' || result === 'duplicate';
       // Only if the host has not checked in meanwhile.
-      this.db
+      const { changes } = this.db
         .prepare('UPDATE cloud_deadlines SET next_at = ?, pushes = pushes + ? WHERE device_id = ? AND due_at = ?')
         .run(now + (gone ? REPEAT_MS : RETRY_MS), result === 'sent' ? 1 : 0, row.device_id, row.due_at);
+      if (Number(changes) && result === 'sent' && row.pushes + 1 >= MAX_PUSHES) this.opts.onEnded?.(row.device_id);
     } finally {
       this.sending.delete(row.device_id);
     }

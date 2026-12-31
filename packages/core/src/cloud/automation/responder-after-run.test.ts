@@ -261,8 +261,8 @@ describe('F17: the responder behind the run path', { timeout: 60_000 }, () => {
     await settle();
     expect(fake.calls).toHaveLength(1);
     expect(sent).toEqual([]);
-    // Stopped by the person: nothing more is said of it either.
-    expect(pushed).toHaveLength(2);
+    // Stopped by the person: nothing more is said of it either. Lock removes the host, and the relay says that.
+    expect(pushed.slice(2)).toEqual(how === 'locked' ? ['A cloud host was removed from your account'] : []);
   });
 
   it('asks again after a restart that found nothing done', async () => {

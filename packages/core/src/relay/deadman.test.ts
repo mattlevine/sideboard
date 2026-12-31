@@ -21,6 +21,9 @@ describe('the relay’s deadline for a cloud host', () => {
   let locked: boolean;
   let enrolled: string[];
   let relay: CloudPush;
+  let macPhones: string[];
+  let events: string[];
+  let down: boolean;
 
   /** A relay over the same database: a second call is a redeploy. */
   const open = () =>
@@ -31,8 +34,17 @@ describe('the relay’s deadline for a cloud host', () => {
         lockApplies: () => locked,
         evidence: () => ({ enrolledKeys: enrolled }),
         accountFor: () => 'a',
+        accountPushTokens: () => macPhones,
       } as unknown as RelayCloudStore,
-      { send: async (messages) => void sent.push(...messages), now: () => now, deadman: { sweepMs: HOUR, graceMs: 5 * MIN } },
+      {
+        send: async (messages) => {
+          if (down) throw new Error('Expo push HTTP 503');
+          sent.push(...messages);
+        },
+        now: () => now,
+        deadman: { sweepMs: HOUR, graceMs: 5 * MIN },
+        onEvent: (event) => events.push(event),
+      },
     );
 
   /** Time passes, and the relay looks. */
@@ -47,6 +59,9 @@ describe('the relay’s deadline for a cloud host', () => {
     sent = [];
     locked = false;
     enrolled = [];
+    macPhones = [];
+    events = [];
+    down = false;
     relay = open();
     const key = generateSigningKeyPair();
     enrolled.push(key.publicKey);
@@ -96,6 +111,72 @@ describe('the relay’s deadline for a cloud host', () => {
     relay = open();
     relay.deadline(DEVICE, 15 * MIN);
     await later(6 * MIN);
+    expect(sent).toEqual([]);
+  });
+
+  const bodies = () => sent.map((m) => m.body);
+  const ENDED = 'Your cloud stopped expecting automation checks after missing one';
+  const REMOVED = 'A cloud host was removed from your account';
+
+  it('says so when a host ends a watch that is overdue, and not when it is on time', async () => {
+    expect(relay.deadline(DEVICE, null)).toBe(false);
+    relay.deadline(DEVICE, 15 * MIN);
+    expect(relay.deadline(DEVICE, null)).toBe(true);
+    expect(sent).toEqual([]);
+    relay.deadline(DEVICE, 15 * MIN);
+    await later(16 * MIN);
+    expect(relay.deadline(DEVICE, null)).toBe(true);
+    expect(bodies()).toEqual([MISSED, ENDED]);
+    // A host that keeps doing it is heard once in a while.
+    relay.deadline(DEVICE, MIN);
+    now += 2 * MIN;
+    relay.deadline(DEVICE, null);
+    expect(bodies()).toEqual([MISSED, ENDED]);
+  });
+
+  it('records the last of the two weeks', async () => {
+    relay.deadline(DEVICE, 15 * MIN);
+    for (let i = 0; i < 13; i++) await later(25 * HOUR);
+    expect(events).toEqual([]);
+    await later(25 * HOUR);
+    await later(25 * HOUR);
+    expect(events).toEqual(['cloud_watch_ended']);
+  });
+
+  it('tells each phone on the account once, and none removed from the host', async () => {
+    macPhones = ['ExponentPushToken[deadline-phone]', 'ExponentPushToken[another-phone]', 'not a token'];
+    relay.notice('removed', DEVICE, 'a');
+    expect(sent.map((m) => m.to)).toEqual(['ExponentPushToken[deadline-phone]', 'ExponentPushToken[another-phone]']);
+    sent = [];
+    macPhones = [];
+    enrolled = [];
+    relay.notice('removed', DEVICE, 'a');
+    expect(sent).toEqual([]);
+  });
+
+  it('keeps a notice Expo did not take, over forgetting the host and a redeploy', async () => {
+    down = true;
+    relay.notice('removed', DEVICE, 'a');
+    relay.forget(DEVICE);
+    await relay.sweepNotices();
+    relay.close();
+    down = false;
+    relay = open();
+    now += 2 * MIN;
+    await relay.sweepNotices();
+    await relay.sweepNotices();
+    expect(bodies()).toEqual([REMOVED]);
+  });
+
+  it('gives a notice up after a day', async () => {
+    down = true;
+    relay.notice('removed', DEVICE, 'a');
+    await relay.sweepNotices();
+    now += 25 * HOUR;
+    await relay.sweepNotices();
+    down = false;
+    now += HOUR;
+    await relay.sweepNotices();
     expect(sent).toEqual([]);
   });
 

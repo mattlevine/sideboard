@@ -1,10 +1,11 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { assertRelayPublicOrigin, boundedSend, relayClientIp, REMOTE_MAX_PAYLOAD, startRelaySocketPing } from './server-util.js';
+import { assertRelayPublicOrigin, boundedSend, relayBuild, relayClientIp, REMOTE_MAX_PAYLOAD, startRelaySocketPing } from './server-util.js';
 import { CloudRelayHub } from './cloud-hub.js';
 import { CloudPush } from './cloud-push.js';
 import { handleRelayCloudHttp } from './cloud-http.js';
 import { CLOUD_RELAY_FEATURES, RELAY_FEATURE_CLOUD_EDGE } from './cloud-protocol.js';
 import { RelayCloudStore } from './cloud-store.js';
+import { AccountEvents } from './account-events.js';
 
 export { assertRelayPublicOrigin, relayClientIp, startRelaySocketPing };
 import { WebSocketServer, type WebSocket } from 'ws';
@@ -86,6 +87,8 @@ export interface RelayServerOptions {
   cloudLimits?: { maxEntries?: number; maxPerDevice?: number };
   cloudHubTimings?: { sweepMs?: number; windowMs?: number; costlyPerWindow?: number; frameBytesPerWindow?: number; hostQueueLimit?: number };
   edge?: RelayEdgeConfig; // MCP edge (`edge-http.ts`): Mac hostnames, tunnel credentials, ACME TXT. Off when unset.
+  events?: { store?: boolean; ips?: boolean }; // Account event record (account-events.ts). Defaults to the environment.
+  build?: string; // Commit reported by `/health`. Defaults to `SIDEBOARD_RELAY_BUILD`.
 }
 
 export interface RelayServerHandle {
@@ -130,13 +133,16 @@ export async function startRelayServer(
     });
   const accountsPath = opts.accountsPath?.trim() ?? '';
   if (accountsPath) assertRelayAccountsDurable(accountsPath);
-  const accountStore = accountsPath ? new RelayAccountStore(accountsPath) : null;
+  const events = new AccountEvents({ filePath: accountsPath, ...opts.events, onLog: log });
+  const onEvent = events.record;
+  const accountStore = accountsPath ? new RelayAccountStore(accountsPath, { onEvent }) : null;
   // Cloud hosts need accounts: enrollment and attaching are per account (self-hosted-cloud.md §5.1).
-  const cloudStore = accountsPath && accountStore ? new RelayCloudStore(accountsPath, opts.cloudLimits ?? {}) : null;
+  const cloudStore = accountsPath && accountStore ? new RelayCloudStore(accountsPath, { ...opts.cloudLimits, onEvent }) : null;
   const cloudPush = cloudStore
     ? new CloudPush(accountsPath, cloudStore, {
         send: (messages) => sendExpoPushes(messages, opts.fetchImpl ?? fetch),
         onLog: log,
+        onEvent,
         ...(opts.cloudClock ? { now: opts.cloudClock } : {}),
         ...(opts.cloudDeadman ? { deadman: opts.cloudDeadman } : {}),
       })
@@ -200,6 +206,7 @@ export async function startRelayServer(
     ? new CloudRelayHub(cloudStore, {
         onAuthorized: (socket) => authMarks.get(socket)?.(),
         onLog: log,
+        onEvent,
         relayOrigin: publicOrigin,
         edgeExpiry,
         ...(cloudPush ? { push: cloudPush } : {}),
@@ -210,6 +217,7 @@ export async function startRelayServer(
   const healthBody = () => ({
     ok: true as const,
     service: 'sideboard-relay' as const,
+    ...relayBuild(opts.build),
     sessions: hub.listSessions().length,
     oauth: Boolean(clientSecret),
     phoneSockets: remoteSockets,
@@ -223,7 +231,7 @@ export async function startRelayServer(
   });
 
   const httpServer: Server = createServer((req, res) => {
-    void (async () => {
+    void events.from(relayClientIp(req), async () => {
       const reqUrl = req.url || '/';
       if (await edgeHttp?.(req, res)) return;
       if (cloudStore && cloudHub && (await handleRelayCloudHttp({ req, res, store: cloudStore, hub: cloudHub }))) return;
@@ -294,7 +302,7 @@ export async function startRelayServer(
       }
       res.writeHead(404);
       res.end('Not found');
-    })().catch((err) => {
+    }).catch((err) => {
       log(`http error: ${err instanceof Error ? err.message : String(err)}`);
       if (!res.headersSent) {
         res.writeHead(500);
@@ -411,11 +419,11 @@ export async function startRelayServer(
     };
     startRelaySocketPing(ws, REMOTE_PING_INTERVAL_MS);
     log('remote client connected');
-    ws.on('message', (data) => {
+    ws.on('message', (data) => events.from(ip, () => {
       const raw = typeof data === 'string' ? data : data.toString('utf8');
       if (cloudHub?.handle(socket, raw)) return;
       remoteHub.handleClientMessage(socket, raw);
-    });
+    }));
     ws.on('close', release);
     ws.on('error', release);
   });
@@ -482,6 +490,7 @@ export async function startRelayServer(
       cloudHub?.stop();
       cloudPush?.close();
       cloudStore?.close();
+      events.close();
       accountStore?.close();
     },
   };
