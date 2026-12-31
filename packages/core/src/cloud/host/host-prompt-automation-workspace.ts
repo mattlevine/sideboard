@@ -44,14 +44,17 @@ export function workspaceShape(spec: PromptAutomationSpec): { kind: WorkspaceKin
 
 const refOf = (spec: PromptAutomationSpec): PromptAutomationRef => ({ id: spec.id, macPath: spec.project?.path ?? null, sealed: isSealedRun(spec.uses) });
 
+/** Whether a workspace is of the project this spec names, or of none where it names none. */
+export function isProjectOf(row: WorkspaceRow, spec: PromptAutomationSpec): boolean {
+  const { projectId } = workspaceShape(spec);
+  return projectId ? row.project === projectId || hashName(row.project) === projectId : row.project === GLOBAL_WORKSPACE_ID;
+}
+
 /** Whether a kept workspace is still the one this spec describes, on this release. */
 function fits(row: WorkspaceRow, spec: PromptAutomationSpec, image: string): boolean {
-  const { kind, repo, projectId } = workspaceShape(spec);
-  const project = projectId
-    ? row.project === projectId || hashName(row.project) === projectId
-    : row.project === GLOBAL_WORKSPACE_ID;
+  const { kind, repo } = workspaceShape(spec);
   return (
-    project &&
+    isProjectOf(row, spec) &&
     row.state !== 'failed' &&
     row.kind === kind &&
     row.repo === repo &&

@@ -177,7 +177,9 @@ describe('who a reset and keys are for', () => {
   it('keeps the Vercel and Supabase tokens from an automation’s workspace, and only from there', () => {
     const key = (name: string) => ({ id: name, version: 1, project: 'proj_1', kind: 'cli', name, value: 'made-up', cloudOnly: true, cloudOnlyConfirmed: true }) as unknown as VaultItem;
     const items = [key('VERCEL_TOKEN'), key('SUPABASE_ACCESS_TOKEN'), key('WIDGET_TOKEN')];
-    const names = (over: Partial<WorkspaceRow>) => Object.keys(releasableItems(items, { project: 'proj_1', ...over } as WorkspaceRow, null, new Set(), false).env).sort();
+    // The approval names every one of them, so what is kept back is kept back for another reason.
+    const named = items.map((i) => i.name);
+    const names = (over: Partial<WorkspaceRow>) => Object.keys(releasableItems(items, { project: 'proj_1', ...over } as WorkspaceRow, null, new Set(), false, undefined, undefined, named).env).sort();
     expect(names({ kind: 'automation', promptAutomation: { id: 'p1', macPath: null, sealed: false } })).toEqual(['WIDGET_TOKEN']);
     expect(names({})).toEqual(['SUPABASE_ACCESS_TOKEN', 'VERCEL_TOKEN', 'WIDGET_TOKEN']);
   });
@@ -186,7 +188,9 @@ describe('who a reset and keys are for', () => {
     const key = (name: string, project: string, confirmed: boolean) => ({ id: name, version: 1, project, kind: 'env', name, value: 'made-up', cloudOnly: confirmed, cloudOnlyConfirmed: confirmed }) as unknown as VaultItem;
     const items = [key('MINE', 'proj_1', true), key('SHARED', '', true), key('UNCONFIRMED', 'proj_1', false), key('THEIRS', 'proj_2', true)];
     const row = (over: Partial<WorkspaceRow>) => ({ project: 'proj_1', repo: 'example/widgets', ...over }) as WorkspaceRow;
-    const names = (over: Partial<WorkspaceRow>) => Object.keys(releasableItems(items, row(over), null, new Set(), false).env).sort();
+    // Named by the approval, or a run gets none of them.
+    const named = items.map((i) => i.name);
+    const names = (over: Partial<WorkspaceRow>) => Object.keys(releasableItems(items, row(over), null, new Set(), false, undefined, undefined, named).env).sort();
     const promptAutomation = { id: 'p1', macPath: null, sealed: false };
     expect(names({ kind: 'automation', promptAutomation })).toEqual(['MINE', 'SHARED']);
     expect(names({ kind: 'orchestration', promptAutomation })).toEqual([]);

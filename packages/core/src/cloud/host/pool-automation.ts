@@ -15,7 +15,7 @@ import type { CloudHost } from './cloud-host.js';
 import { openCards, raiseCard, resolveCard } from './host-journal-ops.js';
 import { monthStart } from './host-pool.js';
 
-export const DEFAULT_AUTOMATION_MONTHLY_CENTS = 2000;
+export const DEFAULT_AUTOMATION_MONTHLY_CENTS = 4000;
 
 /** What the host keeps about automations across a restart: which template each Sprite came from, and the month's notices. */
 export type AutomationState = { v: 1; sprites: Record<string, { id: string; template: string; checkpoint: string }>; stopped: number | null; warned80: number | null };
