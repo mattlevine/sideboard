@@ -69,3 +69,4 @@ A pause from the phone turns the automation off on the Mac, and the Mac reads th
 
 - The host has to make [trial runs](cloud-automations-prompts.md#the-trial-run), and take the connections, sealed network, commands and post targets it now reports as `missing`.
 - `prompt-pause true`, and a paused `prompt-put`, drop the host's record of a phone's pause. The Mac reads pauses first, turns the automation off, and sends neither where the host does not answer. A pause made between that read and the send is still lost, and after a paused `prompt-put` the Mac's later unpause would then run it. The host has to keep `phonePaused` on a paused `prompt-put`, as it does on an unpausing one.
+- Approving **again** reads the history as it stands. Cloud run chats take places among the five History keeps, so once a job's own run chats are gone the screen says to run it on this Mac first. Automatic updates are not affected (`seen.analyzed`).
