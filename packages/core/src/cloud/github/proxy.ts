@@ -14,7 +14,7 @@ import { MergeGate } from './merge-gate.js';
 import { gitRequest, pathSegments, REPO_RE, restWriteVerdict, sameRepo, type GitRequest, type MergeCall, type Need } from './policy.js';
 import { readPush } from './push.js';
 import { SEALED_READS_ONLY, sealedRefusal, TRIAL_READS_ONLY } from './sealed.js';
-import { trialIn } from '../host/host-prompt-automation-trial.js';
+import { trialHolds } from '../host/host-prompt-automation-trial.js';
 import { TAKEOVER_WAITS, takeoverGraphqlRefusal, takeoverLfsBody, takeoverPullRefusal, takeoverRefusal } from './takeover.js';
 
 /**
@@ -200,7 +200,7 @@ export class GithubProxy {
   /** A sealed prompt run's workspace, for as long as it lives; and any while a trial run goes there, which writes nothing. */
   private readsOnly({ machine }: Ctx): { why: string; anyRepo: boolean } | null {
     if (this.cloud.machines.byWorkspace(machine.workspaceId)?.promptAutomation?.sealed) return { why: SEALED_READS_ONLY, anyRepo: false };
-    return trialIn(this.cloud, machine.workspaceId) ? { why: TRIAL_READS_ONLY, anyRepo: true } : null;
+    return trialHolds(this.cloud, machine.workspaceId) ? { why: TRIAL_READS_ONLY, anyRepo: true } : null;
   }
 
   /** Read from the row each time: it can change while a request is open. */

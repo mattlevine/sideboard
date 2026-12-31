@@ -19,7 +19,7 @@ import type { AutomationOutcome } from './host-automation-lead.js';
 import type { AutomationSandboxes } from './host-automation-run.js';
 import { sendRunFiles, takeRunReturn } from './host-prompt-automation-folder.js';
 import { promptStore, type PromptRunNote } from './host-prompt-automation-store.js';
-import { PromptTrials, trialIn, trialPayload, type TrialRun } from './host-prompt-automation-trial.js';
+import { PromptTrials, trialHolds, trialPayload, type TrialRun } from './host-prompt-automation-trial.js';
 import { retireWorkspace, runWorkspace, workspacesOf } from './host-prompt-automation-workspace.js';
 import { pushOf } from './host-push.js';
 import { requireSignIn } from './host-prompt-automation-sign-in.js';
@@ -391,7 +391,7 @@ export class PromptRuns {
   private heard(workspaceId: string, kind: string, body: Record<string, unknown>): void {
     if (kind === 'ask') {
       // A question from a run nobody is watching is pushed; the journal tells each one once.
-      if (isRunRow(this.host.machines.byWorkspace(workspaceId)) && !trialIn(this.host, workspaceId)) pushOf(this.host).alert('ask');
+      if (isRunRow(this.host.machines.byWorkspace(workspaceId)) && !trialHolds(this.host, workspaceId)) pushOf(this.host).alert('ask');
       return;
     }
     if (kind !== 'turn') return;

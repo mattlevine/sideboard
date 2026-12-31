@@ -20,6 +20,9 @@ export class ControlConnection {
         return;
       }
       if (!msg || typeof msg !== 'object' || typeof (msg as { type?: unknown }).type !== 'string') return;
+      // Closed here, a connection can still deliver what was on the way: it says nothing of the machine now.
+      const { type } = msg as { type: string };
+      if (this.closed && (type === 'hello' || type === 'ready')) return;
       for (const l of this.listeners) l(msg as WorkspaceToHost);
     });
     ws.on('close', () => {

@@ -12,6 +12,7 @@ import { HOUR, madeFile, promptRig, type Behave, type PromptRig, type RigOptions
 import { USES_NOTHING } from '../testing/run-uses-fixture.js';
 import type { RunReturn } from '../workspace/run-folder-wire.js';
 import { promptStore } from './host-prompt-automation-store.js';
+import { trialHolds } from './host-prompt-automation-trial.js';
 
 let open: PromptRig | null = null;
 afterEach(async () => {
@@ -272,14 +273,35 @@ describe('a host restart during a trial run', () => {
     await started(r);
     const first = r.ops()[0]!.payload.run;
 
+    const [{ workspaceId } = { workspaceId: '' }] = r.rows();
+    expect(trialHolds(r.stack.host, workspaceId)).toBe(true);
     await r.restart();
+    // Before the new process has touched it, the old trial's machine still writes nothing.
+    expect(trialHolds(r.stack.host, workspaceId)).toBe(true);
     await started(r, 2);
     expect(r.ops()[1]!.payload.run).not.toBe(first);
     expect(trialOf(r)).toMatchObject({ state: 'running' });
 
     await r.restart();
     expect(await judged(r)).toMatchObject({ state: 'failed', why: 'your cloud host restarted during the trial run' });
+    expect(trialHolds(r.stack.host, workspaceId)).toBe(false);
     expect(r.ops()).toHaveLength(2);
     expect(r.alerts()).toEqual([]);
+  });
+
+  it('keeps a machine it stopped as stopped, when its hello or ready was already on the way', async () => {
+    const r = await rig();
+    r.behave = (stand, op) => stand.turn(op, 'running');
+    await ask(r);
+    await started(r);
+    const [row] = r.rows();
+    const stand = [...r.stands.values()][0]!;
+    const conn = r.stack.host.router.control(row!.machineId!)!;
+    // Written by the machine before the host closes, read after.
+    (stand as unknown as { channel: { send(message: unknown): void } }).channel.send({ type: 'ready' });
+    conn.close('stopping');
+    r.stack.host.machines.update(row!.workspaceId, { state: 'stopped' });
+    await settle();
+    expect(r.rows()[0]!.state).toBe('stopped');
   });
 });

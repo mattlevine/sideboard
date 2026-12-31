@@ -42,6 +42,17 @@ const going = new WeakMap<CloudHost, Map<string, TrialRun>>();
 /** The trial run going in this workspace now, or null. */
 export const trialIn = (host: CloudHost, workspaceId: string): TrialRun | null => going.get(host)?.get(workspaceId) ?? null;
 
+/**
+ * Whether nothing may be written from this workspace for a trial's sake: one is
+ * going there, or one an earlier host process left there is not yet ended.
+ */
+export function trialHolds(host: CloudHost, workspaceId: string): boolean {
+  if (trialIn(host, workspaceId)) return true;
+  const id = host.machines.byWorkspace(workspaceId)?.promptAutomation?.id;
+  const record = id ? promptStore(host).trialRecord(id) : null;
+  return record?.trial.state === 'running' && record.workspaceId === workspaceId;
+}
+
 /** What one trial run gathers while it goes. */
 export class TrialRun {
   /** The approved queries that reached the database. */
