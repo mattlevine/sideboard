@@ -2,14 +2,15 @@ import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
 import { expect } from 'vitest';
 import { AUTOMATIONS_FEATURE } from '../automation/types.js';
 import type { PushItem } from '../client/client-flows.js';
 import { CONNECTIONS_FEATURE } from '../connection-item.js';
 import { newMachineToken } from '../host/launch-bearers.js';
-import { vendorTls } from '../workspace/automation-intercept.js';
+import { connectionsCarry, noteConnections } from '../workspace/connection-intercept.js';
 import { fetchLaunchEnv } from '../workspace/host-link.js';
-import { startSniProxy } from '../workspace/sni-proxy.js';
+import { startSniProxy, type EgressDecision } from '../workspace/sni-proxy.js';
 import { canary, startCloudStack, until } from './cloud-stack.js';
 import { approveAsOwner } from './flows.js';
 import { startWorkspaces } from './workspace-stack.js';
@@ -17,8 +18,9 @@ import { startWorkspaces } from './workspace-stack.js';
 /**
  * Sharing the connected Vercel and Supabase tokens (§28), in one process: a
  * real relay, cloud host and owner Mac; one fake server standing for both
- * vendors; and a workspace machine behind its own egress proxy, which ends TLS
- * for the two vendor hosts. Tests only, every token made up.
+ * vendors; and a workspace machine behind its own egress proxy, set up as
+ * entry.ts does and told what the host lists by its own `welcome`. Tests only,
+ * every token made up.
  */
 
 export type VendorRequest = { vendor: string; method: string; url: string; headers: http.IncomingHttpHeaders; body: string };
@@ -76,25 +78,40 @@ export async function startConnectionEnv(opts: { lists?: readonly string[]; item
 
   async function machine(input: { project?: string; kind?: 'orchestration' | 'automation' } = {}) {
     const minted = newMachineToken();
-    const tls = vendorTls();
-    const egress = await startSniProxy({ listenHost: '127.0.0.1', tlsPort: 0, httpPort: 0, resolve: async () => [], router: workspaces.target, machineToken: minted.token, connections: tls });
+    let flag = '';
+    let heard = () => {};
+    const welcomed = new Promise<void>((r) => (heard = r));
+    const m = await workspaces.machine({
+      project: input.project ?? '/repo/a',
+      token: minted.token,
+      ...(input.kind ? { kind: input.kind } : {}),
+      onConnections: (listed) => (noteConnections(flag, listed), heard()),
+    });
+    flag = join(m.dir, 'connections');
+    /** Names the proxy looked up itself: what it sent straight out, not through the host. */
+    const spliced: string[] = [];
+    const decisions: EgressDecision[] = [];
+    const carry = connectionsCarry(m.boot, flag);
+    if (!carry) throw new Error('every workspace machine carries the connections');
+    const egress = await startSniProxy({ listenHost: '127.0.0.1', tlsPort: 0, httpPort: 0, resolve: async (name) => (spliced.push(name), []), router: workspaces.target, machineToken: minted.token, connections: carry, onDecision: (d) => decisions.push(d) });
     cleanup.push(() => egress.close());
-    const m = await workspaces.machine({ project: input.project ?? '/repo/a', token: minted.token, ...(input.kind ? { kind: input.kind } : {}) });
+    m.start();
+    await welcomed;
     const launch = async (chatId = 'c') => {
       const out = await fetchLaunchEnv(workspaces.target, m.token, { workspaceId: m.workspaceId, chatId, harness: 'command' });
       return { ...out, end: () => void stack.host.router.bearers.endLaunch(out.launchId, 'exit') };
     };
     /** One HTTPS request as a CLI would send it. Rejects when the answer is cut off. */
-    const request = (service: 'vercel' | 'supabase', method: string, path: string, req: { token?: string | null; body?: unknown; headers?: Record<string, string> } = {}) =>
+    const request = (service: 'vercel' | 'supabase', method: string, path: string, req: { token?: string | null; body?: unknown; headers?: Record<string, string>; host?: string } = {}) =>
       new Promise<{ status: number; body: any; text: string; headers: http.IncomingHttpHeaders }>((resolve, reject) => {
-        const host = `api.${service}.com`;
+        const host = req.host ?? `api.${service}.com`;
         const text = req.body === undefined ? undefined : JSON.stringify(req.body);
         const out = https.request(
           {
             host: '127.0.0.1',
             port: egress.tlsPort,
             servername: host,
-            ca: tls.ca,
+            ca: carry.tls.ca,
             method,
             path,
             agent: false,
@@ -124,7 +141,7 @@ export async function startConnectionEnv(opts: { lists?: readonly string[]; item
         out.on('error', reject);
         out.end(text);
       });
-    return { machine: m, workspaceId: m.workspaceId, egress, launch, request };
+    return { machine: m, workspaceId: m.workspaceId, egress, flag, spliced, decisions, launch, request };
   }
 
   const audits = (event: string) => stack.host.store.audit().filter((a) => a.event === event);

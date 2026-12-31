@@ -129,6 +129,17 @@ export function isGithubHost(name: string): boolean {
  */
 export const VENDOR_HOSTS = ['api.supabase.com', 'api.vercel.com'] as const;
 export const isVendorHost = (name: string): boolean => (VENDOR_HOSTS as readonly string[]).includes(hostName(name));
+/**
+ * §28.4: every name that answers a connected vendor's API. A host that lists `connections` is sent
+ * all of them, or its rules are one URL away from being skipped. Vercel answers any `api-*` name.
+ */
+export function connectionServiceOf(name: string): 'vercel' | 'supabase' | null {
+  const host = hostName(name);
+  if (host === 'vercel.com' || host === 'api.vercel.com' || host === 'api.zeit.co' || /^api-[a-z0-9-]+\.vercel\.com$/.test(host)) return 'vercel';
+  return host === 'api.supabase.com' || host === 'api.supabase.io' ? 'supabase' : null;
+}
+/** The domains the proxy's certificate for those names may vouch for, each and below it. */
+export const CONNECTION_CERT_DOMAINS = ['vercel.com', 'api.zeit.co', 'api.supabase.com', 'api.supabase.io'] as const;
 /** What a workspace holds instead of a GitHub token: good for one launch, at the host's proxy only. */
 export const PLACEHOLDER_PREFIX = 'sbx_secret_';
 
@@ -142,7 +153,6 @@ export const ROUTES = {
   launchEnv: '/v1/launch-env',
   audit: '/v1/audit',
   /** §28: the vendor hosts this machine's proxy is to carry to `inject`, for the connected accounts. */
-  connections: '/v1/connections',
   mcp: '/mcp/',
   inject: '/inject/',
 } as const;
@@ -152,7 +162,6 @@ export const FIXED_SURFACE = [
   { method: 'GET', path: ROUTES.control, credential: 'machine', upgrade: 'websocket' },
   { method: 'POST', path: ROUTES.launchEnv, credential: 'machine' },
   { method: 'POST', path: ROUTES.audit, credential: 'machine' },
-  { method: 'GET', path: ROUTES.connections, credential: 'machine' },
   { method: '*', path: `${ROUTES.mcp}*`, credential: 'machine; the broker checks its bearer', mountedBy: 'S3' },
   { method: '*', path: `${ROUTES.inject}*`, credential: 'machine+bearer', mountedBy: 'S4' },
 ] as const;
@@ -173,6 +182,8 @@ export const WORKSPACE_PATHS = {
   creds: '/run/sideboard/creds',
   /** The signed lease the root watchdog enforces (§2.4). Written by uid `sideboard`; verified by root. */
   lease: '/run/sideboard/lease/lease.json',
+  /** §28: there while the cloud host lists `connections`. Written by uid `sideboard`, read by `egress`. */
+  connections: '/run/sideboard/lease/connections',
   /** Written by uid `egress` at each start: the proxy's CA bundle and a git config. Nothing secret. */
   github: '/run/sideboard/github',
   /** An automation machine's CA bundle and extra certificate, in the same directory of uid `egress`. */
@@ -256,7 +267,7 @@ export type WorkspaceToHost =
 
 /** Cloud host → workspace. */
 export type HostToWorkspace =
-  | { type: 'welcome'; workspaceId: string; project: string; machineId: string; boot: string; journaled: { wgen: string; lastSeq: number }[]; /** F2: the largest ask event this host journals; an older host sends none. */ maxAskBytes?: number }
+  | { type: 'welcome'; workspaceId: string; project: string; machineId: string; boot: string; journaled: { wgen: string; lastSeq: number }[]; /** F2: the largest ask event this host journals; an older host sends none. */ maxAskBytes?: number; /** §28: the host lists `connections`: the proxy carries the vendors' names to it. */ connections?: true }
   | { type: 'lease'; lease: SignedLease }
   | { type: 'op'; op: Record<string, unknown> }
   /** F11: one part of a takeover's files and chats (handoff-wire.ts). The last is answered with a `reply` to `id`. */
@@ -295,7 +306,7 @@ export const LEASE_RENEW_MS = 60_000;
 
 // ── Launch env (POST /v1/launch-env) ────────────────────────────────────────
 
-export type LaunchEnvRequest = { workspaceId: string; chatId: string; harness: string; /** The `setup` launch that clones: the only one handed `gitIdentity`. */ clone?: true; /** §28: this image carries the connected accounts' hosts, so its launches may hold placeholders. */ connections?: true };
+export type LaunchEnvRequest = { workspaceId: string; chatId: string; harness: string; /** The `setup` launch that clones: the only one handed `gitIdentity`. */ clone?: true; /** §28: this image can carry the vendors' names to the host. A host that lists `connections` releases nothing to one that cannot. */ connections?: true };
 export type LaunchEnvResponse = {
   launchId: string;
   env: Record<string, string>;

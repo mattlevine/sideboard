@@ -5,9 +5,9 @@ import { optionalServiceSpec, type OptionalServiceId } from '../../integrations/
 import { TokenBuckets } from '../../mcp/http/rate-limit.js';
 import { readBody, Refused } from '../github/http.js';
 import { CONNECTIONS_FEATURE, connectionEnvName } from '../connection-item.js';
-import { hasNoCheckout, hostName, type LaunchEnvRequest } from '../workspace/wire.js';
+import { connectionServiceOf, hasNoCheckout, hostName, type LaunchEnvRequest } from '../workspace/wire.js';
 import { heldConnections, holdsConnectionToken } from './connection-release.js';
-import { CONNECTION_HOSTS, connectionServiceOfHost, judgeConnection, type ConnectionVerdict, type VendorRead } from './connection-rules.js';
+import { judgeConnection, type ConnectionVerdict, type VendorRead } from './connection-rules.js';
 import type { CloudHost } from './cloud-host.js';
 import { hostListsOf } from './host-options.js';
 import { carriesConnectionPlaceholder, looksLikeConnectionPlaceholder } from './launch-bearers.js';
@@ -16,18 +16,20 @@ import type { MachineRecord, RouterHost } from './router.js';
 /**
  * A connected Vercel or Supabase token stays on the cloud host
  * (docs/system/self-hosted-cloud.md §28.4). A launch gets a placeholder under
- * the CLI's variable; the machine's egress proxy carries each request for the
- * two vendor hosts here as `/inject/<host><path>`; the host refuses what
- * connection-rules.ts refuses, puts the token in place of the placeholder and
- * streams both ways. A request with any other credential goes on as it was,
- * under the same rules against deleting a project. Nothing is followed: a
- * redirect goes back to the client.
+ * the CLI's variable; the machine's egress proxy carries each request for a
+ * name of the two vendors' APIs here as `/inject/<host><path>`, shared or not;
+ * the host refuses what connection-rules.ts refuses, puts the token in place
+ * of the placeholder and streams both ways. A request with any other
+ * credential goes on as it was, under the same rules against deleting a
+ * project. Nothing is followed: a redirect goes back to the client.
  */
 
 export type ConnectionUpstream = Record<OptionalServiceId, string>;
-const VENDOR_UPSTREAM: ConnectionUpstream = { vercel: `https://${CONNECTION_HOSTS.vercel}`, supabase: `https://${CONNECTION_HOSTS.supabase}` };
 
-export type ConnectionOptions = { /** Tests: fake vendors. */ upstream?: ConnectionUpstream };
+export type ConnectionOptions = { /** Tests: fake vendors. Unset: the name the request was for. */ upstream?: ConnectionUpstream };
+
+/** Why a machine that cannot send the vendors' names here gets no launch: a rule would not hold on it. */
+export const OLD_IMAGE = 'this workspace is older than your cloud host; make a new cloud workspace';
 
 /** A body a rule reads: a project's settings, not an upload. */
 const MAX_CHECKED_BODY = 512 * 1024;
@@ -43,6 +45,8 @@ const DROPPED = /^(connection|keep-alive|proxy-.*|transfer-encoding|upgrade|te|t
 const DROPPED_BACK = /^(connection|keep-alive|proxy-.*|transfer-encoding|upgrade|trailer|set-cookie)$/i;
 
 type Held = { service: OptionalServiceId; launchId: string; token: string; abort: AbortController };
+
+type Upstream = { url: URL; transport: typeof http | typeof https };
 
 /** Which workspaces may use the connections: a checkout's, and not an automation's (S5). */
 function eligible(host: CloudHost, machine: MachineRecord): boolean {
@@ -101,21 +105,20 @@ class Connections {
     return heldConnections(this.host.store.vault().items, new Set(this.host.state.revoked));
   }
 
-  /** The vendor hosts this machine's proxy is to carry here: those of the connections it may use. */
-  hosts(machine: MachineRecord): string[] {
-    if (!eligible(this.host, machine)) return [];
-    return [...this.held().keys()].map((service) => CONNECTION_HOSTS[service]);
-  }
-
   /** The launch's env gets a placeholder for each held connection, and no env file that holds a connected token. */
   addTo(release: RouterHost['releaseLaunchEnv']): RouterHost['releaseLaunchEnv'] {
     return async (machine, req: LaunchEnvRequest, launchId) => {
+      // `connections`: an image that can carry the vendors' names here.
+      if (!machine.automation && req.connections !== true) {
+        this.host.audit('launch-withheld', { machine: machine.machineId, workspace: machine.workspaceId, reason: OLD_IMAGE });
+        return { refused: OLD_IMAGE };
+      }
       const out = await release(machine, req, launchId);
       if ('refused' in out) return out;
       const held = this.held();
       this.withholdFiles(machine, out, held);
-      // `connections`: an image that can carry the two hosts here. A clone's launch runs nothing of the repo's.
-      if (req.connections !== true || req.clone || !eligible(this.host, machine)) return out;
+      // A clone's launch runs nothing of the repo's.
+      if (req.clone || !eligible(this.host, machine)) return out;
       const names: string[] = [];
       for (const service of held.keys()) {
         const value = this.host.router.bearers.issueConnection(launchId, service);
@@ -158,7 +161,7 @@ class Connections {
       this.host.router.refusals.record(machineId, 'connection-refused', { machine: machineId, workspace: workspaceId, status, path: what, reason: reason.slice(0, 300) }, { target: what });
       reply(res, status, reason);
     };
-    const service = connectionServiceOfHost(hostname);
+    const service = connectionServiceOf(hostname);
     if (!service) return deny(404, 'not a vendor this host carries');
     const held: Held = { service, launchId: '', token: '', abort: new AbortController() };
     try {
@@ -186,6 +189,8 @@ class Connections {
       // A placeholder anywhere else is worthless to the vendor, and is not sent to it.
       if (!shared && carriesConnectionPlaceholder(authorization)) return deny(401, gone);
       if (shared && !token()) return deny(401, gone);
+      // vercel.com is the website too: the person's token goes only to what is the API there.
+      if (shared && hostname === 'vercel.com' && !path.startsWith('/api/')) return deny(403, 'a connected token is used only at the vendor’s API');
       if (raw.includes('#')) return deny(403, 'the path is not in its plain form');
 
       const verdict: ConnectionVerdict = judgeConnection({ service, method, path, query: new URLSearchParams(search), shared });
@@ -202,7 +207,7 @@ class Connections {
       if (verdict.first) {
         const auth = credentials();
         if (auth === null) return deny(401, gone);
-        const why = await verdict.first(this.reader(service, auth, shared ? held.token : '', held.abort.signal));
+        const why = await verdict.first(this.reader(this.upstream(service, hostname), auth, shared ? held.token : '', held.abort.signal));
         if (why) return deny(403, why);
       }
       let body: Buffer | null = null;
@@ -234,7 +239,7 @@ class Connections {
       if (verdict.answer) for (const h of ['if-none-match', 'if-modified-since']) delete headers[h];
       if (body) headers['content-length'] = body.length;
       else if (req.headers['content-length'] === undefined && req.headers['transfer-encoding']) headers['transfer-encoding'] = 'chunked';
-      this.send({ req, res, machine, service, method, url: `${path}${search}`, headers, body, held, shared, rewrite: verdict.answer, deny, what });
+      this.send({ req, res, machine, service, upstream: this.upstream(service, hostname), method, url: `${path}${search}`, headers, body, held, shared, rewrite: verdict.answer, deny, what });
     } catch (err) {
       req.resume();
       if (held.abort.signal.aborted) return void res.destroy();
@@ -244,16 +249,15 @@ class Connections {
     }
   }
 
-  private upstream(service: OptionalServiceId): { url: URL; transport: typeof http | typeof https } {
-    const url = new URL((this.host.opts.connections?.upstream ?? VENDOR_UPSTREAM)[service]);
+  private upstream(service: OptionalServiceId, hostname: string): Upstream {
+    const url = new URL(this.host.opts.connections?.upstream?.[service] ?? `https://${hostname}`);
     return { url, transport: url.protocol === 'http:' ? http : https };
   }
 
   /** A GET for a rule, with the request's own credential; the answer stays on the host. */
-  private reader(service: OptionalServiceId, authorization: string, token: string, signal: AbortSignal): VendorRead {
+  private reader({ url, transport }: Upstream, authorization: string, token: string, signal: AbortSignal): VendorRead {
     return (path) =>
       new Promise((resolve, reject) => {
-        const { url, transport } = this.upstream(service);
         const headers = { authorization, accept: 'application/json', 'accept-encoding': 'identity', 'user-agent': 'sideboard-cloud' };
         const out = transport.request({ protocol: url.protocol, hostname: url.hostname, port: url.port, path, headers, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) }, (res) => {
           const chunks: Buffer[] = [];
@@ -308,6 +312,7 @@ class Connections {
     res: ServerResponse;
     machine: MachineRecord;
     service: OptionalServiceId;
+    upstream: Upstream;
     method: string;
     url: string;
     headers: http.OutgoingHttpHeaders;
@@ -319,7 +324,7 @@ class Connections {
     what: string;
   }): void {
     const { req, res, service, method, held, shared, deny } = call;
-    const { url, transport } = this.upstream(service);
+    const { url, transport } = call.upstream;
     let answered = false;
     const fail = (status: number, reason: string) => {
       if (held.abort.signal.aborted) return void res.destroy();
@@ -382,6 +387,11 @@ class Connections {
   }
 }
 
+/** For the `welcome` of a workspace: whether its proxy is to carry the vendors' names here. */
+export function connectionsWelcome(host: CloudHost): { connections?: true } {
+  return hostListsOf(host.opts).includes(CONNECTIONS_FEATURE) ? { connections: true } : {};
+}
+
 /**
  * Mount the route on a host that lists `connections`, and give its launches
  * their placeholders. Any other host releases as before.
@@ -389,6 +399,6 @@ class Connections {
 export function serveConnections(host: CloudHost, release: RouterHost['releaseLaunchEnv']): RouterHost['releaseLaunchEnv'] {
   if (!hostListsOf(host.opts).includes(CONNECTIONS_FEATURE)) return release;
   const connections = new Connections(host);
-  host.router.mount('connections', { hosts: (machine) => connections.hosts(machine), handle: (req, res, ctx) => void connections.handle(req, res, ctx) });
+  host.router.mount('connections', (req, res, ctx) => void connections.handle(req, res, ctx));
   return connections.addTo(release);
 }

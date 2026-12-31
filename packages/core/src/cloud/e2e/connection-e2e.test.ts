@@ -77,6 +77,9 @@ function vendors(req: VendorRequest, res: ServerResponse): VendorReply | 'taken'
   return 'taken';
 }
 
+/** A call with a credential of the sandbox's own, which a shared connection has nothing to do with. */
+const own = (url: string, extra = '') => `curl -s -o /dev/null -w "%{http_code}" ${extra} -H "Authorization: Bearer the-sandboxes-own-token" ${url}`;
+
 /** The agent's commands, by the name the test reads each back under. */
 const COMMANDS: Record<string, string> = {
   version: 'vercel --version && supabase --version',
@@ -90,7 +93,12 @@ const COMMANDS: Record<string, string> = {
   projectrm: 'yes | vercel project rm demo',
   tokens: 'vercel tokens add made-up',
   redirect: 'curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $VERCEL_TOKEN" https://api.vercel.com/redirect',
-  own: 'curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer the-sandboxes-own-token" https://api.vercel.com/v2/user',
+  own: own('https://api.vercel.com/v2/user'),
+  // The other names of the two APIs, and a delete said in a body.
+  aliasread: own('https://api.zeit.co/v2/user'),
+  aliasrm: own('https://vercel.com/api/v9/projects/prj_1', '-X DELETE'),
+  sbaliasrm: own(`https://api.supabase.io/v1/projects/${REF}`, '-X DELETE'),
+  uninstall: own('https://api.vercel.com/v1/installations/icfg_1', `-X PATCH -H "content-type: application/json" -d '{"status":"uninstalled"}'`),
   sbprojects: 'supabase projects list',
   sblink: `supabase link --project-ref ${REF}`,
   sbfunctions: 'supabase functions list',
@@ -106,7 +114,11 @@ const COMMANDS: Record<string, string> = {
 const quoted = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 const AGENT = `export VERCEL_TELEMETRY_DISABLED=1 SUPABASE_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 NO_UPDATE_NOTIFIER=1
 cd /work/checkout
-if [ -e /tmp/first-done ]; then env > /tmp/env-second; touch /tmp/second-done; echo done; exit 0; fi
+if [ -e /tmp/first-done ]; then
+  env > /tmp/env-second
+  { ${own('https://api.vercel.com/v9/projects/prj_1', '-X DELETE')}; echo; ${own('https://api.vercel.com/v2/user')}; echo; } > /tmp/after-revoke
+  touch /tmp/second-done; echo done; exit 0
+fi
 env > /tmp/env
 # A dev server that outlives the turn.
 setsid sh -c 'for i in $(seq 1 600); do curl -s -o /dev/null -w "%{http_code}\\n" -H "Authorization: Bearer $VERCEL_TOKEN" https://api.vercel.com/v2/later >> /tmp/later; sleep 0.5; done' >/dev/null 2>&1 &
@@ -215,6 +227,7 @@ describe.skipIf(!RUN)('S2 Docker: the real Vercel and Supabase CLIs in a workspa
       ['deploy', /demo-abc\.vercel\.app/],
       ['redirect', /^302/],
       ['own', /^200/],
+      ['aliasread', /^200/],
       ['sbprojects', new RegExp(REF)],
       ['sblink', /Finished supabase link/],
       ['sbfunctions', /demo/],
@@ -235,7 +248,9 @@ describe.skipIf(!RUN)('S2 Docker: the real Vercel and Supabase CLIs in a workspa
     const sent = fake.requests.map((r) => `${r.method} ${r.url.split('?')[0]}`);
     expect(sent.filter((r) => r.startsWith('DELETE ') || r.includes('/tokens') || r.includes('/login-role'))).toEqual([]);
     for (const command of ['projectrm', 'tokens', 'sbdelete', 'sbloginrole'] as const) expect.soft(of(command).out, command).toMatch(/cannot delete|would put a|Sideboard|403/);
-    expect(stack.host.store.audit().filter((a) => a.event === 'connection-refused').length).toBeGreaterThanOrEqual(4);
+    for (const command of ['aliasrm', 'sbaliasrm', 'uninstall'] as const) expect.soft(of(command).out, command).toMatch(/^403/);
+    expect(sent.filter((r) => r.includes('/installations/'))).toEqual([]);
+    expect(stack.host.store.audit().filter((a) => a.event === 'connection-refused').length).toBeGreaterThanOrEqual(7);
 
     // Each request left with the real token, or the sandbox's own untouched; never a placeholder.
     const credentials = new Set(fake.requests.map((r) => `${r.vendor} ${r.headers.authorization}`));
@@ -274,5 +289,7 @@ describe.skipIf(!RUN)('S2 Docker: the real Vercel and Supabase CLIs in a workspa
     const second = await as(name, 'root', 'cat /tmp/env-second');
     expect(second).not.toMatch(/^VERCEL_TOKEN=/m);
     expect(second).toMatch(/^SUPABASE_ACCESS_TOKEN=sbp_c10dc10d/m);
+    // With the connection gone the host still carries Vercel: the workspace's own credential reads, and cannot delete.
+    expect((await as(name, 'root', 'cat /tmp/after-revoke')).split('\n')).toEqual(['403', '200']);
   }, 400_000);
 });

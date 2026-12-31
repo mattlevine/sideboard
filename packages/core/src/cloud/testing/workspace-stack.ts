@@ -68,7 +68,7 @@ export async function startWorkspaces(stack: CloudStack, deps: WorkspaceDeps & {
   ];
 
   /** `agent` runs the real command for that harness instead of the recorder; `spawner` sees what it would start. */
-  async function machine(opts: { project: string; harness?: HarnessCommand; agent?: CloudHarnessId; enabledHarnesses?: ReadonlySet<CloudHarnessId>; autonomy?: 'default' | 'full'; spawner?: AgentSpawner; marker?: 'present' | 'absent' | 'unreadable'; workspaceId?: string; machineId?: string; token?: string; repo?: string; kind?: 'orchestration' | 'automation'; promptAutomation?: PromptAutomationRef; baseEnv?: Record<string, string>; githubTrustDir?: string; clone?: boolean; askHoldMs?: number; setupTimeoutMs?: number }): Promise<TestMachine> {
+  async function machine(opts: { project: string; harness?: HarnessCommand; agent?: CloudHarnessId; enabledHarnesses?: ReadonlySet<CloudHarnessId>; autonomy?: 'default' | 'full'; spawner?: AgentSpawner; marker?: 'present' | 'absent' | 'unreadable'; workspaceId?: string; machineId?: string; token?: string; repo?: string; kind?: 'orchestration' | 'automation'; promptAutomation?: PromptAutomationRef; baseEnv?: Record<string, string>; githubTrustDir?: string; onConnections?: (listed: boolean) => void; clone?: boolean; askHoldMs?: number; setupTimeoutMs?: number }): Promise<TestMachine> {
     const workspaceId = opts.workspaceId ?? `ws_${randomBytes(6).toString('hex')}`;
     const machineId = opts.machineId ?? `m${randomBytes(6).toString('hex')}`;
     const minted = opts.token ? { token: opts.token, tokenHash: (await import('../host/launch-bearers.js')).machineTokenHash(opts.token) } : newMachineToken();
@@ -122,6 +122,7 @@ export async function startWorkspaces(stack: CloudStack, deps: WorkspaceDeps & {
           ...(opts.enabledHarnesses ? { enabledHarnesses: opts.enabledHarnesses } : {}),
           baseEnv: { PATH: process.env.PATH ?? '', HOME: join(dir, 'home'), ...opts.baseEnv },
           ...(opts.githubTrustDir ? { githubTrustDir: opts.githubTrustDir } : {}),
+          ...(opts.onConnections ? { onConnections: opts.onConnections } : {}),
           idleReportMs: 200,
           ...(opts.askHoldMs ? { askHoldMs: opts.askHoldMs } : {}),
           ...(opts.setupTimeoutMs ? { setupTimeoutMs: opts.setupTimeoutMs } : {}),

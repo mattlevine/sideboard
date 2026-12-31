@@ -16,11 +16,6 @@ import { optionalServiceSpec, type OptionalServiceId } from '../../integrations/
  * more outcomes and hooks on {@link ConnectionVerdict}, not another layer.
  */
 
-export const CONNECTION_HOSTS: Record<OptionalServiceId, string> = { vercel: 'api.vercel.com', supabase: 'api.supabase.com' };
-
-export const connectionServiceOfHost = (host: string): OptionalServiceId | null =>
-  (Object.keys(CONNECTION_HOSTS) as OptionalServiceId[]).find((id) => CONNECTION_HOSTS[id] === host) ?? null;
-
 export type ConnectionRequest = {
   service: OptionalServiceId;
   method: string;
@@ -250,6 +245,16 @@ function schedulesDeletion(json: unknown, depth = 0): boolean {
   return Object.entries(json).some(([key, value]) => key.toLowerCase() === 'expiration' || schedulesDeletion(value, depth + 1));
 }
 
+/** An integration's installation or a resource of one (a database among them), uninstalled by its status. */
+function uninstalls(json: unknown): boolean {
+  return String((json as { status?: unknown } | null | undefined)?.status).toLowerCase() === 'uninstalled';
+}
+
+/** `mode: link` moves a team that exists under a Marketplace organization. */
+function linksTeam(json: unknown): boolean {
+  return String((json as { mode?: unknown } | null | undefined)?.mode).toLowerCase() === 'link';
+}
+
 /**
  * A branch is deleted by its ref or id, and the default one's is the project
  * itself. Forwarded only when the database behind it is not one of the
@@ -281,18 +286,22 @@ export function judgeConnection(request: ConnectionRequest): ConnectionVerdict {
     if (why) return refuse(why);
   }
   const verdict: Extract<ConnectionVerdict, { kind: 'forward' }> = { kind: 'forward' };
+  /** What the body must not say; every reading of the path adds its own. */
+  const checks: ((json: unknown) => string | null)[] = [];
   for (const segments of forms) {
     if (service === 'vercel') {
       const route = vercelRoute(segments);
       // A new project can be given a date to delete itself, and so might an old one.
-      if (!READS.has(method) && method !== 'DELETE' && (matches(route, 'projects') || matches(route, 'projects/*'))) {
-        verdict.body = (json) => (schedulesDeletion(json) ? NO_DELETE : null);
-      }
+      const writes = !READS.has(method) && method !== 'DELETE';
+      if (writes && (matches(route, 'projects') || matches(route, 'projects/*'))) checks.push((json) => (schedulesDeletion(json) ? NO_DELETE : null));
+      if (writes && (matches(route, 'installations/*') || matches(route, 'installations/*/resources/*'))) checks.push((json) => (uninstalls(json) ? NO_DELETE : null));
+      if (writes && matches(route, 'organizations/*/teams')) checks.push((json) => (linksTeam(json) ? NO_MOVE : null));
       if (shared && matches(route, 'env/pull/**')) verdict.answer = (json) => withoutOidcToken(json);
     } else {
       const route = supabaseRoute(segments)!;
       if (method === 'DELETE' && matches(route, 'branches/*')) verdict.first = notAProject(route[1]!);
     }
   }
+  if (checks.length > 0) verdict.body = (json) => checks.map((check) => check(json)).find((why) => why !== null) ?? null;
   return verdict;
 }

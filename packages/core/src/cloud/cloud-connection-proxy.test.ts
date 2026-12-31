@@ -1,12 +1,20 @@
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import type { ServerResponse } from 'node:http';
+import { existsSync, writeFileSync } from 'node:fs';
+import { request as httpRequest, type ServerResponse } from 'node:http';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AUTOMATIONS_FEATURE } from './automation/types.js';
 import type { PushItem } from './client/client-flows.js';
-import { lockCloud, revokeSecret } from './client/client-flows.js';
-import { fetchConnections } from './workspace/host-link.js';
+import { lockCloud, pushSecrets, revokeSecret } from './client/client-flows.js';
+import { sendMirrorCommand } from './client/mirror-client.js';
+import { OLD_IMAGE } from './host/connection-inject.js';
+import { noteConnections } from './workspace/connection-intercept.js';
+import { pinnedRequest } from './workspace/host-link.js';
+import { MACHINE_AUTH_SCHEME, ROUTES } from './workspace/wire.js';
 import { canary, until } from './testing/cloud-stack.js';
 import { startConnectionEnv, type ConnectionEnv } from './testing/connection-env.js';
+import { mirrorMac } from './testing/mirror-mac.js';
 
 /**
  * S2 of sharing the connected Vercel and Supabase tokens
@@ -72,6 +80,11 @@ describe('a connected account in a cloud workspace', () => {
       ['vercel', 'POST', '/v3/user/tokens', { name: 'mine' }],
       ['supabase', 'DELETE', '/v1/projects/abcdefghijklmnopqrst'],
       ['supabase', 'POST', '/v1/projects/abcdefghijklmnopqrst/cli/login-role', { read_only: false }],
+      // Destroyed or moved by what the body says.
+      ['vercel', 'PATCH', '/v1/installations/icfg_1', { status: 'uninstalled' }],
+      ['vercel', 'PATCH', '/v1/installations/icfg_1/resources/store_1', { status: 'uninstalled' }],
+      ['vercel', 'PUT', '/v1/installations/icfg_1/resources/store_1', { name: 'db', status: 'uninstalled' }],
+      ['vercel', 'POST', '/v1/organizations/org_1/teams', { mode: 'link', teamId: 'team_1' }],
     ];
     for (const [service, method, path, body] of calls) {
       for (const token of [service === 'vercel' ? vercel : supabase, 'the-sandboxes-own-token']) {
@@ -230,9 +243,13 @@ describe('when the sharing ends', () => {
     const ended = await open(m, e, vercel);
     await revokeSecret(e.mac, 'connector:vercel', 1);
     await until(() => ended() === 'cut', 5000, 'cut');
-    // Its host is no longer carried, so nothing reaches Vercel through the cloud host.
-    await expect(m.request('vercel', 'GET', '/v2/user', { token: vercel })).rejects.toThrow();
+    expect((await m.request('vercel', 'GET', '/v2/user', { token: vercel })).status).toBe(401);
     expect(e.fake.requests).toHaveLength(1);
+    // Its host stays carried: the workspace's own credential goes on, and still cannot delete.
+    e.fake.route = () => ({});
+    expect((await m.request('vercel', 'GET', '/v2/user', { token: 'own' })).status).toBe(200);
+    expect((await m.request('vercel', 'DELETE', '/v9/projects/prj_1', { token: 'own' })).status).toBe(403);
+    expect(e.fake.requests.map((r) => r.method)).toEqual(['GET', 'GET']);
     const next = await m.launch('d');
     expect(next.env.VERCEL_TOKEN).toBeUndefined();
     // Nor once the connection is gone.
@@ -253,32 +270,152 @@ describe('when the sharing ends', () => {
   });
 });
 
+describe('every name of the two APIs', () => {
+  const aliases: ['vercel' | 'supabase', string, string][] = [
+    ['vercel', 'vercel.com', '/api/v9/projects'],
+    ['vercel', 'api.zeit.co', '/v9/projects'],
+    ['vercel', 'api-iad1.vercel.com', '/v9/projects'],
+    ['supabase', 'api.supabase.io', '/v1/projects'],
+  ];
+
+  it('goes through the host, under the same rules', async () => {
+    const { env: e, m, vercel, supabase } = await setup();
+    for (const [service, host, path] of aliases) {
+      const shared = service === 'vercel' ? vercel : supabase;
+      for (const token of [shared, 'own']) {
+        expect((await m.request(service, 'GET', path, { host, token })).status, host).toBe(200);
+        expect((await m.request(service, 'DELETE', `${path}/abc`, { host, token })).status, host).toBe(403);
+      }
+    }
+    expect(e.fake.requests.map((r) => r.method)).toEqual(Array(aliases.length * 2).fill('GET'));
+    expect(m.spliced).toEqual([]);
+  });
+
+  it('is not reached by plain HTTP', async () => {
+    const { m } = await setup();
+    for (const host of ['api.vercel.com', 'vercel.com', 'api.supabase.io']) {
+      const status = await new Promise<number>((resolve, reject) => {
+        const out = httpRequest({ host: '127.0.0.1', port: m.egress.httpPort, path: '/v9/projects', headers: { host }, agent: false }, (res) => (res.resume(), resolve(res.statusCode ?? 0)));
+        out.on('error', reject);
+        out.end();
+      });
+      expect(status, host).toBe(403);
+    }
+    expect(m.spliced).toEqual([]);
+  });
+
+  it('puts the token on nothing of vercel.com but its API', async () => {
+    const { env: e, m, vercel } = await setup();
+    expect((await m.request('vercel', 'GET', '/docs', { host: 'vercel.com', token: vercel })).status).toBe(403);
+    expect((await m.request('vercel', 'GET', '/docs', { host: 'vercel.com', token: null })).status).toBe(200);
+    expect(e.fake.requests.map((r) => r.headers.authorization)).toEqual([undefined]);
+  });
+});
+
+describe('no raw copy beside the placeholder', () => {
+  it('writes no env file while one of them holds a connected token', async () => {
+    env = await startConnectionEnv();
+    const e = env;
+    const mirror = mirrorMac(() => e.mac, { repoSlug: () => 'owner/repo' });
+    try {
+      const app = mirror.project('app');
+      const local = mirror.chat(app, { title: 'x', branchName: 'main' }).worktreePath;
+      execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: local });
+      writeFileSync(join(local, '.gitignore'), '.env\n');
+      writeFileSync(join(local, '.env'), 'A=1\n');
+      await mirror.pass();
+      const { workspaceId } = mirror.sent.find((c) => c.cmd === 'env') as { workspaceId: string };
+      // As a Mac that has not filtered it yet would leave it on the host.
+      const hold = (files: Record<string, string>) =>
+        sendMirrorCommand(e.mac, { cmd: 'env', workspaceId, left: [], files: Object.entries(files).map(([path, text]) => ({ path, data: Buffer.from(text).toString('base64'), ignored: true })) });
+      const m = await e.machine({ project: app });
+      await hold({ '.env': `X=${e.tokens.vercel}\n`, '.env.ok': 'B=1\n' });
+      expect((await m.launch('a')).envFiles).toBeUndefined();
+      expect(e.audits('launch-withheld').map((a) => a.data.reason)).toEqual(['an env file holds a connected token']);
+      await hold({ '.env': 'A=2\n' });
+      expect((await m.launch('b')).envFiles?.files.map((f) => f.path)).toEqual(['.env']);
+    } finally {
+      mirror.close();
+    }
+  });
+
+  it('keeps withholding a token that another replaced', async () => {
+    const first = `made-up-vercel-${canary()}`;
+    const items: PushItem[] = [
+      { id: 'connector:vercel', project: '', name: 'VERCEL_TOKEN', kind: 'connector', version: 1, value: first, cloudOnly: false },
+      { id: 'env:/repo/a:OLD_COPY', project: '/repo/a', name: 'OLD_COPY', kind: 'env', version: 1, value: `Bearer ${first}`, cloudOnly: true, cloudOnlyConfirmed: true },
+    ];
+    const { env: e, m, launch } = await setup({ items });
+    expect(launch.env.OLD_COPY).toBeUndefined();
+    // The old one is still good at the vendor.
+    const pushed = await pushSecrets(e.mac, [{ id: 'connector:vercel', project: '', name: 'VERCEL_TOKEN', kind: 'connector', version: 2, value: `made-up-vercel-${canary()}`, cloudOnly: false }]);
+    expect(pushed.stored).toEqual(['connector:vercel']);
+    const next = await m.launch('d');
+    expect(next.env.VERCEL_TOKEN).toBeDefined();
+    expect(next.env.OLD_COPY).toBeUndefined();
+  });
+});
+
 describe('who gets the connections', () => {
-  it('nobody on a host that does not list them', async () => {
+  it('nothing changes on a host that does not list them, even when it cannot be reached', async () => {
     const { env: e, m, launch } = await setup({ lists: [AUTOMATIONS_FEATURE] });
     expect(launch.connections).toBeUndefined();
     expect(launch.env.VERCEL_TOKEN).toBeUndefined();
     expect(launch.env.SUPABASE_ACCESS_TOKEN).toBeUndefined();
-    expect(await fetchConnections(e.workspaces.target, m.machine.token)).toEqual([]);
-    await expect(m.request('vercel', 'GET', '/v2/user', { token: 'x' })).rejects.toThrow();
+    expect(existsSync(m.flag)).toBe(false);
+    for (const gone of [false, true]) {
+      if (gone) await e.stack.host.router.close();
+      m.spliced.length = 0;
+      // Looked up and spliced by the proxy itself (the lookup answers nothing here), never asked of the host.
+      for (const host of ['api.vercel.com', 'vercel.com', 'api.supabase.com']) await expect(m.request('vercel', 'GET', '/v2/user', { host, token: 'own' })).rejects.toThrow();
+      expect(m.spliced).toEqual(['api.vercel.com', 'vercel.com', 'api.supabase.com']);
+    }
     expect(e.fake.requests).toEqual([]);
   });
 
-  it('not an orchestration chat’s machine, whose egress stays as it was', async () => {
-    env = await startConnectionEnv();
-    const m = await env.machine({ kind: 'orchestration' });
-    // Only an image that says it knows the kind gets a launch.
-    m.machine.start();
-    await until(() => env!.stack.host.router.control(m.machine.machineId) !== null, 5000, 'connected');
-    await new Promise((r) => setTimeout(r, 200));
-    const launch = await m.launch();
-    expect(launch.env.VERCEL_TOKEN).toBeUndefined();
-    expect(await fetchConnections(env.workspaces.target, m.machine.token)).toEqual([]);
+  it('once listed, nothing goes around a host that cannot be reached', async () => {
+    const { env: e, m, vercel } = await setup();
+    await e.stack.host.router.close();
+    expect((await m.request('vercel', 'GET', '/v2/user', { token: vercel })).status).toBe(502);
+    expect(m.spliced).toEqual([]);
   });
 
-  it('a workspace is told the two vendor hosts', async () => {
+  it('a workspace with nothing shared keeps its own credential, and still cannot delete', async () => {
+    env = await startConnectionEnv({ items: [{ id: 'env:/repo/a:OTHER', project: '/repo/a', name: 'OTHER', kind: 'env', version: 1, value: 'x', cloudOnly: true, cloudOnlyConfirmed: true }] });
+    const m = await env.machine();
+    expect((await m.launch()).connections).toBeUndefined();
+    expect((await m.request('vercel', 'GET', '/v2/user', { token: 'own' })).status).toBe(200);
+    expect((await m.request('vercel', 'DELETE', '/v9/projects/prj_1', { token: 'own' })).status).toBe(403);
+    expect((await m.request('supabase', 'DELETE', '/v1/projects/abcdefghijklmnopqrst', { token: 'own' })).status).toBe(403);
+    expect(env.fake.requests.map((r) => [r.method, r.headers.authorization])).toEqual([['GET', 'Bearer own']]);
+  });
+
+  it('an orchestration chat’s machine gets no placeholder, and the same rules', async () => {
+    env = await startConnectionEnv();
+    const m = await env.machine({ kind: 'orchestration' });
+    const launch = await m.launch();
+    expect(launch.env.VERCEL_TOKEN).toBeUndefined();
+    expect((await m.request('vercel', 'DELETE', '/v9/projects/prj_1', { token: 'own' })).status).toBe(403);
+    expect(m.spliced).toEqual([]);
+    expect(env.fake.requests).toEqual([]);
+  });
+
+  it('refuses the launch of an image that cannot send the two vendors here', async () => {
     const { env: e, m } = await setup();
-    expect((await fetchConnections(e.workspaces.target, m.machine.token)).sort()).toEqual(['api.supabase.com', 'api.vercel.com']);
-    await expect(fetchConnections(e.workspaces.target, 'not-a-machine-token')).rejects.toThrow();
+    const res = await pinnedRequest(e.workspaces.target, {
+      method: 'POST',
+      path: ROUTES.launchEnv,
+      headers: { authorization: `${MACHINE_AUTH_SCHEME} ${m.machine.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceId: m.workspaceId, chatId: 'old', harness: 'command' }),
+    });
+    expect(res.status).not.toBe(200);
+    expect(res.body.toString('utf8')).toContain(OLD_IMAGE);
+  });
+
+  it('a workspace told the host no longer lists them sends straight out again', async () => {
+    const { m } = await setup();
+    noteConnections(m.flag, false);
+    await expect(m.request('vercel', 'GET', '/v2/user', { token: 'own' })).rejects.toThrow();
+    expect(m.spliced).toEqual(['api.vercel.com']);
   });
 });

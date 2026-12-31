@@ -13,7 +13,7 @@ import type { CloudHost } from './cloud-host.js';
 import type { ControlConnection, LaunchRelease, MachineRecord } from './router.js';
 import { signLease } from './launch-bearers.js';
 import { addGithubPlaceholder } from '../github/credentials.js';
-import { serveConnections } from './connection-inject.js';
+import { connectionsWelcome, serveConnections } from './connection-inject.js';
 import { releasableItems, slotOwnerOf } from './launch-release.js';
 import { signInRejected, withSignIn } from './host-sign-in.js';
 import { codexSignIns } from './codex-sign-in.js';
@@ -262,7 +262,7 @@ export class HostWorkspaces {
           workspaceId: m.workspaceId,
           project: m.project,
           machineId: m.machineId,
-          boot: host.boot, maxAskBytes: MAX_ASK_EVENT_BODY,
+          boot: host.boot, maxAskBytes: MAX_ASK_EVENT_BODY, ...connectionsWelcome(host),
           journaled: Object.entries(heads).map(([wgen, lastSeq]) => ({ wgen, lastSeq })),
         });
         host.sendDevices(conn); // before any operation: a signed answer is checked against it
