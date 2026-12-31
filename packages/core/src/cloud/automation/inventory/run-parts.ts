@@ -19,7 +19,7 @@ import { argumentsHoldKey } from './secret-content.js';
 import { hostsIn } from './source-facts.js';
 import { SUPABASE_REF, type QueryRead } from './source-queries.js';
 import type { SourceFile } from './source-model.js';
-import { linkedVercel, VERCEL_IDS } from './vercel-ids.js';
+import { linkedVercel, VERCEL_IDS, vercelScope } from './vercel-ids.js';
 
 export interface PartsInput {
   task: ScheduledTask;
@@ -119,9 +119,10 @@ export async function runParts(input: PartsInput): Promise<Parts> {
   const env = unique([...followed.facts.env, ...followed.shell.env]).filter((name) => /^[A-Z_][A-Za-z0-9_]*$/.test(name));
   // Every name the host takes as the vendor's API, so none is listed as an ordinary site.
   const calls = (service: 'vercel' | 'supabase') => named.some((h) => connectionServiceOf(h) === service);
+  const scope = vercelScope(task.prompt, past, followed, sources);
   const needs = {
     supabase: env.includes(CLOUD_KEY_FOR.supabase) || queries.sends || used.has('supabase') || calls('supabase') || named.some((h) => h.endsWith('.supabase.co')),
-    vercel: env.includes(CLOUD_KEY_FOR.vercel) || used.has('vercel') || calls('vercel'),
+    vercel: env.includes(CLOUD_KEY_FOR.vercel) || used.has('vercel') || calls('vercel') || scope.cli,
   };
   const connected = deps.connected();
   const commandText = [...past.commands.filter((c) => c.turn < past.runTurns), ...followed.shell.commands].flatMap((c) => c.argv);
@@ -150,17 +151,26 @@ export async function runParts(input: PartsInput): Promise<Parts> {
     const link = linkedVercel([...followed.jobDirs, followed.cwd, ...followed.shell.commands.map((c) => c.cwd), ...(repoPath ? [repoPath] : [])], deps);
     const picked = answers.vercel;
     const spelled = ids.filter((id) => id.startsWith('prj_'));
-    const teamId = picked?.teamId ?? ids.find((id) => id.startsWith('team_')) ?? link.teamId;
+    const spelledTeam = ids.find((id) => id.startsWith('team_'));
+    const teamId = picked?.teamId ?? spelledTeam ?? link.teamId;
     const projects = unique(picked ? picked.projects : spelled.length ? spelled : link.projects).sort();
     const fromLink = !picked && ((!spelled.length && link.projects.length > 0) || (teamId !== null && teamId === link.teamId));
-    if (!teamId || !projects.length) {
+    // What the CLI is told overrides a link, and only the account knows what a team's name and "all" stand for.
+    const confirm = !picked && (scope.all || (scope.slug !== null && !spelledTeam));
+    if (!teamId || !projects.length || confirm) {
       blockers.push('It uses Vercel: choose its team and projects');
       const printed = [...past.printed];
+      const named = scope.slug ? `team “${scope.slug}”` : 'its team';
       asks.push({
         kind: 'vercel',
-        why: 'No team and project id is in its files, commands or a .vercel link',
-        teamId: teamId ?? printed.find((id) => id.startsWith('team_')) ?? null,
+        why: confirm
+          ? `It calls Vercel as ${named}${scope.all ? ', all projects' : ''}: confirm it from your connected account`
+          : 'No team and project id is in its files, commands or a .vercel link: pick them from your connected account',
+        // A link's team may not be the one the CLI is told.
+        teamId: scope.slug ? (spelledTeam ?? null) : (teamId ?? printed.find((id) => id.startsWith('team_')) ?? null),
         projects: unique([...projects, ...printed.filter((id) => id.startsWith('prj_'))]).sort().slice(0, 50),
+        teamSlug: scope.slug,
+        allProjects: scope.all,
       });
     } else limits.vercel = { teamId, projects: projects.slice(0, 50), maxWindowMinutes: interval };
     if (!connected.vercel) blockers.push('Connect Vercel in Settings → Connectors');

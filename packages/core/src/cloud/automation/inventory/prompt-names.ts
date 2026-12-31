@@ -25,6 +25,23 @@ const RUN = /\b(?:run|runs|running|execute|executes|start|starts)\b[^.!?;\n]{0,4
 /** Where one thing said ends and another starts. */
 const BOUNDARY = /[.!?;](?=\s|$)|\n/g;
 
+const SEND = '(?=(?:send|post|message|report)\\w*\\b)';
+/** Where a new thing is asked for in the same sentence, so what was said not to before does not reach it. */
+const THEN_SEND = new RegExp(`\\b(?:and|but|then)\\s+(?:(?:then|just|only|instead|also)\\s+)?${SEND}`, 'gi');
+const COMMA_SEND = new RegExp(`,\\s*(?:(?:then|just|only|instead|also)\\s+)?${SEND}`, 'gi');
+
+/** Whether the sentence that leads to `at` says not to send there. `match`: what was found at `at`. */
+export function saidNotToSend(text: string, at: number, match: string): boolean {
+  const head = before(text, at);
+  // The verb may be the start of what was found.
+  const all = `${head}${head ? ' ' : ''}${match}`;
+  // “Do not, ever, post” is one thing said; “Skip the summary, post” is two.
+  const splits = /\b(?:not|never|don['’]t)\s*,/i.test(head) ? [THEN_SEND] : [THEN_SEND, COMMA_SEND];
+  let from = 0;
+  for (const pattern of splits) for (const m of all.matchAll(pattern)) if (m.index + m[0].length <= head.length + 1) from = Math.max(from, m.index + m[0].length);
+  return NOT.test(head.slice(from));
+}
+
 /** The sentence up to `at`; for a block that starts its own line, the line that introduced it too. */
 function before(text: string, at: number): string {
   let head = text.slice(Math.max(0, at - 300), at);

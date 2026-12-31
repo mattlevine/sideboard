@@ -91,6 +91,8 @@ function rows(file: SourceFile, loop: Loop, frame: Frame): Bound[] | null {
   return numbered ? out.map((row) => ({ tuple: [null, row] })) : out;
 }
 
+const addedTo = (file: SourceFile, loop: Loop): boolean => file.tokens.slice(loop.over.from, loop.over.to).some((t) => t.kind === 'name' && file.isGrown(t.text));
+
 /** The part of a loop's item that `key` names. */
 function partOf(row: Bound, key: number | string | null): Bound {
   if (key === null || !row) return row;
@@ -151,8 +153,11 @@ export function waysIn(files: readonly SourceFile[], never: (file: SourceFile, a
     for (const loop of file.loops.filter((l) => at >= l.body.from && at < l.body.to && file.scopeAt(l.body.from) === scope)) {
       frames = frames.flatMap((frame) => {
         const items = rows(file, loop, frame);
-        if (!items?.length || items.length > WAYS_MAX) return [{ ...frame, bound: new Map([...frame.bound, ...loop.names.map((n) => [n.name, null] as const)]) }];
-        return items.map((row) => ({ ...frame, bound: new Map([...frame.bound, ...loop.names.map((n) => [n.name, partOf(row, n.key)] as const)]) }));
+        const untold = { ...frame, bound: new Map([...frame.bound, ...loop.names.map((n) => [n.name, null] as const)]) };
+        if (!items?.length || items.length > WAYS_MAX) return [untold];
+        const told = items.map((row) => ({ ...frame, bound: new Map([...frame.bound, ...loop.names.map((n) => [n.name, partOf(row, n.key)] as const)]) }));
+        // One added to has items that are not written out.
+        return addedTo(file, loop) ? [...told, untold] : told;
       });
       if (frames.length > WAYS_MAX) return null;
     }

@@ -25,6 +25,8 @@ export interface Candidate {
   needed: boolean;
   /** Why it is here, in words. */
   why: string[];
+  /** Named to be run, or opened or loaded by followed code. */
+  coded?: boolean;
 }
 
 export interface GateRules {
@@ -67,8 +69,11 @@ export const isFileThere = (path: string): boolean => {
   return stat !== null && !stat.isDirectory();
 };
 
-/** Needed files first, so a cap drops what matters least. */
-const weight = (c: Candidate) => (c.needed ? 0 : c.write ? 1 : c.instructions ? 2 : 3);
+/** Only seen in passing: nothing says the job needs it, so it goes only when the check says to keep it. */
+export const passing = (c: Candidate): boolean => !c.needed && !c.coded && !c.instructions;
+
+/** Needed files first and those only seen in passing last, so a cap drops what matters least. */
+const weight = (c: Candidate) => (c.needed ? 0 : passing(c) ? 4 : c.write ? 1 : c.instructions ? 2 : 3);
 
 export function gateFiles(candidates: readonly Candidate[], rules: GateRules): Gated {
   const out: Gated = { files: [], left: [], blockers: [] };

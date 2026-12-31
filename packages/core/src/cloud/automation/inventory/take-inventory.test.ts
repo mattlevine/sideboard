@@ -8,6 +8,9 @@ import { parseRunUses } from '../run-uses-spec.js';
 import { DRY_BEDS, FAKE_KEY, GROWERS, PROJECT_REF, chat, greenhouse, madeUpJob, said, tool, write } from './inventory-fixtures.js';
 import { inventoryChanges, inventoryStale, takeInventoryWith } from './take-inventory.js';
 
+/** The made-up job builds one query while it runs, so this stands until it is accepted. */
+const ACCEPT = 'Some database queries of its job would not be sent in the cloud: accept that to switch it on';
+
 describe('the inventory of a prompt automation', () => {
   it('lists the files the job uses and nothing else from the folders beside it', async () => {
     const f = greenhouse();
@@ -25,7 +28,11 @@ describe('the inventory of a prompt automation', () => {
     expect(all).not.toContain(join(f.shared, 'old-export.csv'));
     expect(all).not.toContain(join(f.job, 'local-settings.txt'));
     expect(parseRunUses(uses, f.home)).toEqual(uses);
-    expect(inventory.blockers).toEqual([]);
+    expect(inventory.blockers).toEqual([ACCEPT]);
+    const accepted = await takeInventoryWith(f.scheduleId, f.deps(), { accepted: inventory.unchecked.map((u) => u.id) });
+    expect(accepted.blockers).toEqual([]);
+    expect(accepted.asks).toEqual([]);
+    expect(accepted.unchecked).toEqual(inventory.unchecked);
   });
 
   it('says what it left out, and why', async () => {
@@ -92,7 +99,7 @@ describe('the inventory of a prompt automation', () => {
   it('cannot be switched on when the check of what it uses fails', async () => {
     const f = greenhouse();
     const { blockers } = await takeInventoryWith(f.scheduleId, f.deps({ agent: async () => Promise.reject(new Error('signed out')) }));
-    expect(blockers).toEqual(['The check of what it uses did not finish. Try again with Claude Code signed in on this Mac.']);
+    expect(blockers).toEqual(['The check of what it uses did not finish. Try again with Claude Code signed in on this Mac.', ACCEPT]);
   });
 
   it('does not list a link or a hard link to something else', async () => {
@@ -112,7 +119,7 @@ describe('the inventory of a prompt automation', () => {
     write(helpers, `TOKEN = '${FAKE_KEY}'\ndef line(x):\n    return str(x)\n`);
     const { uses, blockers } = await takeInventoryWith(f.scheduleId, f.deps());
     expect(uses.source).not.toContain(helpers);
-    expect(blockers).toEqual([`${helpers} holds what looks like a Supabase key, so it is not sent. The job needs it.`]);
+    expect(blockers).toEqual([`${helpers} holds what looks like a Supabase key, so it is not sent. The job needs it.`, ACCEPT]);
   });
 
   it('cannot be switched on before it has run here', async () => {

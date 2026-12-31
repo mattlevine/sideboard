@@ -9,7 +9,7 @@ import type { Thread } from '../../../types/thread.js';
 import type { RunPostTarget } from '../run-uses.js';
 import type { InventoryAsk } from './asks.js';
 import type { PastRuns } from './past-runs.js';
-import { saidNot } from './prompt-names.js';
+import { saidNotToSend } from './prompt-names.js';
 
 const ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const LINKED = /sideboard:\/\/chat\/([\w-]+)/g;
@@ -41,6 +41,8 @@ export function postTarget(input: PostInput): Posted {
   // The job's own chats are not where it posts.
   const own = new Set([task.threadId, task.lastThreadId, ...task.runs.map((r) => r.threadId)]);
   const found = new Map<string, { named: number; sent: number; chat: Thread }>();
+  /** Chats named only where it says not to post. */
+  const refused = new Set<string>();
   const note = (ref: string, how: 'named' | 'sent') => {
     const chat = input.chat(ref);
     if (!chat || own.has(chat.id)) return Boolean(chat);
@@ -49,7 +51,13 @@ export function postTarget(input: PostInput): Posted {
     found.set(chat.id, had);
     return true;
   };
-  const said = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].filter((m) => !saidNot(text, m.index));
+  const said = (text: string, pattern: RegExp) =>
+    [...text.matchAll(pattern)].filter((m) => {
+      if (!saidNotToSend(text, m.index, m[0])) return true;
+      const chat = input.chat(m[1] ?? m[0]);
+      if (chat && !own.has(chat.id)) refused.add(chat.id);
+      return false;
+    });
 
   const missing = new Set<string>();
   for (const text of [task.prompt, code]) {
@@ -66,6 +74,8 @@ export function postTarget(input: PostInput): Posted {
   const first = picked ?? ordered[0]?.chat ?? null;
   for (const { chat } of ordered) if (first && chat.id !== first.id) out.cannot.push(`It also posts to “${chat.title}”, and a run posts to one chat only`);
   if (!first) {
+    // Never silent: the person can still pick it.
+    for (const id of refused) out.cannot.push(`Its prompt names the chat “${input.chat(id)?.title}” where it says not to post, so no chat is set`);
     const posts = said(task.prompt, POSTS).length > 0 || /\bsend_to(_chat|_peer)?\b/.test(code) || past.posts.size > 0 || [...past.runTools].some((t) => /(^|__)(send_to_chat|send_to_peer)$/.test(t));
     if (posts && !task.threadId) {
       out.blockers.push('It posts to a chat, and which one could not be told');

@@ -18,7 +18,10 @@ const PYTHON = new Set(['subprocess.run', 'subprocess.Popen', 'subprocess.check_
 /** JavaScript calls that take a program and its arguments apart. */
 const SPLIT = new Set(['spawn', 'spawnSync', 'execFile', 'execFileSync']);
 
-const quoted = (word: string | null): string => (word === null ? '"$UNKNOWN"' : /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`);
+/** A word that cannot be told, as a shell reads one: a substitution, which names no variable. */
+export const UNTOLD = '"$(…)"';
+
+const quoted = (word: string | null): string => (word === null ? UNTOLD : /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`);
 
 /** `sp.run` and `run` as what they are imported from. */
 function pythonNames(file: SourceFile): (callee: string) => string {
@@ -91,7 +94,7 @@ export function spawnLines(file: SourceFile): (call: Call) => SpawnCall | null {
         const program = method === 'fork' ? 'node' : word(file, first, frame);
         if (program === null) return null;
         const script = method === 'fork' ? [quoted(word(file, first, frame))] : [];
-        const list = rest && file.tokens[rest.from]!.text !== '{' ? (words(file, rest, frame) ?? ['"$UNKNOWN"']) : [];
+        const list = rest && file.tokens[rest.from]!.text !== '{' ? (words(file, rest, frame) ?? [UNTOLD]) : [];
         return [quoted(program), ...script, ...list].join(' ');
       },
     };

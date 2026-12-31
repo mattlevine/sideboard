@@ -16,14 +16,15 @@ import { parseRunUses } from '../run-uses-spec.js';
 import type { RunInventory, RunUses, TakeInventory } from '../run-uses.js';
 import type { PromptProject } from '../prompt-types.js';
 import type { InventoryAnswers, InventoryAsk } from './asks.js';
-import { gateFiles, isFileThere, type Candidate, type Gated, type GateRules, type ListedFile } from './file-gate.js';
+import { gateFiles, isFileThere, passing, type Candidate, type Gated, type GateRules, type ListedFile } from './file-gate.js';
 import { followFiles, under, type Followed, type Found } from './follow-files.js';
 import { agentHome, macInventoryDeps, type InventoryDeps } from './inventory-deps.js';
 import { readPastRuns, type PastRuns } from './past-runs.js';
 import { runParts, type Parts } from './run-parts.js';
 import { secretContentProblem, withoutKeys } from './secret-content.js';
-import { readQueries, type QueryRead } from './source-queries.js';
-import { linkedVercel, VERCEL_IDS } from './vercel-ids.js';
+import { readsLogSource } from './source-logs.js';
+import { readQueries, unchecked, type QueryRead, type Unchecked } from './source-queries.js';
+import { linkedVercel, VERCEL_IDS, vercelScope } from './vercel-ids.js';
 
 export interface InventorySeen {
   /** Path → what was there, for every file looked at. */
@@ -38,6 +39,8 @@ export interface InventorySeen {
 export interface TakenInventory extends RunInventory {
   /** What only the person can say; taken again with the answers. */
   asks: InventoryAsk[];
+  /** Queries the run cannot send: shown apart from `notCovered`'s notes, and switched on only once accepted. */
+  unchecked: Unchecked[];
   /** Listed instruction and memory files from outside the job's folder: shown apart, and `without` removes them. */
   outsideInstructions: string[];
   seen: InventorySeen;
@@ -55,7 +58,7 @@ interface Collected {
   seen: InventorySeen;
   /** The job's own: its folder, and the project's checkout. */
   own: (path: string) => boolean;
-  /** Query by the name `seen.reach` gives it: the text itself is not kept there. */
+  /** Query, or what one that cannot be sent is, by the name `seen.reach` gives it: the text itself is not kept there. */
   queryTexts: Map<string, string>;
 }
 
@@ -142,6 +145,9 @@ async function collect(scheduleId: string, deps: InventoryDeps, answers: Invento
   const queries = readQueries(followed.sources, followed.runs);
   const queryTexts = new Map([...queries.queries, ...queries.needCalls].map((q) => [`query:${q.project}:${sha256B64url(utf8(q.text))}`, q.text]));
   const link = linkedVercel([...followed.jobDirs, followed.cwd, ...(repoPath ? [repoPath] : [])], deps);
+  const lost = new Map(queries.unchecked.map((u) => [`unchecked:${u.id}`, u.what]));
+  for (const [key, what] of lost) queryTexts.set(key, what);
+  const scope = vercelScope(task.prompt, past, followed, followed.sources);
   const reach = [
     ...coded,
     ...[...candidates.values()].filter((c) => c.instructions).map((c) => `file:${c.path}`),
@@ -152,6 +158,8 @@ async function collect(scheduleId: string, deps: InventoryDeps, answers: Invento
     ...[...followed.facts.env, ...followed.shell.env].map((e) => `key:${e}`),
     ...followed.facts.programs.map((p) => `program:${p}`),
     ...queryTexts.keys(),
+    ...(scope.slug ? [`vercel:team ${scope.slug}`] : []),
+    ...(scope.all ? ['vercel:all projects'] : []),
     ...queries.projects.map((p) => `supabase:${p}`),
   ];
   // A file the job writes changes with every run: that is not a change to what it uses.
@@ -168,9 +176,6 @@ function importsOf(path: string, deps: InventoryDeps): string[] {
     .map((m) => (m[1]!.startsWith('~/') ? posix.join(deps.home, m[1]!.slice(2)) : posix.resolve(posix.dirname(path), m[1]!)))
     .filter((p) => under(deps.home, p) && isFileThere(p));
 }
-
-/** Only seen in passing: nothing says the job needs it, so it goes only when the check says to keep it. */
-const passing = (c: Found): boolean => !c.needed && !c.coded && !c.instructions;
 
 interface Proposed {
   candidates: Candidate[];
@@ -232,15 +237,19 @@ export async function takeInventoryWith(scheduleId: string, deps: InventoryDeps,
   if (gated.files.length) {
     try {
       proposal = await proposed(c, gated, deps);
-      gated = gateFiles(proposal.candidates, c.rules);
     } catch {
       failed = 'The check of what it uses did not finish. Try again with Claude Code signed in on this Mac.';
     }
   }
-  // Without a word to keep it, a file only seen in passing is left out.
-  const left = gated.files.filter((f) => passing(f as ListedFile & Found) && !proposal?.kept.has(f.path));
-  gated.files = gated.files.filter((f) => !left.includes(f));
-  const leftOut = left.map((f) => `Left out: ${f.path} (${proposal?.dropped.get(f.path) || 'the check did not keep it'})`);
+  // Without a word to keep it, a file only seen in passing is left out, and takes none of what a run may carry.
+  const candidates = proposal?.candidates ?? [...c.candidates.values()];
+  const dropped = candidates.filter((f) => passing(f) && !proposal?.kept.has(f.path));
+  gated = gateFiles(candidates.filter((f) => !dropped.includes(f)), c.rules);
+  const leftOut = dropped.flatMap((f) => {
+    // One the gate would refuse anyway says why it does.
+    const alone = gateFiles([f], c.rules);
+    return alone.files.length ? [`Left out: ${f.path} (${proposal?.dropped.get(f.path) || 'the check did not keep it'})`] : alone.left;
+  });
 
   // Connections and queries come from the code that goes: listed here, or in the checkout.
   const going = new Set(gated.files.filter((f) => f.role !== 'state').map((f) => f.path));
@@ -253,13 +262,13 @@ export async function takeInventoryWith(scheduleId: string, deps: InventoryDeps,
 
   const projects = new Set(parts.limits?.supabase?.projects ?? []);
   const listedQueries = queries.queries.filter((q) => projects.has(q.project));
-  const notCovered = [...queries.notCovered];
-  if (read.queries.some(keyed)) notCovered.push('A query holding what looks like a key is left out');
-  if (ownQueries(c.past)) notCovered.push('Past runs wrote database queries of their own: the cloud refuses any query that is not listed');
-  if (/```sql/i.test(c.task.prompt)) notCovered.push('The prompt holds SQL, and only queries in code are listed');
-  if ([...c.followed.shell.commands, ...c.past.commands].some((x) => x.argv.some((w) => w.includes('/database/query')))) notCovered.push('A shell command sends a query itself: only queries in code are listed');
+  const lost = [...queries.unchecked, ...unlisted(c, read.queries.some(keyed))];
+  const notCovered = [...queries.notCovered, ...lost.slice(queries.unchecked.length).map((u) => u.what)];
   const asks = [...parts.asks];
   if (queries.needCalls.length) asks.push({ kind: 'functions', why: 'These queries call functions of your project, which may change data', queries: queries.needCalls });
+  const accepted = new Set(answers.accepted ?? []);
+  const unaccepted = lost.filter((u) => !accepted.has(u.id));
+  if (unaccepted.length) asks.push({ kind: 'unchecked', why: 'The cloud run would go without what these queries check', queries: unaccepted });
 
   const files = [...byRole(gated.files, 'source'), ...byRole(gated.files, 'instructions'), ...byRole(gated.files, 'state')];
   // A folder that is also a file, or holds none of them, is no folder to start in.
@@ -279,6 +288,7 @@ export async function takeInventoryWith(scheduleId: string, deps: InventoryDeps,
     postsTo: parts.postsTo,
   };
   const blockers = [...c.blockers, ...c.followed.blockers, ...gated.blockers, ...parts.blockers, ...(failed ? [failed] : [])];
+  if (unaccepted.length) blockers.push('Some database queries of its job would not be sent in the cloud: accept that to switch it on');
   if (!parseRunUses(uses, deps.home)) blockers.push('What it uses cannot be sent as it is');
 
   const reasons = [
@@ -297,9 +307,21 @@ export async function takeInventoryWith(scheduleId: string, deps: InventoryDeps,
     notCovered: [...new Set(notCovered)],
     blockers: [...new Set(blockers)],
     asks,
+    unchecked: lost,
     outsideInstructions: uses.instructions.filter((p) => !c.own(p)),
     seen: { ...c.seen, stamps: { ...c.seen.stamps, ...Object.fromEntries(stamped.map((p) => [p, namedFileStamp(p)])) } },
   };
+}
+
+/** Queries the job sends another way than through code that can be listed. */
+function unlisted(c: Collected, keyed: boolean): Unchecked[] {
+  const out: string[] = [];
+  if (keyed) out.push('A query holding what looks like a key is left out');
+  if (ownQueries(c.past)) out.push('Past runs wrote database queries of their own: the cloud refuses any query that is not listed');
+  const blocks = [...c.task.prompt.matchAll(/```sql([\s\S]*?)(```|$)/gi)];
+  if (blocks.some((m) => !readsLogSource(m[1]!))) out.push('The prompt holds SQL, and only queries in code are listed');
+  if ([...c.followed.shell.commands, ...c.past.commands].some((x) => x.argv.some((w) => w.includes('/database/query')))) out.push('A shell command sends a query itself: only queries in code are listed');
+  return out.map((what) => unchecked(what));
 }
 
 /** Whether a past run asked a database something in words of its own. */
@@ -331,5 +353,6 @@ function inWords(item: string, queries: ReadonlyMap<string, string>): string {
   const at = item.indexOf(':');
   const [kind, rest] = [item.slice(0, at), item.slice(at + 1)];
   const words: Record<string, string> = { file: 'Uses a new file', write: 'Writes a new file', site: 'Reaches a new site', key: 'Reads a new key', program: 'Runs a new program', supabase: 'Calls a new Supabase project', vercel: 'Calls a new Vercel team or project' };
+  if (kind === 'unchecked') return `A query the cloud run would go without: ${withoutKeys(queries.get(item) ?? '')}`;
   return kind === 'query' ? `Sends a new query: ${withoutKeys(queries.get(item) ?? '')}` : `${words[kind] ?? 'New'}: ${rest}`;
 }

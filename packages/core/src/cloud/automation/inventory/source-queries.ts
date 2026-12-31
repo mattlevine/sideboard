@@ -4,17 +4,18 @@
  * cannot be told is reported, never guessed. Only reads are listed.
  */
 import { posix } from 'node:path';
+import { sha256B64url, utf8 } from '../../encoding.js';
 import { RUN_QUERIES_CHARS, RUN_QUERIES_MAX, type RunQuery } from '../run-uses.js';
 import { checkQuery, offerable, queryProblem } from './read-only-sql.js';
 import { onlyDirect } from './source-facts.js';
-import { PLAIN, type Frame } from './source-frames.js';
+import { PLAIN, type Bound, type Frame } from './source-frames.js';
 import { waysIn } from './source-helpers.js';
 import { linkSources } from './source-link.js';
-import type { SourceFile, Span } from './source-model.js';
+import { DATABASE_ENDPOINT as ENDPOINT, endpointAt, readsLogSource, spellsDatabase, spellsLogs } from './source-logs.js';
+import { asSent, type SourceFile, type Span } from './source-model.js';
 
 export const SUPABASE_REF = /^[a-z0-9]{20}$/;
 const PROJECT_URL = /projects\/([a-z0-9]{20})(?=\/|$)/g;
-const ENDPOINT = '/database/query';
 
 const SQL = [
   /^select\b[\s\S]*(\bfrom\b|\(|\bas\b)/i,
@@ -31,11 +32,23 @@ const uncommented = (sql: string) => sql.replace(/^(\s+|--[^\n]*(\n|$)|\/\*[\s\S
 
 export const looksLikeSql = (text: string): boolean => SQL.some((p) => p.test(uncommented(text)));
 
+/** A query the run cannot send, which the person is to accept. */
+export interface Unchecked {
+  /** The same while the statement that sends it is, wherever it moves in its file. */
+  id: string;
+  what: string;
+}
+
+/** `about`: what it is read from, when the sentence alone does not say which. */
+export const unchecked = (what: string, about = what): Unchecked => ({ id: sha256B64url(utf8(about)), what });
+
 export interface QueryRead {
   queries: RunQuery[];
   /** Supabase projects the sources name. */
   projects: string[];
   notCovered: string[];
+  /** Those of `notCovered` that lose a check in the cloud. */
+  unchecked: Unchecked[];
   /** Files that send a query this could read, or try to. */
   sends: boolean;
   /** Left out only for the functions they call, which the person may allow. */
@@ -61,14 +74,18 @@ interface Found {
 
 const where = (file: SourceFile, line: number) => `${posix.basename(file.path)} line ${line}`;
 
+/** As written out; else in an address the reference is put into. */
 export function projectsNamed(files: readonly SourceFile[]): string[] {
   const out = new Set<string>();
+  const see = (text: string) => {
+    for (const m of text.matchAll(PROJECT_URL)) out.add(m[1]!);
+  };
+  for (const file of files) for (const token of file.tokens) for (const piece of token.pieces ?? []) if ('text' in piece) see(piece.text);
+  if (out.size) return [...out];
   for (const file of files) {
-    for (const token of file.tokens) {
-      for (const piece of token.pieces ?? []) {
-        if ('text' in piece) for (const m of piece.text.matchAll(PROJECT_URL)) out.add(m[1]!);
-      }
-    }
+    file.tokens.forEach((token, i) => {
+      if (token.pieces?.some((p) => 'text' in p && p.text.includes('/projects/'))) see(file.expression(i)?.value ?? '');
+    });
   }
   return [...out];
 }
@@ -103,19 +120,30 @@ function sinkProject(file: SourceFile, at: number, frame: Frame): { project: str
   return { project: null, unknown: false };
 }
 
-const mentions = (file: SourceFile) => file.tokens.some((t) => t.pieces?.some((p) => 'text' in p && p.text.includes(ENDPOINT)));
+interface Sink {
+  /** Null when the query is added to where it lies, so no one text is what is sent. */
+  span: Span | null;
+  at: number;
+  line: number;
+}
 
-/** Where a request body puts its `query`. */
-function sinks(file: SourceFile): Array<{ span: Span; at: number; line: number }> {
+const ADDS = new Set(['+=', '||=', '??=']);
+
+/** Where a request body puts its query, under one of `keys`. */
+function sinks(file: SourceFile, keys: readonly string[] = ['query']): Sink[] {
   const t = file.tokens;
-  if (!mentions(file)) return [];
-  const out: Array<{ span: Span; at: number; line: number }> = [];
+  const out: Sink[] = [];
   const value = (from: number, at: number) => out.push({ span: { from, to: file.endOf(from) }, at, line: t[at]!.line });
+  const added = (at: number) => out.push({ span: null, at, line: t[at]!.line });
   for (let i = 0; i < t.length; i += 1) {
-    if (t[i]!.text !== 'query' || (t[i]!.kind !== 'name' && t[i]!.kind !== 'str')) continue;
+    if (!keys.includes(t[i]!.text) || (t[i]!.kind !== 'name' && t[i]!.kind !== 'str')) continue;
     const [prev, next] = [t[i - 1]?.text, t[i + 1]?.text];
+    // `body.query = …` after the body is made.
+    const property = prev === '.' && t[i]!.kind === 'name' && !['this', 'self'].includes(t[i - 2]?.text ?? '');
     if (next === ':' && (t[i]!.kind === 'str' || file.lang === 'js')) value(i + 2, i);
     else if (next === ']' && t[i + 2]?.text === '=') value(i + 3, i);
+    else if ((next === ']' && ADDS.has(t[i + 2]?.text ?? '')) || (property && ADDS.has(next ?? ''))) added(i);
+    else if (property && next === '=') value(i + 2, i);
     else if (file.lang === 'py' && next === '=' && t[i]!.kind === 'name' && t[i]!.depth > 0 && (prev === '(' || prev === ',')) value(i + 2, i);
     else if (file.lang === 'js' && t[i]!.kind === 'name' && (prev === '{' || prev === ',') && (next === ',' || next === '}')) value(i, i);
   }
@@ -131,7 +159,7 @@ function partOfMore(file: SourceFile, i: number, next: number | undefined): bool
   if (before !== '=' || t[i - 2]?.kind !== 'name') return false;
   // Held by a name that is added to, filled in or put inside another text somewhere.
   const name = t[i - 2]!.text;
-  if (file.valuesOf(name, i) === null) return true;
+  if (file.valuesOf(name, i) === null || file.isChanged(name, i)) return true;
   return t.some((token, j) => {
     if (token.pieces && token.pieces.length > 1) return token.pieces.some((p) => 'name' in p && p.name === name);
     if (token.kind !== 'name' || token.text !== name || j === i - 2) return false;
@@ -176,56 +204,113 @@ function neverUsed(files: readonly SourceFile[], name: string): boolean {
   return true;
 }
 
+/** The strings a way hands to the names in `span`: sent only as something else when the way is untold. */
+function handed(file: SourceFile, span: Span, frame: Frame, out: Set<object>, depth = 0): void {
+  if (depth > 6) return;
+  for (let i = span.from; i < span.to; i += 1) {
+    const token = file.tokens[i]!;
+    if (token.kind === 'str') out.add(token);
+    if (token.kind !== 'name') continue;
+    const bound: Bound | undefined = frame.bound.get(token.text);
+    if (bound && 'span' in bound) handed(bound.file, bound.span, bound.frame, out, depth + 1);
+    else if (file.isGrown(token.text) || file.isChanged(token.text, i)) {
+      // A list that is added to: what is written in it may not be what goes.
+      const values = file.valuesOf(token.text, i);
+      if (Array.isArray(values)) for (const value of values) handed(file, value, PLAIN, out, depth + 1);
+    }
+  }
+}
+
+/** The whole statement on `line`, to know it again when it moves. */
+function statement(file: SourceFile, line: number): string {
+  const from = file.tokens.findIndex((t) => t.line === line && t.kind !== 'nl');
+  if (from < 0) return '';
+  const words = file.tokens.slice(from, file.endOf(from, [';']));
+  return words.map((t) => (t.pieces ? t.pieces.map((p) => ('text' in p ? p.text : `{${p.name ?? p.expr ?? ''}}`)).join('') : t.text)).join(' ');
+}
+
 /**
  * `runs`: the files the job starts itself. A query sent only from another
  * file's own command line is not the job's.
  */
 export function readQueries(files: readonly SourceFile[], runs: ReadonlySet<string>, allowed: QueryAllowed = {}): QueryRead {
   const found: Found[] = [];
-  const unread = new Set<string>();
+  /** Said, and lost to the run. */
+  const lost = new Map<string, Unchecked>();
+  /** Said only: nothing the job does is lost. */
+  const noted = new Set<string>();
+  const lose = (what: string, file?: SourceFile, line?: number) => {
+    const about = file && line !== undefined ? `${posix.basename(file.path)}\n${statement(file, line)}` : what;
+    lost.set(what, unchecked(what, about));
+  };
   /** Calls that send, each read at its own: a build that no call sends is reported only without one. */
   let posted = 0;
   /** Calls already reported, so the sweep below does not say it again. */
   const reported = new Set<string>();
-  const cannotRead = (at: string) => {
+  const cannotRead = (file: SourceFile, line: number) => {
+    const at = where(file, line);
     reported.add(at);
-    unread.add(`${at} sends a query that is built while it runs`);
+    lose(`${at} sends a query that is built while it runs`, file, line);
   };
   let sends = false;
   linkSources(files);
   const never = onlyDirect(runs);
   const ways = waysIn(files, never);
+  const logs = files.some(spellsLogs);
+  /** Texts sent to the logs, and strings handed to a send that makes them something else. */
+  const logTexts = new Set<string>();
+  const altered = new Set<object>();
 
   for (const file of files) {
-    const posts = sinks(file);
-    if (!posts.length && mentions(file)) {
-      sends = true;
-      unread.add(`${posix.basename(file.path)} sends queries in a way that is not read`);
+    const all = spellsDatabase(file) ? sinks(file) : [];
+    if (logs) {
+      for (const sink of sinks(file, ['query', 'sql'])) {
+        if (!sink.span || endpointAt(file, sink.at) !== 'logs') continue;
+        for (const frame of ways(file, sink.at)?.frames ?? []) {
+          const text = file.text(sink.span, frame);
+          if (text !== null) logTexts.add(text.trim());
+          handed(file, sink.span, frame, altered);
+        }
+      }
     }
-    for (const sink of posts) {
+    if (!all.length && spellsDatabase(file)) {
+      sends = true;
+      lose(`${posix.basename(file.path)} sends queries in a way that is not read`);
+    }
+    for (const sink of all) {
+      const endpoint = logs ? endpointAt(file, sink.at) : 'database';
+      if (endpoint === 'logs') continue;
       sends = true;
       posted += 1;
       if (never(file, sink.at)) continue;
-      const reached = ways(file, sink.at);
-      if (!reached) {
-        cannotRead(where(file, sink.line));
+      const reached = sink.span && ways(file, sink.at);
+      if (!sink.span || !reached) {
+        cannotRead(file, sink.line);
         continue;
       }
+      const span = sink.span;
       // A helper nothing calls only hands on what it would be given.
       const fn = file.functionAt(sink.at);
-      const handsOn = sink.span.to === sink.span.from + 1 && Boolean(fn?.params.includes(file.tokens[sink.span.from]!.text));
+      const handsOn = span.to === span.from + 1 && Boolean(fn?.params.includes(file.tokens[span.from]!.text));
       for (const frame of reached.frames) {
-        const text = file.text(sink.span, frame);
-        const at = frame.site ? `${posix.basename(frame.site.file)} line ${frame.site.line}` : where(file, sink.line);
-        if (text !== null) found.push({ ...sinkProject(file, sink.at, frame), text, at });
-        else if (!reached.dead || !handsOn) cannotRead(at);
+        const text = asSent(() => file.text(span, frame));
+        const site = frame.site && files.find((f) => f.path === frame.site!.file);
+        const [at, line] = site ? [site, frame.site!.line] : [file, sink.line];
+        if (text !== null) {
+          if (endpoint === 'either' && readsLogSource(text) && logs) logTexts.add(text.trim());
+          else found.push({ ...sinkProject(file, sink.at, frame), text, at: where(at, line) });
+        } else if (!reached.dead || !handsOn) {
+          cannotRead(at, line);
+          handed(file, span, frame, altered);
+        }
       }
     }
   }
 
   // Queries kept in constants and lists, which no single call spells out.
-  const texts = new Set(found.map((f) => f.text.trim()));
-  for (const file of files) {
+  const texts = new Set([...found.map((f) => f.text.trim()), ...logTexts]);
+  // A job that reads only logs has no database query to find.
+  for (const file of logs && !files.some(spellsDatabase) ? [] : files) {
     const main = file.lang === 'py' && !runs.has(file.path) ? (i: number) => file.inMain(i) : null;
     const t = file.tokens;
     for (let i = 0; i < t.length; ) {
@@ -236,18 +321,19 @@ export function readQueries(files: readonly SourceFile[], runs: ReadonlySet<stri
       }
       // A string that is a whole statement is documentation.
       const alone = (i === 0 || t[i - 1]!.kind === 'nl') && t[i + 1]?.kind === 'nl';
-      const read = alone || main?.(i) ? null : file.expression(i, t.length, PLAIN);
+      const read = alone || main?.(i) ? null : asSent(() => file.expression(i, t.length, PLAIN));
       const written = token.pieces!.map((p) => ('text' in p ? p.text : ' ')).join('');
+      const skip = altered.has(token) || (logs && readsLogSource(read?.value ?? written));
       // A part of a longer text is no query: listed, it could read more than the code ever asks for.
       const part = partOfMore(file, i, read?.next);
       // A text with places to fill is not one that is sent as it is.
-      if (read && !part && !/\{\w*\}|%s(?![A-Za-z0-9_])|%\(\w+\)s/.test(read.value) && looksLikeSql(read.value)) {
+      if (!skip && read && !part && !/\{\w*\}|%s(?![A-Za-z0-9_])|%\(\w+\)s/.test(read.value) && looksLikeSql(read.value)) {
         const name = keptAs(file, i);
-        if (name && !texts.has(read.value.trim()) && neverUsed(files, name)) unread.add(`${where(file, token.line)} holds a query no code uses, so it is left out`);
+        if (name && !texts.has(read.value.trim()) && neverUsed(files, name)) noted.add(`${where(file, token.line)} holds a query no code uses, so it is left out`);
         else if (!texts.has(read.value.trim())) found.push({ project: null, text: read.value, at: where(file, token.line) });
         texts.add(read.value.trim());
-      } else if (!posted && (!read || part) && !alone && !main?.(i) && looksLikeSql(written) && !reported.has(where(file, token.line))) {
-        unread.add(`${where(file, token.line)} builds a query while it runs`);
+      } else if (!skip && !posted && (!read || part) && !alone && !main?.(i) && looksLikeSql(written) && !reported.has(where(file, token.line))) {
+        lose(`${where(file, token.line)} builds a query while it runs`, file, token.line);
       }
       i = read ? Math.max(read.next, i + 1) : i + 1;
     }
@@ -271,18 +357,20 @@ export function readQueries(files: readonly SourceFile[], runs: ReadonlySet<stri
     if (problem) {
       const check = checkQuery(f.text);
       if (!check.problem && check.calls.every(offerable) && !needCalls.some((n) => n.text === f.text)) needCalls.push({ project, text: f.text, calls: check.calls });
-      unread.add(`The query at ${f.at} is left out: ${problem}`);
+      const what = `The query at ${f.at} is left out: ${problem}`;
+      lost.set(what, unchecked(what, f.text));
     } else if (!project) {
       needProject = true;
-      unread.add(`Which project the query at ${f.at} is sent to could not be told`);
+      const what = `Which project the query at ${f.at} is sent to could not be told`;
+      lost.set(what, unchecked(what, `project\n${f.text}`));
     }
     else if (!seen.has(`${project}\n${f.text}`)) {
       seen.add(`${project}\n${f.text}`);
       chars += f.text.length;
-      if (queries.length >= RUN_QUERIES_MAX || chars > RUN_QUERIES_CHARS) unread.add(`There are more queries than a run may list: the one at ${f.at} is left out`);
+      if (queries.length >= RUN_QUERIES_MAX || chars > RUN_QUERIES_CHARS) lose(`There are more queries than a run may list: the one at ${f.at} is left out`);
       else queries.push({ project, text: f.text });
     }
   }
   const all = usedTold && told && !projects.includes(told) ? [...projects, told] : projects;
-  return { queries, projects: all, notCovered: [...unread], sends: sends || found.length > 0, needCalls, needProject };
+  return { queries, projects: all, notCovered: [...lost.keys(), ...noted], unchecked: [...lost.values()], sends: sends || found.length > 0, needCalls, needProject };
 }

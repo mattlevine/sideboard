@@ -9,6 +9,7 @@ import { braceFormat, percentFormat } from './source-format.js';
 import { PLAIN, type Bound, type Frame } from './source-frames.js';
 import { memberOf, type SourceLanguage, type StringPiece } from './source-lex.js';
 import { isName, OPEN, punct, SourceShape, type Call, type Loop, type SourceFunction, type Span } from './source-shape.js';
+import { findGiven, type Given } from './source-values.js';
 
 export type { Argument, Call, Loop, SourceFunction, Span } from './source-shape.js';
 
@@ -19,12 +20,28 @@ export interface Where {
   cwd: string;
 }
 
-const DECLARE = new Set(['const', 'let', 'var', 'export']);
 /** How far one value is followed into others, and how long it may grow. */
 const DEPTH_MAX = 60;
 const TEXT_MAX = 100_000;
 /** Shared by every file, so values that pass between files end too. */
 let depth = 0;
+/** Whether a value written again since it was given counts as untold. */
+let strict = false;
+
+/**
+ * Reads text as the code would send it: what a parameter, a loop item or a name
+ * was given does not hold once it is written again. Following files takes the
+ * first value instead, so a file is not lost to a tidied path.
+ */
+export function asSent<T>(read: () => T): T {
+  const before = strict;
+  strict = true;
+  try {
+    return read();
+  } finally {
+    strict = before;
+  }
+}
 
 /** What an imported name stands for: one name of a module, or (`member` null) the module. */
 export interface Link {
@@ -45,8 +62,7 @@ export class SourceFile extends SourceShape {
   readonly functions: SourceFunction[];
   readonly calls: Call[];
   readonly loops: Loop[];
-  /** `scope:name` → where each value given to it is written; null when one is not a plain assignment. */
-  private readonly values = new Map<string, Span[] | null>();
+  private readonly given: Given;
   private readonly links = new Map<string, Link>();
   private readonly resolving = new Set<string>();
   private readonly resolved = new Map<string, string | null>();
@@ -64,7 +80,7 @@ export class SourceFile extends SourceShape {
     // Outer ones first, so the innermost is written last.
     for (const [n, fn] of [...this.functions.entries()].sort((a, b) => a[1].from - b[1].from)) this.scopes.fill(n, fn.from, fn.to);
     this.loops = this.findLoops();
-    this.findValues();
+    this.given = findGiven(this, (i) => this.scopeOf(i), this.loops);
     this.calls = this.findCalls();
   }
 
@@ -82,50 +98,38 @@ export class SourceFile extends SourceShape {
   scopeAt(i: number): number {
     return this.scopeOf(i);
   }
-  private findValues(): void {
-    const t = this.tokens;
-    const note = (scope: number, name: string, span: Span | null) => {
-      const key = `${scope}:${name}`;
-      const seen = this.values.get(key);
-      if (seen === null) return;
-      this.values.set(key, span ? [...(seen ?? []), span] : null);
-    };
-    /** Changed from inside a function: the value at the top of the file no longer holds. */
-    const spoil: string[] = [];
-    for (let i = 0; i < t.length; i += 1) {
-      if (!isName(t[i])) continue;
-      const name = t[i]!.text;
-      const [prev, next] = [t[i - 1], t[i + 1]];
-      const scope = this.scopeOf(i);
-      const declared = prev?.kind === 'name' && DECLARE.has(prev.text);
-      const starts = !prev || prev.kind === 'nl' || punct(prev, ';') || punct(prev, '{') || declared;
-      if (isName(prev, 'global') || isName(prev, 'nonlocal')) spoil.push(name);
-      else if (isName(prev, 'for') || isName(prev, 'as') || (isName(prev) && isName(next, 'of'))) note(scope, name, null);
-      else if (next?.kind === 'punct' && ['+=', '-=', '*=', '/=', '||', '??'].includes(next.text) && (next.text.endsWith('=') || punct(t[i + 2], '='))) {
-        note(scope, name, null);
-        spoil.push(name);
-      } else if (punct(next, '=') && t[i]!.depth === 0 && !punct(prev, '.')) {
-        // After anything else (`if x: name = …`, `a, name = …`) it may or may not be given.
-        note(scope, name, starts ? { from: i + 2, to: this.endOf(i + 2) } : null);
-        if (this.lang === 'js' && !declared && scope >= 0) spoil.push(name);
-      } else if (starts && punct(next, ',') && this.lang === 'py') note(scope, name, null);
-    }
-    for (const loop of this.loops) for (const { name } of loop.names) note(this.scopeOf(loop.body.from), name, null);
-    for (const name of spoil) if (this.values.has(`-1:${name}`)) this.values.set(`-1:${name}`, null);
-  }
-
   /** The written values of `name` seen from token `at`, or `'param'`, or null when it cannot be told. */
   valuesOf(name: string, at: number): Span[] | 'param' | null {
     const fn = this.functionAt(at);
-    const own = fn ? this.values.get(`${this.functions.indexOf(fn)}:${name}`) : undefined;
+    const own = fn ? this.given.values.get(`${this.functions.indexOf(fn)}:${name}`) : undefined;
     if (own !== undefined) return own;
     if (fn?.params.includes(name)) return 'param';
-    return this.values.get(`-1:${name}`) ?? null;
+    return this.given.values.get(`-1:${name}`) ?? null;
+  }
+
+  /** Whether the name is written from what it held, seen from token `at`. */
+  isChanged(name: string, at: number): boolean {
+    const fn = this.functionAt(at);
+    const own = `${fn ? this.functions.indexOf(fn) : -1}:${name}`;
+    if (this.given.changed.has(own)) return true;
+    return !(fn?.params.includes(name) || this.given.values.has(own)) && this.given.changed.has(`-1:${name}`);
+  }
+
+  /** Whether the list or dict under `name` is added to somewhere. */
+  isGrown(name: string): boolean {
+    return this.given.grown.has(name);
+  }
+
+  /** A parameter's or loop item's text, when the code that has it has not written it again. */
+  private kept(scope: number, name: string, value: string): string | null {
+    const key = `${scope}:${name}`;
+    if (this.given.written.has(key) || this.given.everywhere.has(name)) return null;
+    return (this.given.trimmed.get(key) ?? []).every((trim) => trim(value) === value) ? value : null;
   }
 
   private defines(name: string, at: number): boolean {
     const fn = this.functionAt(at);
-    return Boolean(fn && (fn.params.includes(name) || this.values.has(`${this.functions.indexOf(fn)}:${name}`))) || this.values.has(`-1:${name}`);
+    return Boolean(fn && (fn.params.includes(name) || this.given.values.has(`${this.functions.indexOf(fn)}:${name}`))) || this.given.values.has(`-1:${name}`);
   }
 
   private binds(frame: Frame, name: string, at: number): boolean {
@@ -134,11 +138,12 @@ export class SourceFile extends SourceShape {
 
   /** The one literal list or dict `name` was given, here or in the file it is imported from. */
   containerOf(name: string, at: number, frame: Frame = PLAIN): Container | null {
-    if (depth >= DEPTH_MAX) return null;
+    if (depth >= DEPTH_MAX || (strict && this.isGrown(name))) return null;
     depth += 1;
     try {
       if (this.binds(frame, name, at)) {
         const bound = frame.bound.get(name);
+        if (strict && this.given.written.has(`${frame.scope}:${name}`)) return null;
         return bound && 'span' in bound ? bound.file.containerAt(bound.span, bound.frame) : null;
       }
       const link = this.defines(name, at) ? null : this.links.get(name);
@@ -183,9 +188,13 @@ export class SourceFile extends SourceShape {
   lookup(name: string, at: number, frame: Frame = PLAIN): string | null {
     if (name === '__file__' || name === '__filename') return this.path;
     if (name === '__dirname') return posix.dirname(this.path);
-    if (this.binds(frame, name, at)) return textOf(frame.bound.get(name) ?? null);
+    if (this.binds(frame, name, at)) {
+      const value = textOf(frame.bound.get(name) ?? null);
+      return value === null || !strict ? value : this.kept(frame.scope, name, value);
+    }
+    if (strict && this.isChanged(name, at)) return null;
     const plain = frame.bound.size === 0;
-    const key = `${this.scopeOf(at)}:${name}`;
+    const key = `${strict ? 'sent:' : ''}${this.scopeOf(at)}:${name}`;
     const had = plain ? this.resolved.get(key) : undefined;
     if (had !== undefined) return had;
     if (this.resolving.has(key)) return null;

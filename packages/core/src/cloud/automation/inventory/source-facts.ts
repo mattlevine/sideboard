@@ -7,7 +7,7 @@ import { PLAIN, type Frame } from './source-frames.js';
 import { waysIn, type Ways } from './source-helpers.js';
 import { linkSources, searchedDirs } from './source-link.js';
 import type { Call, SourceFile, Span } from './source-model.js';
-import { spawnLines } from './source-spawns.js';
+import { spawnLines, UNTOLD } from './source-spawns.js';
 import { shellCommands } from './shell-words.js';
 
 export interface PathRef {
@@ -27,7 +27,7 @@ export interface PathRef {
 export interface Spawn {
   from: string;
   line: number;
-  /** As a shell would be given it; a word that cannot be told is `"$UNKNOWN"`. */
+  /** As a shell would be given it; a word that cannot be told is `UNTOLD`. */
   command: string;
   /** Where it is started, when the code says; null when it says and it cannot be told. */
   cwd: string | null;
@@ -212,7 +212,7 @@ export function readSources(files: readonly SourceFile[], runs?: ReadonlySet<str
   /** `value` under every way the call is reached; `unread` where one cannot be told. */
   const each = (file: SourceFile, at: number, line: number, value: (frame: Frame) => string | null, found: (value: string, line: number) => void, unread: string) => {
     const plain = value(PLAIN);
-    const whole = (told: string | null): told is string => Boolean(told) && !told!.includes('"$UNKNOWN"');
+    const whole = (told: string | null): told is string => Boolean(told) && !told!.includes(UNTOLD);
     if (whole(plain)) return found(plain, line);
     const reached: Ways | null = ways(file, at);
     if (!reached) return plain ? found(plain, line) : void facts.unread.push(`${where(file, line)} ${unread}`);

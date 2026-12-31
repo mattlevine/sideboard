@@ -89,7 +89,7 @@ await Promise.all(Object.entries({ a: 'fans' }).map(([key, table]) => sql(\`sele
     });
     const before = await take();
     expect(before.uses.queries).toEqual([]);
-    expect(before.asks.map((a) => a.kind)).toEqual(['supabase-project']);
+    expect(before.asks.map((a) => a.kind)).toEqual(['supabase-project', 'unchecked']);
     const after = await take({ supabaseProject: PROJECT_REF });
     expect(after.uses.queries).toEqual([{ project: PROJECT_REF, text: 'select id from pots' }]);
     expect(after.blockers).toEqual([]);
@@ -102,7 +102,8 @@ await Promise.all(Object.entries({ a: 'fans' }).map(([key, table]) => sql(\`sele
     });
     const before = await take();
     expect(before.uses.queries).toEqual([]);
-    expect(before.asks).toEqual([expect.objectContaining({ kind: 'functions', queries: [{ project: PROJECT_REF, text: 'select id, pot_health(id) as health from pots', calls: ['pot_health'] }] })]);
+    expect(before.asks[0]).toMatchObject({ kind: 'functions', queries: [{ project: PROJECT_REF, text: 'select id, pot_health(id) as health from pots', calls: ['pot_health'] }] });
+    expect(before.unchecked).toHaveLength(2);
     const after = await take({ functions: ['pot_health', 'net.http_post'] });
     expect(texts(after)).toEqual(['select id, pot_health(id) as health from pots']);
     expect(after.notCovered.join('\n')).toContain('net.http_post()');
