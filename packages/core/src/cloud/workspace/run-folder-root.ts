@@ -16,10 +16,12 @@ import {
   fstatSync,
   mkdirSync,
   openSync,
+  lstatSync,
   readFileSync,
   readSync,
   renameSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -95,21 +97,37 @@ function unmountAll(sys: RunSys, record: LaidRun): void {
   }
 }
 
-/** What root took in the checkout is the agent's again, so the reset can change it. */
+/**
+ * What root took in the checkout is the agent's again, so the reset can change
+ * it. Each is first root's again, parents first, so none can be swapped for a
+ * link; then the deepest first, its mode set before it is handed over.
+ */
 function giveBack(sys: RunSys, taken: readonly string[]): void {
-  for (const rel of taken) {
-    // Never through a link: the walk stops at the first one.
-    const parts = rel ? rel.split('/') : [];
-    let at = sys.checkout;
-    const links = parts.some((part) => {
-      at = join(at, part);
-      return statOrNull(at)?.isSymbolicLink() === true;
-    });
-    const stat = links ? null : statOrNull(at);
-    if (!stat) continue;
+  const depth = (rel: string) => (rel ? rel.split('/').length : 0);
+  const dirs = new Set<string>();
+  const held: { at: string; mode: number }[] = [];
+  for (const rel of [...taken].sort((a, b) => depth(a) - depth(b))) {
+    // Never through a link: only what is under a folder held just now.
+    if (rel && !dirs.has(posix.dirname(rel) === '.' ? '' : posix.dirname(rel))) continue;
+    const at = rel ? join(sys.checkout, rel) : sys.checkout;
+    if (!statOrNull(at)) continue;
+    sys.chown(at, 0, 0);
+    const stat = lstatSync(at);
+    if (stat.isDirectory()) {
+      chmodSync(at, 0o1777);
+      dirs.add(rel);
+      held.push({ at, mode: 0o755 });
+    } else if (stat.isFile() && stat.nlink === 1) held.push({ at, mode: stat.mode & 0o111 ? 0o755 : 0o644 });
+    else if (stat.isSymbolicLink()) sys.chown(at, sys.agent.uid, sys.agent.gid);
+  }
+  release(sys, held);
+}
+
+/** Deepest first: while one changes hands, its parents are still root's. */
+function release(sys: RunSys, held: readonly { at: string; mode: number }[]): void {
+  for (const { at, mode } of [...held].reverse()) {
+    chmodSync(at, mode);
     sys.chown(at, sys.agent.uid, sys.agent.gid);
-    if (stat.isDirectory()) chmodSync(at, 0o755);
-    else if (stat.isFile()) chmodSync(at, stat.mode & 0o111 ? 0o755 : 0o644);
   }
 }
 
@@ -148,7 +166,8 @@ export function mountRun(sys: RunSys): LaidRun | null {
   if (record.macPath) {
     const target = real(sys, record.macPath);
     if (!isMounted(sys, target)) {
-      if (under(record.home, record.macPath)) folders(sys, record.home, record.macPath);
+      // Root's all the way first: a mount follows a link.
+      if (under(record.home, record.macPath)) hold(sys, record.home, record.macPath);
       else mkdirSync(target, { recursive: true });
       sys.mount(sys.checkout, target);
     }
@@ -158,26 +177,29 @@ export function mountRun(sys: RunSys): LaidRun | null {
 
 /**
  * Every folder from `base` down to `dir` (Mac paths), made where it is not
- * there. A link on the way refuses the run: the checkout is the repository's,
- * and a link in it could lead root anywhere.
+ * there and root's and sticky, one level at a time: a level is root's, in a
+ * folder that is already, before anything is made or changed inside it, so
+ * nothing running meanwhile can swap one for a link under root's hand. `base`
+ * is a mount point or in root's own folder, and cannot be replaced. A link on
+ * the way refuses the run.
  */
-function folders(sys: RunSys, base: string, dir: string): string[] {
+function hold(sys: RunSys, base: string, dir: string): string[] {
   const chain = [base];
   for (const part of posix.relative(base, dir).split('/').filter(Boolean)) chain.push(posix.join(chain.at(-1)!, part));
-  for (const path of chain.slice(1)) {
-    const stat = statOrNull(real(sys, path));
-    if (!stat) mkdirSync(real(sys, path), { mode: 0o755 });
-    else if (!stat.isDirectory()) throw new Error(`a link or a file in the repository is in the way of the folder ${path}`);
-  }
+  chain.forEach((path, i) => {
+    const at = real(sys, path);
+    const refused = () => new Error(`a link or a file in the repository is in the way of the folder ${path}`);
+    if (i > 0) {
+      const stat = statOrNull(at);
+      if (!stat) mkdirSync(at, { mode: 0o755 });
+      else if (!stat.isDirectory()) throw refused();
+    }
+    sys.chown(at, 0, 0);
+    // Again, now that it cannot change: `chmod` follows a link.
+    if (!(i > 0 ? lstatSync(at) : statSync(at)).isDirectory()) throw refused();
+    chmodSync(at, 0o1777);
+  });
   return chain;
-}
-
-/** Root's and sticky: the run can add files, never rename or remove another's. */
-function hold(sys: RunSys, dirs: readonly string[]): void {
-  for (const dir of dirs) {
-    sys.chown(real(sys, dir), 0, 0);
-    chmodSync(real(sys, dir), 0o1777);
-  }
 }
 
 function writeRunFile(sys: RunSys, file: AutomationFile, owner: RunUser | null): void {
@@ -191,10 +213,11 @@ function writeRunFile(sys: RunSys, file: AutomationFile, owner: RunUser | null):
   const mode = file.role === 'state' ? 0o644 : script ? 0o555 : 0o444;
   writeFileSync(path, bytes, { flag: 'wx', mode });
   chmodSync(path, mode);
-  sys.chown(path, owner?.uid ?? 0, owner?.gid ?? 0);
   // Node reads a negative time as now.
   const mtime = Math.max(0, file.mtimeMs) / 1000;
   utimesSync(path, mtime, mtime);
+  // Last: once it is another's, it can be swapped for a link.
+  sys.chown(path, owner?.uid ?? 0, owner?.gid ?? 0);
 }
 
 /** The run's files at the Mac's paths. {@link clearRun} and the reset come first. */
@@ -244,15 +267,12 @@ export function layRun(sys: RunSys, bundle: RunBundle, macPath: string | null): 
   mountRun(sys);
 
   // Held: the home and the way to the project, so nothing moves them; then the way to each file.
-  hold(sys, macPath && under(home, macPath) ? folders(sys, home, posix.dirname(macPath)) : [home]);
-  for (const file of files) {
-    const chain = folders(sys, baseOf(at, file), posix.dirname(file));
-    hold(sys, chain);
-  }
-  // Where the run and its command start, and write beside what they are given.
+  hold(sys, home, macPath && under(home, macPath) ? posix.dirname(macPath) : home);
+  for (const file of files) hold(sys, baseOf(at, file), posix.dirname(file));
+  // Where the run and its command start. In the checkout, what root does not take is the agent's again.
   for (const dir of starts) {
-    const chain = folders(sys, baseOf(at, dir), dir);
-    hold(sys, chain.filter((d) => !inCheckout(d) || taken.has(relative(d))));
+    const spare = hold(sys, baseOf(at, dir), dir).filter((d) => inCheckout(d) && !taken.has(relative(d)));
+    release(sys, spare.map((d) => ({ at: real(sys, d), mode: 0o755 })));
   }
   const stateOwner = uses.command ? sys.runner : sys.agent;
   for (const file of bundle.files) writeRunFile(sys, file, file.role === 'state' ? stateOwner : null);

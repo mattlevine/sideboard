@@ -111,6 +111,8 @@ describe.runIf(RUN)('a run’s files in the workspace image', { timeout: 300_000
 
   it('gives the checkout back for the reset and starts the next run’s home empty', async () => {
     await agentRun('echo planted > ~/.profile; mkdir -p ~/.claude/projects/p && echo said > ~/.claude/projects/p/s.jsonl; (sleep 300 >/dev/null 2>&1 &)');
+    // What setup's tools would obey in the volume's home, and what was left in a folder anyone writes.
+    await must(['exec', '-u', 'agent', NAME, 'sh', '-euc', 'echo planted > /work/home/.profile; mkdir -p /work/home/.config/pnpm && echo planted > /work/home/.config/pnpm/rc; mkdir /tmp/planted']);
     const cleared = await job<{ laid: string[] }>({ op: 'clear' });
     expect(cleared.laid.sort()).toEqual(['data/seen.json', 'scripts/count.sh']);
     // Ended: what is left of it here is a zombie, as this container's first process reaps nothing (the image's is tini).
@@ -118,6 +120,7 @@ describe.runIf(RUN)('a run’s files in the workspace image', { timeout: 300_000
     // Every folder and file of the checkout can be changed by its user again.
     await must(['exec', '-u', 'agent', '-w', '/work/checkout', NAME, 'sh', '-euc', 'echo back > scripts/count.sh && mv scripts scripts2 && mv scripts2 scripts && rm data/seen.json']);
     const place = await lay(rigBundle([], {}, 'r2'));
+    expect(await asRoot('ls -d /work/home/.profile /work/home/.config/pnpm /tmp/planted 2>/dev/null || true')).toBe('');
     expect(await agentRun('test ! -e ~/.profile && cat ~/.claude/projects/p/s.jsonl')).toMatchObject({ code: 0, stdout: 'said\n' });
     expect(place.run).toBe('r2');
   });
@@ -127,10 +130,12 @@ describe.runIf(RUN)('a run’s files in the workspace image', { timeout: 300_000
     const tool = `${PROJECT}/tool.sh`;
     const script = 'id -un\ncat ~/notes/how-to.md\ncat ~/notes/none.txt\nprintf 2 > data/seen.json\nosascript -e "two new"\n';
     await lay(rigBundle([rigFile(NOTES, 'be brief\n'), rigFile(tool, script), rigFile(SEEN, '1', 'state')], { command: { command: '/bin/sh tool.sh', cwd: PROJECT, timeoutMinutes: 1 } }, 'r3'));
-    const { command } = await job<{ command: RunCommandRecord }>({ op: 'command', env: {} });
+    // A caller's LD_PRELOAD would be loaded into the tracer, which root starts.
+    const { command } = await job<{ command: RunCommandRecord }>({ op: 'command', env: { LD_PRELOAD: '/tmp/made-up.so' } });
     expect(command).toMatchObject({ counted: true, quiet: false, attempts: [{ status: 'exit0' }] });
     expect(command.attempts[0]!.output).toContain('sideboard-run\nbe brief\n');
     expect(command.attempts[0]!.output).toContain('two new');
+    expect(command.attempts[0]!.output).not.toContain('made-up.so');
     expect(await asRoot(`stat -c %U ${SEEN}`)).toBe('sideboard-run');
     expect((await agentRun('echo 3 > data/seen.json')).code).not.toBe(0);
     expect((await agentRun('cat data/seen.json')).stdout).toBe('2');

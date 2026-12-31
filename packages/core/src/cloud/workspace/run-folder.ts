@@ -6,7 +6,7 @@
  * `sideboard` and writes nothing outside its own store.
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import type { CloudSpawnDeps } from './cloud-spawn.js';
 import type { PromptRunTurns } from './prompt-run.js';
@@ -174,10 +174,11 @@ export class RunFolders {
     const uses = run.files ? this.bundle(run.files)?.bundle.uses : null;
     if (run.files && !uses) throw new Error('the run’s files are no longer here');
     const clear =
-      run.files || this.current()
+      run.files || this.current() || existsSync(join(this.dir, 'laying'))
         ? async () => {
             const answer = (await this.ops().run({ op: 'clear' })) as { laid: string[] };
             rmSync(join(this.dir, 'current.json'), { force: true });
+            rmSync(join(this.dir, 'laying'), { force: true });
             this.mounted = null;
             return answer.laid;
           }
@@ -194,6 +195,8 @@ export class RunFolders {
     if (!taken) throw new Error('the run’s files are no longer here');
     // One machine is sealed or open for good, so that nothing one kind left is read by the other.
     if ((taken.bundle.uses.network.mode === 'sealed') !== boot.sealed) throw new Error(`this workspace is ${boot.sealed ? 'sealed' : 'open'} and the run is not`);
+    // Kept until a clear: a lay that fails, or a machine that stops in one, leaves folders root's.
+    this.write('laying', taken.bundle.run);
     const { place } = (await this.ops().run({ op: 'lay', bundle: taken.text, macPath: boot.macPath })) as { place: RunPlace };
     this.write('current.json', JSON.stringify({ run: place.run, place } satisfies Current));
     this.mounted = Promise.resolve();

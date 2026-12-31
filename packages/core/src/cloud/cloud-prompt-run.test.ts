@@ -310,7 +310,7 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     expect((await t.ended(1)).promptRun).toEqual({ run: 'r1' });
   });
 
-  it('takes no run that names files, which nothing lays out yet', async () => {
+  it('takes no run that names files which are not there', async () => {
     const t = await setup();
     expect(await t.fire({ bundle: 'b'.repeat(43) })).toMatchObject({ state: 'refused', outcome: { reason: expect.stringContaining('cannot take a run’s files') } });
     expect(t.agents.turns).toHaveLength(0);

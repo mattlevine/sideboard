@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { deflateSync } from 'node:zlib';
@@ -198,6 +198,107 @@ describe('the reset before a run does not trust the kept checkout', () => {
     expect(await reset({ laid: ['tool.py', 'deps/notes.md', 'local.md'] })).toEqual({ ok: true, branch: 'main', stashed: false, kept: [] });
     expect(existsSync(join(checkout, 'deps', 'notes.md'))).toBe(false);
     expect(existsSync(join(checkout, 'local.md'))).toBe(false);
+    isTheRepository(checkout);
+  });
+
+  const noHead: [string, (checkout: string) => void][] = [
+    ['a branch with no commit', (checkout) => git(checkout, 'checkout', '-q', '--orphan', 'fresh')],
+    ['a ref that holds no commit', (checkout) => writeFileSync(join(checkout, '.git', 'refs', 'heads', 'main'), `${'1'.repeat(40)}\n`)],
+    ['a ref that is not one', (checkout) => writeFileSync(join(checkout, '.git', 'refs', 'heads', 'main'), 'garbage\n')],
+    ['a shallow mark', (checkout) => writeFileSync(join(checkout, '.git', 'shallow'), `${git(checkout, 'rev-parse', 'HEAD')}\n`)],
+    ['no .git at all', (checkout) => rmSync(join(checkout, '.git'), { recursive: true })],
+  ];
+  for (const [what, leave] of noHead) {
+    it(`keeps uncommitted work left with ${what}`, async () => {
+      const { checkout, reset } = repo();
+      write(checkout, 'tool.py', 'print("unsaved")\n');
+      write(checkout, 'new.py', 'print("new")\n');
+      leave(checkout);
+      expect(await reset()).toMatchObject({ ok: true, stashed: true });
+      isTheRepository(checkout);
+      expect(git(checkout, 'show', 'stash@{0}:tool.py')).toBe('print("unsaved")');
+      expect(git(checkout, 'show', 'stash@{0}^3:new.py')).toBe('print("new")');
+    });
+  }
+
+  it('keeps what was staged and is in no file', async () => {
+    const { checkout, reset } = repo();
+    write(checkout, 'tool.py', 'print("staged")\n');
+    git(checkout, 'add', 'tool.py');
+    write(checkout, 'tool.py', 'print("then changed")\n');
+    expect(await reset()).toMatchObject({ ok: true, stashed: true });
+    expect(git(checkout, 'show', 'stash@{0}^2:tool.py')).toBe('print("staged")');
+    expect(git(checkout, 'show', 'stash@{0}:tool.py')).toBe('print("then changed")');
+    isTheRepository(checkout);
+  });
+
+  it('keeps the old .git whole when a commit in it cannot be carried over', async () => {
+    const { checkout, home, reset } = repo();
+    git(checkout, 'checkout', '-q', '-b', 'work');
+    write(checkout, 'tool.py', 'print("work")\n');
+    git(checkout, 'commit', '-qam', 'work');
+    const work = git(checkout, 'rev-parse', 'HEAD');
+    git(checkout, 'checkout', '-q', 'main');
+    writeFileSync(join(checkout, '.git', 'refs', 'heads', 'main'), 'garbage\n');
+    expect(await reset()).toMatchObject({ ok: true, moved: 1 });
+    expect(git(checkout, 'rev-parse', 'refs/heads/work')).toBe(work);
+    expect(git(join(home, '.sideboard-left/20270104090000/.git-before-run'), '--git-dir=.', 'cat-file', '-t', work)).toBe('commit');
+    isTheRepository(checkout);
+  });
+
+  it('keeps the old .git when a submodule’s repository holds a commit nothing else has, and only then', async () => {
+    const { checkout, home, reset, other } = repo();
+    git(checkout, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', other(), 'lib');
+    git(checkout, 'commit', '-qm', 'lib');
+    git(checkout, 'push', '-q', 'origin', 'main');
+    const left = join(home, '.sideboard-left/20270104090000');
+    const update = () => git(checkout, '-c', 'protocol.file.allow=always', 'submodule', 'update', '-q', '--init');
+    // As setup leaves it: nothing to keep, so it takes none of the two folders that are kept.
+    expect(await reset()).toEqual({ ok: true, branch: 'main', stashed: false, kept: [], resetup: true });
+    expect(existsSync(left)).toBe(false);
+
+    update();
+    write(checkout, 'lib/notes.txt', 'unsaved');
+    expect(await reset()).toMatchObject({ ok: true, resetup: true, moved: 1 });
+    expect(read(left, 'lib/notes.txt')).toBe('unsaved');
+    expect(existsSync(join(left, '.git-before-run'))).toBe(false);
+
+    update();
+    git(join(checkout, 'lib'), 'commit', '-q', '--allow-empty', '-m', 'local');
+    const local = git(join(checkout, 'lib'), 'rev-parse', 'HEAD');
+    expect(await reset()).toMatchObject({ ok: true });
+    expect(git(join(left, '.git-before-run', 'modules', 'lib'), '--git-dir=.', 'cat-file', '-t', local)).toBe('commit');
+  });
+
+  it('reads a missing index as nothing staged', async () => {
+    const { checkout, reset } = repo();
+    rmSync(join(checkout, '.git', 'index'));
+    expect(await reset()).toEqual({ ok: true, branch: 'main', stashed: false, kept: [] });
+    isTheRepository(checkout);
+  });
+
+  it('keeps the last two folders of what it moved aside, and no dependencies', async () => {
+    const { checkout, home, reset } = repo();
+    write(checkout, '.gitignore', 'deps/\n.claude/\nCLAUDE.local.md\n__pycache__/\nnode_modules/\n');
+    git(checkout, 'commit', '-qam', 'ignore');
+    git(checkout, 'push', '-q', 'origin', 'main');
+    for (const day of [4, 5, 6]) {
+      write(checkout, 'CLAUDE.local.md', `day ${day}`);
+      expect(await reset({ now: Date.UTC(2027, 0, day, 9) })).toMatchObject({ ok: true, moved: 1 });
+    }
+    expect(readdirSync(join(home, '.sideboard-left')).sort()).toEqual(['20270105090000', '20270106090000']);
+    write(checkout, 'node_modules/dep/index.js', 'x');
+    const answer = await reset({ clean: true, now: Date.UTC(2027, 0, 7, 9) });
+    expect(answer).toEqual({ ok: true, branch: 'main', stashed: false, kept: [] });
+    expect(existsSync(join(checkout, 'node_modules'))).toBe(false);
+  });
+
+  it('moves nothing through a link left where it keeps things', async () => {
+    const { checkout, home, reset } = repo();
+    symlinkSync(checkout, join(home, '.sideboard-left'));
+    write(checkout, 'CLAUDE.local.md', 'planted');
+    expect(await reset()).toMatchObject({ ok: true, moved: 1 });
+    expect(lstatSync(join(home, '.sideboard-left')).isDirectory()).toBe(true);
     isTheRepository(checkout);
   });
 

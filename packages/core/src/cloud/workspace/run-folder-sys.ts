@@ -32,9 +32,11 @@ export type RunSys = {
   /** No link is followed. */
   chown(path: string, uid: number, gid: number): void;
   endProcesses(uid: number): void;
+  /** `rm -rf` with that user's own reach; what it cannot remove stays. */
+  removeAs(user: RunUser, path: string): void;
   /** Git reads these although another user owns the folder. */
   trust(dirs: readonly string[]): void;
-  /** Throws when programs cannot be traced here. */
+  /** Throws when the agent's programs cannot be traced here. */
   checkTrace(): void;
   /** In front of an agent's command line: traced into `trace`. */
   tracer(trace: string): string[];
@@ -56,6 +58,9 @@ export const mountPoints = (mountinfo: string): string[] =>
     .filter(Boolean)
     .map((p) => p.replace(/\\([0-7]{3})/g, (_, o: string) => String.fromCharCode(parseInt(o, 8))));
 
+const SETPRIV = '/usr/bin/setpriv';
+const as = (user: RunUser): string[] => [`--reuid=${user.uid}`, `--regid=${user.gid}`, '--clear-groups', '--no-new-privs', '--'];
+
 export const realRunSys = (): RunSys => ({
   root: '',
   dir: RUN_DIR,
@@ -73,6 +78,13 @@ export const realRunSys = (): RunSys => ({
   mounts: () => mountPoints(readFileSync('/proc/self/mountinfo', 'latin1')).map((p) => Buffer.from(p, 'latin1').toString('utf8')),
   chown: (path, uid, gid) => lchownSync(path, uid, gid),
   endProcesses: (uid) => endUserProcesses(uid),
+  removeAs: (user, path) => {
+    try {
+      run(SETPRIV, [...as(user), '/bin/rm', '-rf', '--', path]);
+    } catch {
+      // Not theirs to remove: nothing of theirs is in it.
+    }
+  },
   trust: (dirs) => {
     // The system file: the workspace's own git config for GitHub includes it (github-ca.ts).
     const have = (() => {
@@ -84,10 +96,8 @@ export const realRunSys = (): RunSys => ({
     })();
     for (const dir of dirs) if (!have.includes(dir)) run('git', ['config', '--system', '--add', 'safe.directory', dir]);
   },
-  checkTrace: () => {
-    const [cmd, ...args] = traceArgv('/dev/null');
-    run(cmd!, [...args, '/bin/true']);
-  },
+  // As the agent, as its turns are traced: root may be able to where it is not.
+  checkTrace: () => void run(SETPRIV, [...as({ uid: RUN_UIDS.agent, gid: RUN_UIDS.agent }), ...traceArgv('/dev/null'), '/bin/true']),
   tracer: (trace) => traceArgv(trace),
   commandPrefix: (trace) => {
     writeFileSync(trace, '', { mode: 0o600 });

@@ -3,7 +3,7 @@
  * temporary folder, a bind mount as a link, one user for all. The real mounts,
  * users and tracer are checked in cloud/e2e/run-folder-e2e.test.ts.
  */
-import { mkdirSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RunUses } from '../automation/run-uses.js';
 import type { AutomationFile } from '../automation/types.js';
@@ -41,6 +41,7 @@ export function rigSys(root: string): RunSys & { owners: Map<string, number> } {
     mounts: () => [...mounted],
     chown: (path, uid) => void owners.set(path, uid),
     endProcesses: () => {},
+    removeAs: (_user, path) => rmSync(path, { recursive: true, force: true }),
     trust: () => {},
     checkTrace: () => {},
     tracer: () => [],

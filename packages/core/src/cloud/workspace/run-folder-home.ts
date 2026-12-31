@@ -32,6 +32,7 @@ const STARTUP_FILES = [
   '.gitconfig',
   '.config/git',
   '.config/pip',
+  '.config/pnpm',
   '.pip',
   '.npmrc',
   '.yarnrc',
@@ -51,8 +52,12 @@ export function refuseMounted(sys: RunSys, path: string): void {
   if (under) throw new Error(`${under} is still mounted, so nothing is removed`);
 }
 
-/** A plain file of the agent's own, or nothing: never through a link. */
-function readPlain(path: string): Buffer | null {
+/**
+ * A plain file of the agent's own, or nothing: never through a link. Its owner
+ * is checked too, so a folder on the way swapped for a link shows root nothing
+ * that the agent could not read itself.
+ */
+function readPlain(path: string, owner: number): Buffer | null {
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -61,7 +66,7 @@ function readPlain(path: string): Buffer | null {
   }
   try {
     const stat = fstatSync(fd);
-    return stat.isFile() && stat.nlink === 1 && stat.size <= CARRIED_FILE_BYTES ? readFileSync(fd) : null;
+    return stat.isFile() && stat.uid === owner && stat.nlink === 1 && stat.size <= CARRIED_FILE_BYTES ? readFileSync(fd) : null;
   } finally {
     closeSync(fd);
   }
@@ -74,7 +79,7 @@ function carry(sys: RunSys, from: string, to: string, rel: string, wanted: (part
     const stat = statOrNull(join(from, next));
     if (stat?.isDirectory()) carry(sys, from, to, next, wanted);
     else if (stat?.isFile() && wanted(next.split('/')) && !statOrNull(join(to, next))) {
-      const bytes = readPlain(join(from, next));
+      const bytes = readPlain(join(from, next), sys.agent.uid);
       if (!bytes) continue;
       let at = to;
       for (const part of next.split('/').slice(0, -1)) {
@@ -107,29 +112,34 @@ export function freshHome(sys: RunSys): void {
   refuseMounted(sys, home);
   refuseMounted(sys, next);
   rmSync(next, { recursive: true, force: true });
-  mkdirSync(next);
-  chmodSync(next, 0o1777);
+  // Root's alone while it is filled: nothing can put a link in the way.
+  mkdirSync(next, { mode: 0o700 });
   // The last run's sessions first: a chat that went on there is newer than its copy from before any run.
   for (const from of [home, sys.workHome]) carrySessions(sys, from, next);
+  chmodSync(next, 0o1777);
   rmSync(home, { recursive: true, force: true });
   renameSync(next, home);
 }
 
-/** What an earlier turn could leave for this run outside the checkout and the run's home. */
+/**
+ * What an earlier turn could leave for this run outside the checkout and the
+ * run's home. Each is removed as its owner: root would follow a link swapped in
+ * on the way.
+ */
 export function sweep(sys: RunSys): void {
   if (isFolder(sys.workHome)) {
     for (const rel of STARTUP_FILES) {
       const parts = rel.split('/');
       // Never through a link in the middle: the agent writes this folder.
       if (parts.length === 2 && !isFolder(join(sys.workHome, parts[0]!))) continue;
-      rmSync(join(sys.workHome, rel), { recursive: true, force: true });
+      if (statOrNull(join(sys.workHome, rel))) sys.removeAs(sys.agent, join(sys.workHome, rel));
     }
   }
-  const theirs = new Set([sys.agent.uid, sys.runner.uid]);
   for (const dir of sys.shared) {
     for (const name of names(dir)) {
       const path = join(dir, name);
-      if (theirs.has(statOrNull(path)?.uid ?? -1)) rmSync(path, { recursive: true, force: true });
+      const owner = [sys.agent, sys.runner].find((user) => user.uid === statOrNull(path)?.uid);
+      if (owner) sys.removeAs(owner, path);
     }
   }
 }

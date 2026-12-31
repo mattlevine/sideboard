@@ -16,6 +16,16 @@ import { commandRecorded, commandTrace, mountRun } from './run-folder-root.js';
 import type { RunSys } from './run-folder-sys.js';
 import type { RunCommandRecord } from './run-folder-wire.js';
 
+/**
+ * What the host may add to the command's environment: this machine's trusted
+ * CAs and git settings (github-ca.ts `githubTrustEnv`). Root starts the tracer
+ * with this environment, so a name such as `LD_PRELOAD` would run code as root.
+ */
+const CALLER_ENV = ['CURL_CA_BUNDLE', 'DENO_CERT', 'GIT_CONFIG_SYSTEM', 'GIT_SSL_CAINFO', 'NODE_EXTRA_CA_CERTS', 'REQUESTS_CA_BUNDLE', 'SSL_CERT_FILE'];
+
+const fromCaller = (env: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(CALLER_ENV.flatMap((name) => (typeof env[name] === 'string' ? [[name, env[name]]] : [])));
+
 export async function runCommand(sys: RunSys, env: Record<string, string>, signal: AbortSignal): Promise<RunCommandRecord | null> {
   const record = mountRun(sys);
   if (!record?.command) return null;
@@ -43,7 +53,7 @@ export async function runCommand(sys: RunSys, env: Record<string, string>, signa
         stateFiles: grant.stateFiles,
         timeoutMinutes,
         env: {
-          ...env,
+          ...fromCaller(env),
           PATH: `${bin}:/usr/local/bin:/usr/bin:/bin`,
           HOME: `${sys.root}${record.home}`,
           USER: SANDBOX.user,

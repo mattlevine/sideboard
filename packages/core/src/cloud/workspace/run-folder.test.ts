@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RIG_HOME, RIG_PROJECT, rigBundle, rigFile, rigSys } from '../testing/run-folder-rig.js';
+import { directRunFolder, RunFolders } from './run-folder.js';
 import { runCommand } from './run-folder-command.js';
 import { clearRun, collectRun, layRun, mountRun, placeOf, readLaid } from './run-folder-root.js';
 import { parseRunReturn, RUN_MISSING_MAX } from './run-folder-wire.js';
@@ -210,6 +211,108 @@ describe('a run’s files at their Mac paths', () => {
   });
 });
 
+describe('root changes nothing through a link swapped in under its hand', () => {
+  /** A folder of the machine's own, which a swapped link would point root at. */
+  const outside = (root: string) => {
+    const dir = join(root, 'outside');
+    mkdirSync(dir);
+    chmodSync(dir, 0o700);
+    return dir;
+  };
+  /** A process of the agent's, swapping the folder for a link just as root takes it. */
+  const swapAsTaken = (sys: ReturnType<typeof rigSys>, ending: string, to: string) => {
+    const chown = sys.chown;
+    let swapped = false;
+    sys.chown = (path, uid, gid) => {
+      if (!swapped && uid === 0 && path.endsWith(ending)) {
+        swapped = true;
+        rmSync(path, { recursive: true });
+        symlinkSync(to, path);
+      }
+      chown(path, uid, gid);
+    };
+  };
+
+  it('while the files are laid', () => {
+    const { sys, root } = machine();
+    const target = outside(root);
+    swapAsTaken(sys, '/data', target);
+    expect(() => layRun(sys, rigBundle([rigFile(LOG, 'a\n', 'state')]), RIG_PROJECT)).toThrow(/in the way/);
+    expect(statSync(target).mode & 0o7777).toBe(0o700);
+    expect(existsSync(join(target, 'seen.csv'))).toBe(false);
+  });
+
+  it('while what it took is given back, and each mode is set before the handover', () => {
+    const { sys, root } = machine();
+    layRun(sys, rigBundle([rigFile(`${RIG_PROJECT}/held/a.txt`, 'a'), rigFile(LOG, 'a\n', 'state')]), RIG_PROJECT);
+    const target = outside(root);
+    swapAsTaken(sys, '/data', target);
+    const chown = sys.chown;
+    const handed: number[] = [];
+    sys.chown = (path, uid, gid) => {
+      if (uid === sys.agent.uid && path.startsWith(sys.checkout) && lstatSync(path).isDirectory()) handed.push(statSync(path).mode & 0o7777);
+      chown(path, uid, gid);
+    };
+    clearRun(sys);
+    expect(handed.length).toBeGreaterThan(1);
+    expect(new Set(handed)).toEqual(new Set([0o755]));
+    expect(statSync(target).mode & 0o7777).toBe(0o700);
+  });
+
+  it('while the chats’ transcripts are carried, and only the agent’s own are', () => {
+    const { sys } = machine();
+    const session = '.claude/projects/-Users-alex/s1.jsonl';
+    mkdirSync(dirname(join(sys.workHome, session)), { recursive: true });
+    writeFileSync(join(sys.workHome, session), '{}');
+    const chown = sys.chown;
+    const reachable: number[] = [];
+    sys.chown = (path, uid, gid) => {
+      if (path.startsWith(join(sys.dir, 'home.new'))) reachable.push(statSync(join(sys.dir, 'home.new')).mode & 0o077);
+      chown(path, uid, gid);
+    };
+    clearRun(sys);
+    expect(existsSync(join(sys.dir, 'home', session))).toBe(true);
+    expect(new Set(reachable)).toEqual(new Set([0]));
+    // Another user's file, as a swapped folder would show root.
+    sys.agent = { uid: sys.agent.uid + 1, gid: sys.agent.gid };
+    clearRun(sys);
+    expect(existsSync(join(sys.dir, 'home', session))).toBe(false);
+  });
+
+  it('removes what setup’s tools would obey as its owner', () => {
+    const { sys } = machine();
+    mkdirSync(join(sys.workHome, '.config', 'pnpm'), { recursive: true });
+    writeFileSync(join(sys.workHome, '.config', 'pnpm', 'rc'), 'script-shell=/tmp/planted');
+    const removed: [number, string][] = [];
+    const removeAs = sys.removeAs;
+    sys.removeAs = (user, path) => (removed.push([user.uid, path]), removeAs(user, path));
+    clearRun(sys);
+    expect(removed).toContainEqual([sys.agent.uid, join(sys.workHome, '.config', 'pnpm')]);
+    expect(existsSync(join(sys.workHome, '.config', 'pnpm'))).toBe(false);
+  });
+});
+
+describe('a lay that fails', () => {
+  it('is cleared before the next run, which names no files, resets', async () => {
+    const { sys, root, at } = machine();
+    symlinkSync(join(root, 'elsewhere'), join(sys.checkout, 'data'));
+    const folders = new RunFolders({ storeDir: join(root, 'store'), ops: directRunFolder(sys), say: () => {}, counted: () => null, working: () => false, busy: () => {} });
+    const bundle = rigBundle([rigFile(`${RIG_PROJECT}/held/a.txt`, 'a'), rigFile(LOG, 'a\n', 'state')]);
+    const sent = folders.receive({ run: bundle.run, part: 0, parts: 1, data: JSON.stringify(bundle) });
+    if (!sent?.ok) throw new Error('not taken');
+    await expect(folders.lay(sent.bundle, { macPath: RIG_PROJECT, sealed: false }, {}, () => false)).rejects.toThrow(/in the way/);
+    expect(sys.owners.get(at(`${RIG_PROJECT}/held`))).toBe(0);
+    expect(sys.mounts()).not.toEqual([]);
+
+    await folders.prepare({ reset: true }, RIG_PROJECT, async ({ clear }) => {
+      await clear!();
+      return null;
+    });
+    expect(sys.mounts()).toEqual([]);
+    expect(sys.owners.get(join(sys.checkout, 'held'))).toBe(sys.agent.uid);
+  });
+});
+
 describe('the approved command', () => {
   const run = (script: string, over: { state?: string } = {}) => {
     const m = machine();
@@ -229,6 +332,14 @@ describe('the approved command', () => {
     writeFileSync(join(sys.dir, 'marker'), '');
     expect(await ran()).toEqual(first);
     expect(collectRun(sys, true, true)).toMatchObject({ state: [{ path: SEEN, bytes: Buffer.from('2').toString('base64url') }], command: first });
+  });
+
+  it('takes from its caller only this machine’s trust settings, so nothing of the caller’s runs as root', async () => {
+    const { sys } = run('env\n');
+    const caller = { SSL_CERT_FILE: '/etc/made-up-ca.pem', LD_PRELOAD: '/tmp/planted.so', NODE_OPTIONS: '--require=/tmp/planted.js', BASH_ENV: '/tmp/planted.sh', PATH: '/tmp/planted' };
+    const said = (await runCommand(sys, caller, new AbortController().signal))!.attempts[0]!.output;
+    expect(said).toContain('SSL_CERT_FILE=/etc/made-up-ca.pem');
+    expect(said).not.toContain('planted');
   });
 
   it('puts the state back after a crash, and gives none back when both attempts fail', async () => {
