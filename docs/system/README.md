@@ -25,6 +25,7 @@ Canonical instructions for agents working **on this repository** (not for Sidebo
 | [cloud-security-review.md](cloud-security-review.md) | Local S5 cloud review, accepted risks, Docker evidence, scans and remaining live checks |
 | [cloud-automations-sandbox.md](cloud-automations-sandbox.md) | Command automations in the person’s cloud (on for a host that lists the feature): one Sprite per automation, a firing, its own monthly budget |
 | [cloud-automations-prompts.md](cloud-automations-prompts.md) | Prompt automations in the person’s cloud: the shared contract and the seams between the Mac, the host and the workspace. Nothing on yet |
+| [cloud-automations-inventory.md](cloud-automations-inventory.md) | Cloud automations: how the Mac works out what a prompt automation uses, what may be listed, and what it can miss. Nothing calls it yet |
 | [cloud-automations-state.md](cloud-automations-state.md) | Cloud automations: state files going to the cloud and back to the Mac, when the cloud’s set is written, and what may be a state file |
 | [slack-marketplace.md](slack-marketplace.md) | Slack collaboration scopes and Marketplace checklist. The remote is still the phone |
 
