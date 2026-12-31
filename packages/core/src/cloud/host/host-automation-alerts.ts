@@ -109,8 +109,14 @@ const NEEDS_PERSON = /budget|spend limit/i;
 /** What the alerts need of one automation, of either kind. */
 type Alerted = Pick<AutomationGrant, 'id' | 'name' | 'when'> & { chatId: string | null };
 
-/** `command` is a command automation's own, for what only it has: files, versions and tests. */
-type Watched = { grant: Alerted; paused: boolean; phonePaused: boolean; command?: WatchedAutomation };
+/**
+ * `command` is a command automation's own, for what only it has: versions and
+ * tests. `behind`: a prompt automation's Mac has newer files than these.
+ */
+type Watched = { grant: Alerted; paused: boolean; phonePaused: boolean; command?: WatchedAutomation; behind?: boolean };
+
+/** Said with its output where the output is taken (host-prompt-automation-report.ts). */
+export const COMMAND_FAILED = 'its command did not succeed';
 
 /** A run ended for a reason the person gave, or already knows of. */
 const EXPECTED = new Set([STILL_WAITING, 'paused', 'deleted', 'its approval changed']);
@@ -149,7 +155,7 @@ class HostAlerts {
         .map((w) => ({ grant: w.grant, paused: w.paused, phonePaused: w.phonePaused, command: w })),
       ...promptStore(this.host)
         .watched()
-        .map((w) => ({ grant: w.spec, paused: w.paused, phonePaused: w.phonePaused })),
+        .map((w) => ({ grant: w.spec, paused: w.paused, phonePaused: w.phonePaused, behind: w.behind })),
     ];
   }
 
@@ -260,6 +266,14 @@ class HostAlerts {
     this.update((index) => this.stateNotKept(index, spec, reason));
   }
 
+  /** Something a prompt run has to tell. True: it was pushed. */
+  sayOfRun(spec: PromptAutomationSpec, { key, title, text, daily }: { key: string; title: string; text: string; daily?: boolean }): boolean {
+    return this.update((index) => {
+      this.raise(index, { key, kind: 'alert', grant: spec, title, text, ...(daily ? { repeatMs: this.eachDay } : {}) });
+      return this.pushes.length > 0;
+    });
+  }
+
   onOutcome(outcome: AutomationOutcome): void {
     const found = this.watched().find((w) => w.grant.id === outcome.id);
     this.update((index) => {
@@ -292,7 +306,7 @@ class HostAlerts {
       if (why && (said || !EXPECTED.has(why))) {
         watch.problem = why;
         if (!said && NEEDS_PERSON.test(why)) this.stopped(index, spec, why, this.eachDay);
-        else {
+        else if (why !== COMMAND_FAILED) {
           // One alert for each reason, raised again daily while it goes on: a short schedule would fill the queue.
           const reason = said ? 'said' : createHash('sha256').update(why).digest('hex').slice(0, 16);
           alertId ??= this.raise(index, { key: `failed:${spec.id}:${reason}`, kind: 'alert', grant: spec, title: `${spec.name} did not run`, text: why, repeatMs: this.eachDay });
@@ -405,8 +419,13 @@ class HostAlerts {
         const due = at === null || once === null ? at : at + lost;
         if (due !== null && now >= due) this.stopped(index, grant, watch.problem ?? 'Nothing has reported a run.', times.repeatMs);
 
-        if (!row.command) continue;
-        this.behind(index, watch, row.command);
+        if (!row.command) {
+          this.behind(index, watch, grant, row.behind === true);
+          continue;
+        }
+        const { current, failed } = testedVersions(automationStore(this.host), row.command.grant);
+        const unworkable = current !== undefined && failed === row.command.version && current.version !== row.command.version;
+        this.behind(index, watch, grant, isBehind(row.command), unworkable);
         this.version(index, row.command.grant);
       }
     });
@@ -416,11 +435,7 @@ class HostAlerts {
   }
 
   /** Behind: the Mac's newest files are not here, or they are and did not work, so the version before runs. */
-  private behind(index: AlertIndex, watch: AlertIndex['watch'][string], row: WatchedAutomation): void {
-    const { grant } = row;
-    const { current, failed } = testedVersions(automationStore(this.host), grant);
-    const unworkable = current !== undefined && failed === row.version && current.version !== row.version;
-    const missing = isBehind(row);
+  private behind(index: AlertIndex, watch: AlertIndex['watch'][string], grant: Alerted, missing: boolean, unworkable = false): void {
     if (!missing) delete watch.behindSince;
     else watch.behindSince ??= this.host.now();
     if (!unworkable && !missing) return this.clear(index, grant.id, 'behind');
@@ -428,7 +443,7 @@ class HostAlerts {
     if (!unworkable && this.host.now() - watch.behindSince! < this.times.behindAfterMs) return;
     const text = unworkable
       ? 'The newest version of this automation’s files did not work in your cloud, so it runs the one before.'
-      : 'Your cloud is still running an earlier version of this automation’s files. Open Sideboard on your Mac to see why.';
+      : 'Your cloud is still running an earlier version of this automation. Open Sideboard on your Mac to see why.';
     this.raise(index, { key: `behind:${grant.id}`, kind: 'behind', grant, title: `${grant.name} in your cloud is behind your Mac`, text, repeatMs: this.times.repeatMs });
   }
 
@@ -482,6 +497,9 @@ export const onPromptRunEnded = (host: CloudHost, spec: PromptAutomationSpec, ou
 
 export const onPromptStateNotKept = (host: CloudHost, spec: PromptAutomationSpec, reason: string): void =>
   alertsOf(host).onPromptStateNotKept(spec, reason);
+
+export const sayOfRun = (host: CloudHost, spec: PromptAutomationSpec, said: { key: string; title: string; text: string; daily?: boolean }): boolean =>
+  alertsOf(host).sayOfRun(spec, said);
 
 /** Called each tick of a host that runs automations. */
 export const tickAlerts = (host: CloudHost): void => alertsOf(host).tick();

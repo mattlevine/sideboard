@@ -91,7 +91,7 @@ export function macPrompts(deps: MacPromptsDeps) {
     ...(deps.mac?.fetch ? { fetch: deps.mac.fetch } : {}),
     ...(deps.mac?.copiesHome ? { copiesHome: deps.mac.copiesHome } : {}),
   };
-  const chats = macRunChats({ client: deps.client, manages, now: deps.now, changed: deps.changed });
+  const chats = macRunChats({ client: deps.client, manages, dir: deps.dir, now: deps.now, changed: deps.changed });
   const syncDeps: MacPromptSyncDeps = {
     client: deps.client,
     dir: deps.dir,

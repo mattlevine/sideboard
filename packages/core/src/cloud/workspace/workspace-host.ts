@@ -89,6 +89,7 @@ export class WorkspaceHost {
       ops: opts.runFolder,
       say: this.say,
       counted: (run) => this.runs.counted(run),
+      posted: (run) => this.runs.posted(run),
       working: () => this.running.size > 0 || this.repo.setup.running,
       busy: (on) => void (this.idleSince = on || this.running.size > 0 ? null : this.now()),
     });

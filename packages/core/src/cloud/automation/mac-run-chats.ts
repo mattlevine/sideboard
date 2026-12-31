@@ -6,8 +6,10 @@
  * queued, no turn starts and no worktree is made. The text came from a run that
  * read the web and data, so it loads nothing and the next turn is told so. Of a
  * long run in a stopped workspace only the end can be read, and the chat says so.
+ * The chat a cloud starts for a run's posts grows, and what is new of it comes
+ * each time. One whose workspace was retired comes from the copy kept of it.
  */
-import { existsSync, readFileSync, renameSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { isOrchestratorCapableAgent } from '../../agents/orchestrator-capable.js';
 import { EPHEMERAL_AUTOMATION_KEEP, forgetOlderEphemeralRuns } from '../../orchestrator/ephemeral-automation.js';
@@ -24,6 +26,7 @@ import { CLOUD_HARNESSES } from '../harnesses.js';
 import { readWorkspacePage } from '../client/queue-client.js';
 import type { CloudNotice } from '../client/mcp-asks.js';
 import { visibleRows, type CloudChatView, type CloudRow } from '../workspace-rows.js';
+import { RESPONSE_CHAT_PREFIX } from '../workspace/prompt-run-wire.js';
 
 /** How often the run chats are looked at. */
 export const RUN_CHATS_EVERY_MS = 30_000;
@@ -57,11 +60,14 @@ export interface RunChatsDeps {
   client: () => CloudClient | null;
   /** This Mac set the host up, and this is the copy of Sideboard that approved. */
   manages: () => boolean;
+  /** The Mac's cloud state folder, where the copies of retired workspaces are. */
+  dir: () => string;
   now?: () => number;
   changed?: () => void;
 }
 
-type Ledger = Record<string, { automation: string; kept: boolean }>;
+/** `turn`, `upto`: of a chat that grows, the last turn and message that came. */
+type Ledger = Record<string, { automation: string; kept: boolean; turn?: string; upto?: string }>;
 
 const ledgerPath = () => join(appDataDir(), 'automation-run-chats.json');
 
@@ -89,6 +95,31 @@ const openAsk = (row: CloudRow, chatId: string) => Object.values(row.asks).find(
 
 type RunRead = { messages: ThreadMessage[]; status: string; lastError: string | null; cut: boolean };
 
+/** The chat a run's posts go to: used again and again, and never a quiet run. */
+const isPosts = (chatId: string) => chatId.startsWith(RESPONSE_CHAT_PREFIX);
+
+/** What a kept copy of a retired workspace holds (mac-rows.ts, workspace-store.ts `freeze`). */
+type KeptCopy = {
+  workspaceId?: string;
+  promptAutomation?: string;
+  records?: Array<{ chat?: { chatId?: string; title?: string; turns?: Array<{ turnId: string; state: string }> }; transcript?: ThreadMessage[] }>;
+};
+
+/** The copies kept of these automations' retired workspaces. */
+function keptCopies(dir: string, mine: ReadonlySet<string>): KeptCopy[] {
+  const folder = join(dir, 'archive');
+  if (!existsSync(folder)) return [];
+  return readdirSync(folder).flatMap((name) => {
+    if (!name.endsWith('.json')) return [];
+    try {
+      const copy = JSON.parse(readFileSync(join(folder, name), 'utf8')) as KeptCopy;
+      return copy.promptAutomation && mine.has(copy.promptAutomation) && Array.isArray(copy.records) ? [copy] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
 /**
  * A run's whole chat. Null: not now. `cut`: only its end, which is all a
  * stopped workspace keeps (the newest page), and it is not woken for the rest.
@@ -115,42 +146,69 @@ export function macRunChats(deps: RunChatsDeps) {
   let looked = Number.NEGATIVE_INFINITY;
   let chain: Promise<unknown> = Promise.resolve();
 
-  function bring(automationId: string, chat: CloudChatView, read: RunRead, quiet: boolean): void {
+  /** `since`: the last message of a growing chat that is here already. Returns the last one it brings. */
+  function bring(automationId: string, chat: CloudChatView, read: RunRead, quiet: boolean, since?: string): string {
     const task = getSchedule(automationId);
     const spec = promptCloudRecord(automationId)?.approval?.spec ?? null;
     const at = read.messages[0]?.ts ?? new Date(now()).toISOString();
-    if (!readThread(chat.chatId)) {
+    const said = read.messages.flatMap((m): ThreadMessage[] => {
+      const text = typeof m.text === 'string' ? inert(m.text) : '';
+      return text && (m.role === 'user' || m.role === 'agent') ? [{ role: m.role, text, ts: m.ts }] : [];
+    });
+    const last = said.at(-1)?.ts ?? at;
+    const failed = read.lastError ? inert(read.lastError) : null;
+    const warning: ThreadMessage = { role: 'agent', text: WARNING, ts: last };
+    const failure = failed ? { status: 'error' as const, lastError: failed } : {};
+    const here = readThread(chat.chatId);
+    if (!here) {
       const kind = spec ? CLOUD_HARNESSES[spec.agent].agent : null;
       const agent = isOrchestratorCapableAgent(kind) ? { agent: kind } : {};
       const thread = createGlobalChat({ id: chat.chatId, title: chat.title || task?.name || spec?.name || 'Automation', ...agent });
-      const said = read.messages.flatMap((m): ThreadMessage[] => {
-        const text = typeof m.text === 'string' ? inert(m.text) : '';
-        return text && (m.role === 'user' || m.role === 'agent') ? [{ role: m.role, text, ts: m.ts }] : [];
-      });
-      const last = said.at(-1)?.ts ?? at;
-      const failed = read.lastError ? inert(read.lastError) : null;
       updateThread(thread.id, {
-        messages: [{ role: 'agent', text: read.cut ? `${HEADING} ${CUT}` : HEADING, ts: at }, ...said, { role: 'agent', text: WARNING, ts: last }],
-        ...(failed ? { status: 'error' as const, lastError: failed } : {}),
+        messages: [{ role: 'agent', text: read.cut ? `${HEADING} ${CUT}` : HEADING, ts: at }, ...said, warning],
+        ...failure,
         // A quiet one goes to History, which keeps the last five, also where this Mac's own stay open:
         // nobody was here to see it run, and a cloud makes them all day.
         ...(quiet ? { status: 'archived' as const, ephemeralAutomationId: automationId } : {}),
       });
+    } else if (isPosts(chat.chatId)) {
+      const fresh = said.filter((m) => since === undefined || m.ts > since);
+      if (fresh.length) updateThread(here.id, { messages: [...here.messages.filter((m) => m.text !== WARNING), ...fresh, warning], ...failure });
     }
+    // A chat of posts is no run of its own.
+    if (isPosts(chat.chatId)) return last;
     addCloudRun(automationId, { at, threadId: chat.chatId, ...(read.lastError ? { error: inert(read.lastError).slice(0, 500) } : {}) });
     forgetOlderEphemeralRuns(automationId, chat.chatId);
+    return last;
   }
+
+  /** Whether this chat, as it stands, is here already. */
+  const have = (had: Ledger[string] | undefined, chat: CloudChatView) => Boolean(had) && (!isPosts(chat.chatId) || had!.turn === chat.turn?.turnId);
+
+  /** One ended chat: brought home or left, and written down either way. */
+  function take(automationId: string, chat: CloudChatView, read: RunRead, lastFive: ReadonlySet<string>): void {
+    const { chatId } = chat;
+    const posts = isPosts(chatId);
+    const reply = [...read.messages].reverse().find((m) => m.role === 'agent' && m.text.trim());
+    const quiet = !posts && chat.turn?.state === 'done' && !read.lastError && !chat.docs?.length && !chat.notes?.length && reply !== undefined && quietReply(reply.text);
+    const keep = !quiet || lastFive.has(chatId);
+    const upto = keep ? bring(automationId, chat, read, quiet, readLedger()[chatId]?.upto) : undefined;
+    note(chatId, { automation: automationId, kept: keep, ...(posts ? { turn: chat.turn?.turnId, upto } : {}) });
+    if (keep) deps.changed?.();
+  }
+
+  const lastFiveOf = (ids: string[]) => new Set(ids.filter((id) => !isPosts(id)).slice(-EPHEMERAL_AUTOMATION_KEEP));
 
   /** Whether every ended run of this automation is here or left there. */
   async function collect(client: CloudClient, row: CloudRow): Promise<boolean> {
     const automationId = row.promptAutomation!;
     const chats = Object.values(row.chats);
-    const lastFive = new Set(chats.slice(-EPHEMERAL_AUTOMATION_KEEP).map((c) => c.chatId));
+    const lastFive = lastFiveOf(chats.map((c) => c.chatId));
     const ledger = readLedger();
     let all = true;
     for (const chat of chats) {
       const { chatId } = chat;
-      if (ledger[chatId] || !CHAT_ID.test(chatId)) continue;
+      if (have(ledger[chatId], chat) || !CHAT_ID.test(chatId)) continue;
       // Still going, or waiting on an answer: it stays in the cloud until it ends.
       if (!chat.turn || !ENDED.has(chat.turn.state) || openAsk(row, chatId)) continue;
       const read = await readAll(client, row.workspaceId, chatId).catch(() => null);
@@ -160,14 +218,23 @@ export function macRunChats(deps: RunChatsDeps) {
         if (!chat.archived) all = false;
         continue;
       }
-      const reply = [...read.messages].reverse().find((m) => m.role === 'agent' && m.text.trim());
-      const quiet = chat.turn.state === 'done' && !read.lastError && !chat.docs?.length && !chat.notes?.length && reply !== undefined && quietReply(reply.text);
-      const keep = !quiet || lastFive.has(chatId);
-      if (keep) bring(automationId, chat, read, quiet);
-      note(chatId, { automation: automationId, kept: keep });
-      if (keep) deps.changed?.();
+      take(automationId, chat, read, lastFive);
     }
     return all;
+  }
+
+  /** The chats of a retired workspace that had not come home, from the copy kept of it. */
+  function fromCopy(copy: KeptCopy): void {
+    const records = copy.records!.filter((r) => typeof r?.chat?.chatId === 'string' && CHAT_ID.test(r.chat.chatId) && Array.isArray(r.transcript));
+    const lastFive = lastFiveOf(records.map((r) => r.chat!.chatId!));
+    for (const { chat, transcript } of records) {
+      const turn = chat!.turns?.at(-1);
+      if (!turn || !ENDED.has(turn.state)) continue;
+      const view: CloudChatView = { chatId: chat!.chatId!, ...(chat!.title ? { title: chat!.title } : {}), turn: { turnId: turn.turnId, state: turn.state }, archived: false, owner: null, queued: 0 };
+      if (have(readLedger()[view.chatId], view)) continue;
+      const lastError = turn.state === 'failed' ? 'The run failed.' : null;
+      take(copy.promptAutomation!, view, { messages: transcript!, status: 'idle', lastError, cut: false }, lastFive);
+    }
   }
 
   /** Of the automations this Mac approved, one look at each. */
@@ -179,7 +246,12 @@ export function macRunChats(deps: RunChatsDeps) {
     await client.catchUp();
     let all = true;
     for (const row of runRows(client)) if (mine.has(row.promptAutomation!)) all = (await collect(client, row)) && all;
-    return all;
+    const copies = keptCopies(deps.dir(), mine);
+    for (const copy of copies) fromCopy(copy);
+    // Being retired and no copy kept yet: its chats are still to come.
+    const kept = new Set(copies.map((c) => c.workspaceId));
+    const retiring = visibleRows(client.state.rows ?? {}).filter((r) => r.lifecycle === 'archiving' && r.promptAutomation && mine.has(r.promptAutomation));
+    return all && retiring.every((r) => kept.has(r.workspaceId));
   }
 
   function queued(only?: string): Promise<boolean> {

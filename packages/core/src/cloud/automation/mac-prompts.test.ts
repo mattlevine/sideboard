@@ -353,6 +353,8 @@ describe('keeping it current', () => {
     expect(cloud.prompts.view(job.id)).toMatchObject({ state: 'changed', line: 'cloud: waiting for your OK' });
     expect(cloud.prompts.view(job.id)!.changes).toEqual(expect.arrayContaining(['Prompt', expect.stringMatching(/^Schedule:/)]));
     expect(promptCloudRecord(job.id)!.approval!.spec.prompt).toBe('Go.');
+    // The host is told, so it can say its copy is behind where this Mac stays shut.
+    expect(commands().filter((c) => c.cmd === 'prompt-seen').at(-1)).toMatchObject({ version: 'unapproved' });
   });
 
   it('pauses it in the cloud when it is turned off here', async () => {

@@ -196,14 +196,14 @@ export class HostPromptFiles {
    * could not be kept, or null. A set the Mac replaced during the run stays:
    * this run says nothing of it.
    */
-  keepState(spec: PromptAutomationSpec, sent: SentFiles, left: Pick<RunReturn, 'state' | 'command'>): string | null {
+  keepState(spec: PromptAutomationSpec, sent: SentFiles, left: Pick<RunReturn, 'state' | 'command' | 'problem'>): string | null {
     if (!spec.uses.state.length) return null;
     const held = this.state(spec.id);
     if ((held?.seq ?? 0) !== sent.stateSeq) return null;
     // A command of its own that did not succeed may have left its files half written.
     if (spec.uses.command && !left.command?.counted) return 'its command did not succeed';
     const returned = left.state;
-    if (!returned) return 'your cloud workspace returned no state';
+    if (!returned) return left.problem ? `your cloud workspace could not collect its state: ${left.problem}` : 'your cloud workspace returned no state';
     const problem = stateProblem(spec.uses, returned);
     if (problem) return problem;
     try {

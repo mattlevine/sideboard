@@ -313,6 +313,29 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     expect((await t.ended(1)).promptRun).toEqual({ run: 'r1' });
   });
 
+  it('lets a run post to its one chat, and keeps what it posted for the host', async () => {
+    const t = await setup();
+    await t.fire({ postsTo: 'Stock room' });
+    const stand = await t.turn(1);
+    expect(stand.spec.argv.join('\n')).toContain('only “Stock room” can be posted to');
+    expect(await stand.tools()).toContain('send_to_chat');
+    expect((await stand.tool('send_to_chat', { ref: 'anything', prompt: 'Two widgets are out of stock.' })).isError).not.toBe(true);
+    stand.finish();
+    await t.ended(1);
+    const conn = stack!.host.router.control(t.m.machineId)!;
+    const reply = await ws!.workspaces.ask(t.m.machineId, (id) => conn.send({ type: 'run-return', id, run: 'r1', part: 0 }));
+    expect(JSON.parse((reply.body as { data: string }).data)).toMatchObject({ run: 'r1', posted: 'Two widgets are out of stock.' });
+  });
+
+  it('offers no posting to a run that posts nowhere', async () => {
+    const t = await setup();
+    await t.fire();
+    const stand = await t.turn(1);
+    expect((await stand.tool('send_to_chat', { prompt: 'x' })).text).not.toContain('Posted');
+    stand.finish();
+    await t.ended(1);
+  });
+
   it('takes no run that names files which are not there', async () => {
     const t = await setup();
     expect(await t.fire({ bundle: 'b'.repeat(43) })).toMatchObject({ state: 'refused', outcome: { reason: expect.stringContaining('cannot take a run’s files') } });

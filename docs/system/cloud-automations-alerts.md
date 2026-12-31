@@ -1,6 +1,6 @@
 # Cloud automations: alerts, history and a dead watch
 
-What happens after a command automation runs in the person's cloud. All of it needs a host that [lists `automations`](cloud-automations-run.md#one-switch). Code: `cloud/host/host-automation-alerts.ts`, `host-alert-store.ts`, `host-alert-ops.ts`, `relay/deadman.ts`, `cloud/client/alerts-client.ts`, `cloud/automation/mac-alerts.ts`, `alert-wire.ts`, `apps/mobile/phone-cloud-automations.ts`. Who fires what: [cloud-automations-claims.md](cloud-automations-claims.md). The pushes: [cloud-push.md](cloud-push.md).
+What happens after an automation runs in the person's cloud (most of it is a command automation's; a prompt run's is [below](#prompt-runs)). All of it needs a host that [lists `automations`](cloud-automations-run.md#one-switch). Code: `cloud/host/host-automation-alerts.ts`, `host-alert-store.ts`, `host-alert-ops.ts`, `relay/deadman.ts`, `cloud/client/alerts-client.ts`, `cloud/automation/mac-alerts.ts`, `alert-wire.ts`, `apps/mobile/phone-cloud-automations.ts`. Who fires what: [cloud-automations-claims.md](cloud-automations-claims.md). The pushes: [cloud-push.md](cloud-push.md).
 
 ## The host raises, not a model
 
@@ -12,6 +12,20 @@ A run that is not quiet becomes one stored alert per occurrence, pushed once wit
 | `onAutomationOutcome(host, outcome)` | The claims: a run that counted, on either side, and a lost run that may not be repeated. That word of a lost run is the only one the person gets, so one the list cannot take is kept (ids and times, `automation-lost.json`) and tried at each tick |
 | `responderHooks(host, alertId)` | Give to `createResponder`: each new record lands on the card and pushes once, by record id. Refusals are not listed or pushed |
 | `addReport(host, alertId, report or null)` | The [responder's call](cloud-automations-responder.md#after-a-run) |
+
+## Prompt runs
+
+Raised by `host-prompt-automation-report.ts` from what the run left, never from the agent's reply ([cloud-automations-prompts.md](cloud-automations-prompts.md#what-a-run-tells)). A question the run asks pushes as any cloud chat's does.
+
+| Alert | When | Again |
+|---|---|---|
+| A finding | The command's output is not quiet, or the run posted to its chat | Each run |
+| Its command failed | The approved command did not succeed. The run does not count, so no `did not run` alert is raised beside it | Once a day for the same output |
+| Did not run | As above, and where the approved command never ran or its output could not be read | Once a day for the same reason |
+| Could not find files | The run looked under the Mac's home for paths that are not there | Daily, while it happens |
+| Post not answered | The turn that answers a run's post failed or ran out of time | Daily, while it happens |
+
+State not kept says why the workspace could not collect it. **Behind your Mac** also covers a prompt automation: after 5 minutes of the Mac having newer files than the host holds, or a change that waits for the person's approval (`prompt-seen` with `unapproved`). Stopped is the same watch: a run whose command failed does not count towards it.
 
 ## The watch
 
@@ -42,7 +56,7 @@ Messages are `automation-alerts`, `automation-alert` and `automation-alert-act`.
 | Act | Rule |
 |---|---|
 | Dismiss | Hides one raise, on every device. A later raise of the same alert shows again |
-| Pause | The host's own flag, not the Mac's paused wish: it stops the run. The Mac, on hearing of it, turns its local automation off, so only the Mac's Enable resumes it. A new approval does not lift it |
+| Pause | The host's own flag, not the Mac's paused wish: it stops the run. The Mac, on hearing of it, turns its local automation off, so only the Mac's Enable resumes it. A new approval does not lift it, and for a prompt automation the Mac's own pause takes it over only once the Mac has listed it |
 | Approve, Undo | Signed by the device over the alert, record, host and time (10 minutes), checked against the keys enrolled now. Sent through `responderControls`, which applies the action's own checks |
 | Delivered | The owner Mac only |
 

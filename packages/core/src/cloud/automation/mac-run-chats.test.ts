@@ -1,5 +1,5 @@
 /** F17 P3: which chats of an automation's cloud runs come home, and as what. All made up. */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -54,7 +54,7 @@ function ran(chatId: string, reply: string, over: Partial<CloudChatView> = {}): 
 }
 
 const here = () => [...made].filter((chatId) => readThread(chatId));
-const chats = () => macRunChats({ client: () => client, manages: () => true, now: () => (clock += 60_000) });
+const chats = () => macRunChats({ client: () => client, manages: () => true, dir: () => appData, now: () => (clock += 60_000) });
 
 beforeEach(() => {
   appData = mkdtempSync(join(tmpdir(), 'run-chats-'));
@@ -169,7 +169,7 @@ describe('chats of cloud runs', () => {
 
   it('does nothing where this copy of Sideboard did not approve', async () => {
     ran('auto_found', 'Bed 4 is dry.');
-    await macRunChats({ client: () => client, manages: () => false }).pass();
+    await macRunChats({ client: () => client, manages: () => false, dir: () => appData }).pass();
     expect(here()).toEqual([]);
   });
 
@@ -204,5 +204,40 @@ describe('chats of cloud runs', () => {
       expect(out).not.toContain('```');
       expect(out).not.toMatch(/~~~[ \t]*(?!text )[a-z<]/i);
     }
+  });
+
+  it('brings what is new of the chat a run’s posts go to, each time', async () => {
+    ran('resp_made0001', 'Two are out of stock.');
+    const bring = chats();
+    await bring.pass();
+    await bring.pass();
+    const first = readThread('resp_made0001')!.messages.map((m) => m.text);
+    expect(first.filter((t) => t === 'Two are out of stock.')).toHaveLength(1);
+    expect(readThread('resp_made0001')!.status).toBe('idle');
+    row.chats.resp_made0001!.turn = { turnId: 'next', state: 'done' };
+    pages.set('resp_made0001', [...pages.get('resp_made0001')!, { role: 'agent', text: 'OK', ts: ts(30) }]);
+    await bring.pass();
+    const then = readThread('resp_made0001')!.messages.map((m) => m.text);
+    expect(then).toHaveLength(first.length + 1);
+    expect(then.at(-2)).toBe('OK');
+    // It is no run of its own, and stays where the person can see it.
+    expect(readThread('resp_made0001')!.status).toBe('idle');
+    expect(getSchedule(id)!.runs).toEqual([]);
+  });
+
+  it('brings a chat of a retired workspace home from the copy kept of it', async () => {
+    row.lifecycle = 'archiving';
+    const bring = chats();
+    // Being retired with no copy here yet: not all home.
+    await expect(bring.home(id)).resolves.toBe(false);
+    mkdirSync(join(appData, 'archive'), { recursive: true });
+    const chat = { chatId: 'auto_kept', title: 'Morning check', turns: [{ turnId: 'k', state: 'done' }] };
+    const transcript = [{ role: 'agent', text: 'Bed 4 is dry.', ts: ts(1) }];
+    writeFileSync(join(appData, 'archive', 'ws_madeupmade.json'), JSON.stringify({ workspaceId: row.workspaceId, promptAutomation: id, records: [{ chat, transcript }] }));
+    made.add('auto_kept');
+    await expect(bring.home(id)).resolves.toBe(true);
+    expect(readThread('auto_kept')!.messages.map((m) => m.text)).toContain('Bed 4 is dry.');
+    await expect(bring.home(id)).resolves.toBe(true);
+    expect(getSchedule(id)!.runs).toHaveLength(1);
   });
 });

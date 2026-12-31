@@ -32,7 +32,15 @@ export type PromptRunPayload = {
   planMode: boolean | null;
   /** Stash what is there and go back to the default branch first. Never for a chat it continues. */
   reset: boolean;
+  /** The title of the chat the run posts to: it has `send_to_chat` for it. Unset: it posts nowhere. */
+  postsTo?: string;
 };
+
+/** The chats a cloud starts for runs that post to one it does not have. A Mac brings these home as they grow. */
+export const RESPONSE_CHAT_PREFIX = 'resp_';
+
+/** What one run posts, over all its calls. It goes back with the run's return, never the journal. */
+export const RUN_POST_MAX_CHARS = 20_000;
 
 /** Added to the body of the `turn` event that ends a run's turn. */
 export type PromptRunEnd = {

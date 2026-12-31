@@ -350,6 +350,35 @@ describe('what a run left, asked for while it is still being taken', () => {
   });
 });
 
+describe('what a run left, asked for before its turn has ended', () => {
+  it('is the command’s record and what was posted, and nothing of its state', async () => {
+    const { root } = machine();
+    const bundle = rigBundle([rigFile(SEEN, '1', 'state')]);
+    const command = { attempts: [{ status: 'exit0', output: 'LOW: 2 widgets left' }], quiet: false, counted: true };
+    const folders = new RunFolders({
+      storeDir: join(root, 'store'),
+      ops: {
+        run: async (job) =>
+          job.op === 'lay'
+            ? { place: { run: bundle.run, home: RIG_HOME, macPath: null, cwd: RIG_HOME, state: [SEEN], command: { command: 'check', cwd: RIG_HOME, timeoutMinutes: 1 }, tracer: [] } }
+            : { command },
+      },
+      say: () => {},
+      counted: () => null,
+      posted: () => 'Two widgets are out of stock.',
+      working: () => true,
+      busy: () => {},
+    });
+    const sent = folders.receive({ run: bundle.run, part: 0, parts: 1, data: JSON.stringify(bundle) });
+    if (!sent?.ok) throw new Error('not taken');
+    expect(await folders.returnPart(bundle.run, 0)).toMatchObject({ ok: false });
+    await folders.lay(sent.bundle, { macPath: null, sealed: false }, {}, () => false);
+    const answer = await folders.returnPart(bundle.run, 0);
+    if (!answer.ok) throw new Error(answer.error);
+    expect(parseRunReturn(answer.data, bundle)).toEqual({ v: 2, run: bundle.run, state: null, command, missing: [], posted: 'Two widgets are out of stock.' });
+  });
+});
+
 describe('a lay that fails', () => {
   it('is cleared before the next run, which names no files, resets', async () => {
     const { sys, root, at } = machine();

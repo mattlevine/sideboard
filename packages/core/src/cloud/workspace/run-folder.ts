@@ -64,8 +64,8 @@ const KEPT_BUNDLES = 4;
 /** How much of the command's output the agent is told. */
 const SAID_CHARS = 20_000;
 
-/** The run the folder was laid for, as the host's store has it. */
-type Current = { run: string; place: RunPlace; collected?: CollectedRun };
+/** The run the folder was laid for, as the host's store has it. `command`: its record, as soon as it ran. */
+type Current = { run: string; place: RunPlace; command?: CollectedRun['command']; collected?: CollectedRun };
 
 export type RunFoldersDeps = {
   storeDir: string;
@@ -74,6 +74,8 @@ export type RunFoldersDeps = {
   say(line: string): void;
   /** Whether a run's turn ended well; null while it has none that ended. */
   counted(run: string): boolean | null;
+  /** What a run posted to its chat. */
+  posted?(run: string): string | null;
   /** A turn is running or about to: nothing of the agent's is ended. */
   working(): boolean;
   /** Its files are being collected: the machine is not idle. */
@@ -206,25 +208,31 @@ export class RunFolders {
       `This run has its files where their Mac has them, with ~ meaning the same. Source and instruction files are read-only; write only to the state files${place.state.length ? ` (${place.state.join(', ')})` : ''}.`,
     ];
     if (boot.sealed) said.push('This run has no web search, web fetch or HTML artifacts.');
-    if (place.command) said.push(await this.runCommand(place.command.command, env, stopped));
+    if (place.command) {
+      const ran = await this.runCommand(place.command.command, env, stopped);
+      // Kept before the turn: the host can take it from a run whose turn never ends.
+      this.write('current.json', JSON.stringify({ run: place.run, place, command: ran.record } satisfies Current));
+      said.push(ran.said);
+    }
     return said.join('\n');
   }
 
-  private async runCommand(command: string, env: Record<string, string>, stopped: () => boolean): Promise<string> {
+  private async runCommand(command: string, env: Record<string, string>, stopped: () => boolean): Promise<{ record: CollectedRun['command']; said: string }> {
     const abort = (this.command = new AbortController());
     const watch = setInterval(() => stopped() && abort.abort(), 500);
     try {
-      const answer = (await this.ops().run({ op: 'command', env }, abort.signal)) as { command: { attempts: { status: string; output: string }[] } | null };
+      const answer = (await this.ops().run({ op: 'command', env }, abort.signal)) as { command: CollectedRun['command'] };
       if (abort.signal.aborted) throw new Error('the automation’s command was stopped');
       const last = answer.command?.attempts.at(-1);
       if (!last) throw new Error('the automation’s command did not run');
       const output = last.output.length > SAID_CHARS ? `…${last.output.slice(-SAID_CHARS)}` : last.output;
-      return [
+      const said = [
         `The automation’s command (${command}) has already run for this run, as its own user, which owns the state files: do not run it again, and do not write them. It ended ${last.status} and printed:`,
         '<command-output>',
         output.trimEnd(),
         '</command-output>',
       ].join('\n');
+      return { record: answer.command, said };
     } finally {
       clearInterval(watch);
       this.command = null;
@@ -278,18 +286,28 @@ export class RunFolders {
     return this.collecting;
   }
 
-  /** `run-return`: what the run leaves, in parts. */
+  /**
+   * `run-return`: what the run leaves, in parts. While its turn still goes, or
+   * where the rest could not be read, the command's record and nothing else.
+   */
   async returnPart(run: string, part: number): Promise<RunReturnAnswer> {
     const ended = this.deps.counted(run);
-    if (ended === null) return { ok: false, error: 'this run has not ended here' };
-    // Asked after a restart, or after a collection that failed.
-    this.finish(run);
-    await this.settled();
+    if (ended !== null) {
+      // Asked after a restart, or after a collection that failed.
+      this.finish(run);
+      await this.settled();
+    }
     const current = this.current();
-    if (current?.run === run && !current.collected) return { ok: false, error: 'what the run left could not be read' };
+    const mine = current?.run === run ? current : null;
     // A run that never got as far as its files leaves nothing.
-    const got = current?.run === run ? current.collected! : null;
-    const answer: RunReturn = { v: 2, run, state: got?.state ?? null, command: got?.command ?? null, missing: got?.missing ?? [] };
+    const got = ended === null ? undefined : mine?.collected;
+    const command = got?.command ?? mine?.command ?? null;
+    if (ended === null && !command) return { ok: false, error: 'this run has not ended here' };
+    const unread = ended !== null && mine && !got;
+    if (unread && !command) return { ok: false, error: 'what the run left could not be read' };
+    const problem = unread ? 'what the run left could not be read' : got?.problem;
+    const posted = this.deps.posted?.(run);
+    const answer: RunReturn = { v: 2, run, state: got?.state ?? null, command, missing: got?.missing ?? [], ...(problem ? { problem } : {}), ...(posted ? { posted } : {}) };
     const parts = runParts(answer);
     const data = Number.isInteger(part) ? parts[part] : undefined;
     return data === undefined ? { ok: false, error: 'no such part' } : { ok: true, parts: parts.length, data };

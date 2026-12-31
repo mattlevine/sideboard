@@ -97,7 +97,9 @@ export async function processCloudRows(client: CloudClient, opts: { dir: string;
     if (row.lifecycle !== 'archiving') continue;
     const done = await keepArchiveCopy(client, row.workspaceId, async (records, hash) => {
       mkdirSync(join(opts.dir, 'archive'), { recursive: true, mode: 0o700 });
-      writeDurable(archivePath(opts.dir, row.workspaceId), `${JSON.stringify({ workspaceId: row.workspaceId, hash, records, keptAt: Date.now() })}\n`);
+      // Whose run chats these are, so those not home yet still come (automation/mac-run-chats.ts).
+      const whose = row.promptAutomation ? { promptAutomation: row.promptAutomation } : {};
+      writeDurable(archivePath(opts.dir, row.workspaceId), `${JSON.stringify({ workspaceId: row.workspaceId, ...whose, hash, records, keptAt: Date.now() })}\n`);
     }).catch(() => null);
     if (done?.deleted) archived.push(row.workspaceId);
   }

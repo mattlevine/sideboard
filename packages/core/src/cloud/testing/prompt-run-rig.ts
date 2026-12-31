@@ -40,6 +40,8 @@ export type RigState = {
   behave: Behave;
   swallow: number;
   refuse: string | null;
+  /** Refuses the next operation only. */
+  refuseNext: string | null;
   ops: RunOp[];
   ran: Map<string, string>;
   /** Every bundle a machine was sent, as text. */
@@ -136,7 +138,9 @@ export class Stand {
       this.channel?.send({ type: 'reply', id: message.id, body });
     } else if (message.type === 'run-return') {
       if (message.part === 0) {
-        const back = this.rig.returns(this.rig.bundles.map((t) => parseRunBundle(t)!).filter((b) => b.run === message.run).at(-1)!);
+        // A run that was sent no files has no bundle, and may still leave something.
+        const bundle = this.rig.bundles.map((t) => parseRunBundle(t)!).filter((b) => b.run === message.run).at(-1);
+        const back = this.rig.returns(bundle ?? ({ run: message.run, files: [] } as unknown as RunBundle));
         this.outgoing = back === null ? [] : typeof back === 'string' ? [back] : runParts(back);
       }
       const data = this.outgoing[message.part];
@@ -151,6 +155,11 @@ export class Stand {
       // An answer that never arrives: the host sends it again.
       if (this.rig.swallow > 0) return void this.rig.swallow--;
       const refused = (reason: string) => this.channel?.send({ type: 'op-result', opId: op.opId, state: 'refused', outcome: { reason } });
+      const next = this.rig.refuseNext;
+      if (next !== null) {
+        this.rig.refuseNext = null;
+        return void refused(next);
+      }
       if (this.rig.refuse !== null) return void refused(this.rig.refuse);
       // A workspace keeps receipts across its stops: a run it has is answered, not run again.
       const had = this.rig.ran.get(op.opId);
@@ -238,6 +247,7 @@ export async function promptRig(opts: RigOptions = {}) {
     behave: finishes,
     swallow: 0,
     refuse: null,
+    refuseNext: null,
     ops: [],
     ran: new Map(),
     bundles: [],
@@ -428,6 +438,9 @@ export async function promptRig(opts: RigOptions = {}) {
     /** The workspaces refuse the runs they are sent, with this reason. */
     set refuse(reason: string | null) {
       rig.refuse = reason;
+    },
+    set refuseNext(reason: string | null) {
+      rig.refuseNext = reason;
     },
     async close() {
       for (const stand of stands.values()) stand.close();

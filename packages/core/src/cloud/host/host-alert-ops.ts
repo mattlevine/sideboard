@@ -30,7 +30,7 @@ import { responderControls } from './host-responder.js';
 const LISTED = 100;
 const LISTED_RUNS = 200;
 
-function list(host: CloudHost): CloudAlertList {
+function list(host: CloudHost, client: string): CloudAlertList {
   const { store } = alertsOf(host);
   const index = store.index();
   const watched = automationStore(host).watched();
@@ -43,6 +43,7 @@ function list(host: CloudHost): CloudAlertList {
   // What the Mac has not had is listed however old: it asks this before it takes the cloud's state.
   const findings = index.alerts.filter((a) => a.kind === 'alert');
   const owed = new Set([...findings.filter((a) => !a.delivered).slice(-LISTED), ...findings.filter((a) => a.hasReport && !a.reportDelivered).slice(-LISTED)]);
+  if (client === host.state.owner) promptStore(host).phonePausesSeen(all.filter((w) => w.phonePaused).map((w) => w.id));
   return {
     alerts: index.alerts.filter((a, i) => i < LISTED || a.kind !== 'alert' || owed.has(a)).map((a) => store.row(a)),
     runs: index.runs.slice(0, LISTED_RUNS).map(({ loud: _loud, approved: _approved, ...run }) => run),
@@ -121,7 +122,7 @@ export async function handleAlertOp(host: CloudHost, channel: string, row: HostS
   const req = String(message.req ?? '').slice(0, 64);
   const type = alertReplyType(req);
   if (!automationsListed(hostListsOf(host.opts)) || !row.client) return host.reply(channel, { type: 'error', op: message.type, message: 'unknown operation' });
-  if (message.type === ALERT_MESSAGES.list) return host.reply(channel, { type, ...list(host) });
+  if (message.type === ALERT_MESSAGES.list) return host.reply(channel, { type, ...list(host, row.client) });
   if (message.type === ALERT_MESSAGES.get) return host.reply(channel, { type, alert: alertsOf(host).store.alert(String(message.id ?? '')) });
   host.reply(channel, { type, ...(await act(host, row, message)) });
 }

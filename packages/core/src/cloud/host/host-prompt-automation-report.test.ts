@@ -1,0 +1,245 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { ALERT_MESSAGES, alertReplyType } from '../automation/alert-wire.js';
+import { UNAPPROVED_VERSION } from '../automation/upload-wire.js';
+import { until } from '../testing/cloud-stack.js';
+import { HOUR, MIN, promptRig, type Behave, type PromptRig } from '../testing/prompt-run-rig.js';
+import { USES_NOTHING } from '../testing/run-uses-fixture.js';
+import { RESPONSE_CHAT_PREFIX } from '../workspace/prompt-run-wire.js';
+import type { RunCommandRecord, RunReturn } from '../workspace/run-folder-wire.js';
+import { alertsOf, COMMAND_FAILED } from './host-automation-alerts.js';
+import { promptStore } from './host-prompt-automation-store.js';
+
+/** A cloud run tells the owner what it found, and silence is noticed (docs/system/cloud-automations-alerts.md). */
+
+let open: PromptRig | null = null;
+afterEach(async () => {
+  await open?.close();
+  open = null;
+});
+
+const rig = async () => (open = await promptRig());
+const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
+const recorded = (r: PromptRig, n: number) => until(() => r.runsOf().length === n, 8000, `${n} runs recorded`);
+const sent = (r: PromptRig, n: number) => until(() => r.ops().length === n, 8000, `${n} operations sent`);
+const rested = (r: PromptRig) => until(() => r.rows()[0]?.state === 'stopped', 8000, 'the machine stopped');
+/** Every alert of a finding or a failure, with its text. */
+const told = (r: PromptRig) => r.alerts().map((a) => ({ kind: a.kind, title: a.title, text: alertsOf(r.stack.host).store.alert(a.id)!.text }));
+const pushes = (r: PromptRig, kind: string) => r.pushed.filter((k) => k === kind).length;
+
+const POSTS = { ...USES_NOTHING, postsTo: { chatId: 'chat-1', title: 'Stock room', agent: 'claude' as const, model: null } };
+const SCRIPT = '/Users/alex/code/widgets/check.py';
+const CHECKS = { ...USES_NOTHING, source: [SCRIPT], command: { command: `python3 ${SCRIPT}`, cwd: '/Users/alex/code/widgets', timeoutMinutes: 5 } };
+
+const printed = (output: string, over: Partial<RunCommandRecord> = {}): RunCommandRecord => ({ attempts: [{ status: 'exit 0', output }], quiet: false, counted: true, ...over });
+/** What a machine says a run left. */
+const leaves = (r: PromptRig, over: Partial<RunReturn>) => {
+  r.returns = (bundle) => ({ v: 2, run: bundle.run, state: [], command: null, missing: [], ...over });
+};
+const fire = async (r: PromptRig, n: number) => {
+  r.pass(2 * HOUR);
+  await recorded(r, n);
+  await rested(r);
+};
+
+describe('a post to a chat the cloud does not have', () => {
+  it('goes to one chat that says so, made once and used again', async () => {
+    const r = await rig();
+    await r.put(r.spec({ uses: POSTS }));
+    leaves(r, { posted: 'Two widgets are out of stock.' });
+    await fire(r, 1);
+    await fire(r, 2);
+
+    const [run, post, , again] = r.ops();
+    expect(r.ops()).toHaveLength(4);
+    expect(run!.payload.postsTo).toBe('Stock room');
+    expect(post!.payload).toMatchObject({ title: 'Stock room (cloud)', reset: false, bundle: null, run: `${run!.payload.run}-post` });
+    expect(post!.payload.chatId.startsWith(RESPONSE_CHAT_PREFIX)).toBe(true);
+    expect(post!.payload.text).toContain('Your cloud does not have the chat “Stock room”');
+    expect(post!.payload.text).toContain('Two widgets are out of stock.');
+    expect(again!.payload.chatId).toBe(post!.payload.chatId);
+    expect(post!.target).toBe(run!.target);
+    // Each finding is its own alert, pushed to the phone.
+    expect(told(r).map((a) => a.title)).toEqual(['Morning notes has an alert', 'Morning notes has an alert']);
+    expect(pushes(r, 'alert')).toBe(2);
+    expect(r.runsOf().every((x) => x.ok)).toBe(true);
+  });
+
+  it('starts another when that chat was archived', async () => {
+    const r = await rig();
+    await r.put(r.spec({ uses: POSTS }));
+    leaves(r, { posted: 'Two widgets are out of stock.' });
+    r.behave = (stand, op) => {
+      stand.turn(op, 'done');
+      // The workspace has that chat archived: only the post is refused.
+      if (!op.payload.run.endsWith('-post')) r.refuseNext = 'archived';
+    };
+    r.pass(2 * HOUR);
+    await recorded(r, 1);
+    await sent(r, 3);
+    const [, first, second] = r.ops();
+    expect(second!.payload.chatId).not.toBe(first!.payload.chatId);
+    expect(second!.opId).not.toBe(first!.opId);
+    expect(told(r).map((a) => a.title)).toEqual(['Morning notes has an alert']);
+  });
+
+  it('is said to be unanswered when its turn fails', async () => {
+    const r = await rig();
+    await r.put(r.spec({ uses: POSTS }));
+    leaves(r, { posted: 'Two widgets are out of stock.' });
+    r.behave = (stand, op) => stand.turn(op, op.payload.run.endsWith('-post') ? 'failed' : 'done');
+    await fire(r, 1);
+    expect(told(r).map((a) => a.title).sort()).toEqual(['Morning notes has an alert', 'Morning notes: its post was not answered']);
+    expect(r.runsOf()[0]!.ok).toBe(true);
+  });
+
+  it('sends nothing for a run that found nothing', async () => {
+    const r = await rig();
+    await r.put(r.spec({ uses: POSTS }));
+    await fire(r, 1);
+    expect(r.ops()).toHaveLength(1);
+    expect(r.alerts()).toEqual([]);
+  });
+});
+
+describe('the approved command’s own output', () => {
+  it('is told, and posted, when the agent says nothing of it', async () => {
+    const r = await rig();
+    await r.put(r.spec({ uses: { ...CHECKS, postsTo: POSTS.postsTo } }));
+    leaves(r, { command: printed('LOW: 2 widgets left') });
+    await fire(r, 1);
+    expect(told(r)).toEqual([{ kind: 'alert', title: 'Morning notes has an alert', text: expect.stringContaining('LOW: 2 widgets left') }]);
+    expect(pushes(r, 'alert')).toBe(1);
+    expect(r.ops()).toHaveLength(2);
+    expect(r.ops()[1]!.payload.text).toContain('LOW: 2 widgets left');
+    expect(r.runsOf()[0]!.ok).toBe(true);
+  });
+
+  it('says nothing when it was OK', async () => {
+    const r = await rig();
+    await r.put(r.spec({ uses: CHECKS }));
+    leaves(r, { command: printed('OK', { quiet: true }) });
+    await fire(r, 1);
+    expect(r.alerts()).toEqual([]);
+    expect(r.runsOf()[0]!.ok).toBe(true);
+  });
+
+  it('makes a run that never ran it a failed one', async () => {
+    const r = await rig();
+    await r.put(r.spec({ uses: CHECKS }));
+    await fire(r, 1);
+    expect(r.runsOf()[0]).toMatchObject({ ok: false, error: 'its command did not run' });
+    expect(told(r)).toEqual([{ kind: 'alert', title: 'Morning notes did not run', text: 'its command did not run' }]);
+    expect(pushes(r, 'alert')).toBe(1);
+  });
+
+  it('says a command that keeps failing once a day, and pushes when no run is good in 3 intervals', async () => {
+    const r = await rig();
+    await r.put(r.spec({ uses: CHECKS }));
+    leaves(r, { command: printed('Traceback: no such list', { counted: false, attempts: [{ status: 'exit 1', output: 'Traceback: no such list' }] }) });
+    // A few minutes at a time: a longer gap is time the host was down, which the watch does not count.
+    for (let i = 0; i < 130 && pushes(r, 'stopped') === 0; i++) {
+      r.pass(4 * MIN);
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+    expect(pushes(r, 'stopped')).toBe(1);
+    expect(r.runsOf().length).toBeGreaterThan(1);
+    expect(r.runsOf().every((x) => x.error === COMMAND_FAILED)).toBe(true);
+    expect(told(r).filter((a) => a.kind === 'alert').map((a) => a.title)).toEqual(['Morning notes: its command failed']);
+  }, 30_000);
+
+  it('is told of a run that was cut off', async () => {
+    const r = await rig();
+    await r.put(r.spec({ uses: CHECKS }));
+    leaves(r, { state: null, command: printed('LOW: 2 widgets left') });
+    r.behave = (stand, op) => stand.turn(op, 'running');
+    r.pass(2 * HOUR);
+    await sent(r, 1);
+    await settle();
+    r.pass(61 * MIN);
+    await recorded(r, 1);
+    expect(r.runsOf()[0]!.ok).toBe(false);
+    await until(() => told(r).some((a) => a.text.includes('LOW: 2 widgets left')), 5000, 'the output told');
+  });
+});
+
+describe('a run that finished while the host was down', () => {
+  it('is told and posted when it is back', async () => {
+    const r = await rig();
+    await r.put(r.spec({ uses: { ...CHECKS, postsTo: POSTS.postsTo } }));
+    leaves(r, { command: printed('LOW: 2 widgets left') });
+    r.behave = (stand, op) => stand.turn(op, 'running');
+    r.pass(2 * HOUR);
+    await sent(r, 1);
+    await settle();
+    const stand = [...r.stands.values()][0]!;
+    const op = r.ops()[0]!;
+    await r.restart(() => stand.turn(op, 'done'));
+    await settle();
+    r.behave = (s, o) => s.turn(o, 'done');
+    r.tick();
+    await recorded(r, 1);
+    await sent(r, 2);
+    expect(r.ops()[1]!.payload.text).toContain('LOW: 2 widgets left');
+    expect(told(r).map((a) => a.title)).toEqual(['Morning notes has an alert']);
+  });
+});
+
+describe('what a run could not do', () => {
+  it('names the files that were not there', async () => {
+    const r = await rig();
+    await r.put(r.spec({ uses: { ...USES_NOTHING, instructions: ['/Users/alex/.notes/how.md'] } }));
+    leaves(r, { missing: ['/Users/alex/.notes/old-list.csv'] });
+    await fire(r, 1);
+    expect(told(r)).toEqual([{ kind: 'alert', title: 'Morning notes could not find files', text: expect.stringContaining('/Users/alex/.notes/old-list.csv') }]);
+  });
+
+  it('says why state was not collected', async () => {
+    const r = await rig();
+    await r.put(r.spec({ uses: { ...USES_NOTHING, state: ['/Users/alex/.notes/seen.json'] } }));
+    leaves(r, { state: null, problem: 'the folder is over its size limit' });
+    await fire(r, 1);
+    await until(() => r.alerts().length === 1, 5000, 'the alert');
+    expect(told(r)[0]).toMatchObject({ title: 'Morning notes did not keep its state', text: expect.stringContaining('the folder is over its size limit') });
+  });
+
+  it('says when the cloud’s copy is behind the Mac’s', async () => {
+    const r = await rig();
+    await r.put();
+    await r.send({ cmd: 'prompt-seen', id: 'morning-notes', version: UNAPPROVED_VERSION });
+    r.tick();
+    expect(pushes(r, 'behind')).toBe(0);
+    r.pass(2 * MIN);
+    r.pass(6 * MIN);
+    await until(() => pushes(r, 'behind') === 1, 5000, 'behind pushed');
+    expect(told(r)).toEqual([{ kind: 'behind', title: 'Morning notes in your cloud is behind your Mac', text: expect.stringContaining('an earlier version') }]);
+  });
+});
+
+describe('a pause from the phone', () => {
+  /** The Mac asks what the cloud holds, as it does before it uploads. */
+  const looks = (r: PromptRig) => r.mac.request({ type: ALERT_MESSAGES.list, req: 'l' }, [alertReplyType('l')], 5000);
+  const phonePaused = (r: PromptRig) => promptStore(r.stack.host).watched()[0]!.phonePaused;
+
+  it('survives an upload from a Mac that looked before it was made', async () => {
+    const r = await rig();
+    await r.put();
+    promptStore(r.stack.host).pauseFromPhone('morning-notes');
+    await r.send({ cmd: 'prompt-pause', id: 'morning-notes', paused: true });
+    await r.put(r.spec(), true);
+    await r.send({ cmd: 'prompt-pause', id: 'morning-notes', paused: false });
+    expect(phonePaused(r)).toBe(true);
+    r.pass(5 * HOUR);
+    await settle();
+    expect(r.ops()).toEqual([]);
+  });
+
+  it('is taken over by the Mac’s own once the Mac has been told of it', async () => {
+    const r = await rig();
+    await r.put();
+    promptStore(r.stack.host).pauseFromPhone('morning-notes');
+    await looks(r);
+    await r.send({ cmd: 'prompt-pause', id: 'morning-notes', paused: true });
+    await r.send({ cmd: 'prompt-pause', id: 'morning-notes', paused: false });
+    expect(phonePaused(r)).toBe(false);
+  });
+});

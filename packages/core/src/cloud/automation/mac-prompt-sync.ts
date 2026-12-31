@@ -25,7 +25,7 @@ import { inventoryChanges } from './inventory/take-inventory.js';
 import { privateDirs, asUpload } from './mac-grant.js';
 import { tokenProblem } from './mac-prompt-approval.js';
 import { rememberPromptRows } from './mac-prompt-source.js';
-import { sealedText } from './mac-prompt-spec.js';
+import { promptSpecChanges, sealedText } from './mac-prompt-spec.js';
 import { readOnlyPaths, readRunFiles, uploadRunFiles } from './mac-run-files.js';
 import { MacStateFiles, type StateGrant, type StateLink, type StateTurn } from './mac-state-files.js';
 import { fetchCloudState } from './mac-state-fetch.js';
@@ -42,7 +42,7 @@ import {
 } from './prompt-types.js';
 import { connectionsOf } from './run-uses.js';
 import type { AutomationFile } from './types.js';
-import { NEWER_SET, STALE_APPROVAL, UNREADABLE_VERSION, type AutomationCommand } from './upload-wire.js';
+import { NEWER_SET, STALE_APPROVAL, UNAPPROVED_VERSION, UNREADABLE_VERSION, type AutomationCommand } from './upload-wire.js';
 
 /** How often the host is asked while a trial run is owed. */
 const TRIAL_LOOK_MS = 15_000;
@@ -356,7 +356,10 @@ export class MacPromptSync {
       await upload({ cmd: 'prompt-put', approval, set: sign(), files: [...now.files, ...state], keys: token.keys, paused: true });
       this.sentKeys.set(id, JSON.stringify(token.keys));
     } else {
-      if (known.macVersion !== now.version) await this.send(client, id, { cmd: 'prompt-seen', id, version: now.version });
+      // A change that waits for the person is one the cloud is behind on too.
+      const unapproved = promptSpecChanges(spec, task, this.deps.inventory().chat).length > 0;
+      const seen = unapproved ? UNAPPROVED_VERSION : now.version;
+      if (known.macVersion !== seen) await this.send(client, id, { cmd: 'prompt-seen', id, version: seen });
       if (known.version === now.version) this.waiting.delete(id);
       else if (still) {
         const changes = await this.newReach(record, now.version, task);
