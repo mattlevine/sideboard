@@ -68,7 +68,7 @@ describe('the MCP broker after a takeover', { timeout: 30_000 }, () => {
     const { stack, origin, upA } = await setup();
     const a = await launchIn('a');
     await agentRpc(origin, 'srv-a', a.bearer, 'tools/list');
-    stack.host.machines.update('ws_alpha001', { promptAutomation: { id: 'p1', macPath: null } });
+    stack.host.machines.update('ws_alpha001', { promptAutomation: { id: 'p1', macPath: null, sealed: false } });
     stack.host.mcpBroker.gate.askMs = 600;
     const out = await agentRpc(origin, 'srv-a', a.bearer, 'tools/call', { name: 'close_issue', arguments: { id: 1 } });
     expect(rpcError(out.body)?.message).toMatch(/No one answered/);

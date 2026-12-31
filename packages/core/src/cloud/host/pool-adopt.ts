@@ -103,7 +103,7 @@ export async function adoptMachines(pool: WorkspacePoolManager, list: AdoptList 
       ...(isCloudHarnessId(m.metadata[LABELS.harness]) ? { harness: m.metadata[LABELS.harness] as CloudHarnessId } : a.harness ? { harness: a.harness } : {}),
       ...(kind ? { kind } : {}),
       // Its limits come back with it; the Mac path is only needed at boot, which it has had.
-      ...(m.metadata[LABELS.promptAutomation] ? { promptAutomation: { id: m.metadata[LABELS.promptAutomation]!, macPath: null } } : {}),
+      ...(m.metadata[LABELS.promptAutomation] ? { promptAutomation: { id: m.metadata[LABELS.promptAutomation]!, macPath: null, sealed: m.metadata[LABELS.openRun] !== '1' } } : {}),
       title: (a.repo || (hasNoCheckout(kind) ? 'Orchestration' : 'Cloud workspace')).slice(0, 200),
       volumeId: a.volumeId,
       createdAt: pool.now(),

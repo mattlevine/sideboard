@@ -6,14 +6,43 @@ Command automations can already run in the person's cloud ([cloud-automations-sa
 
 ## Decisions
 
-- **One claim layer for both kinds.** Who fires an occurrence is decided as in [cloud-automations-claims.md](cloud-automations-claims.md). The layer sees a `ClaimedAutomation` (`id`, `when`, `safeToRunTwice`, `runLimitMs`). A command grant is one as it stands. `claimedPrompt` makes one from a prompt spec: never safe to run twice, and 60 minutes instead of 25.
+- **One claim layer for both kinds.** Who fires an occurrence is decided as in [cloud-automations-claims.md](cloud-automations-claims.md). The layer sees a `ClaimedAutomation` (`id`, `when`, `safeToRunTwice`, `runLimitMs`). A command grant is one as it stands. `claimedPrompt` makes one from a prompt spec: never safe to run twice, and `promptRunLimitMs`: 60 minutes, or 15 for a schedule that can fire again within the hour.
 - **A prompt run is an ordinary cloud chat**, not a sandbox run. It gets its own messages, store and history; only the claims are shared.
 - **The switch is the approval.** The Mac signs a `PromptAutomationSpec` for one host with its device key, as for a command grant. A change to anything in it waits for the person. No agent tool or CLI command can sign.
 - **What the switch shows proves nothing.** `isCloudSwitchOn` is for display only: it does not check the record's `seal` or its signature, so an edited record reads as on. Sending takes `cloudApprovalSealMatches` on the `seal`, then `verifyGrant` or `verifyPromptSpec`.
 - **A spec fits one frame.** Its prompt and attachments travel whole in the `prompt-run` operation, and a workspace drops a frame over 1 MiB. `parsePromptSpec` refuses more than `PROMPT_CONTENT_BYTES_MAX` (768 KiB) of them, measured as they are encoded (`promptContentBytes`), not in characters.
-- **With a project** the run is a workspace of kind `automation`: a checkout, a shell and that project's cloud keys. **Without one** it is an `orchestration` chat: no checkout, no shell, Claude only.
+- **Every run is a workspace of kind `automation`, with a shell.** A project adds its checkout, GitHub and its cloud keys. With none there is no repository, no GitHub and no key, not the shared ones either (`hasNoRepo`, `launch-release.ts`). Any agent the cloud runs may run either.
+- **The spec says what the run uses** (`uses`, [below](#what-a-run-uses)), and carries `v: 2`. A spec of another version is refused.
 - **Every run is held to the takeover limits** (`takeoverLimits`, `cloud/host/machine-registry.ts`), as a workspace taken over from a silent Mac is.
 - **No device can make one.** `promptAutomation` on a create and the `automation` kind are dropped or refused from a device; only the host's own claim sets them.
+
+## What a run uses
+
+The Mac is to work this out and show it once, as the approval (`RunInventory`, `TakeInventory`); nothing does yet. `RunUses` is part of the signed spec. `parseRunUses` takes it on every side.
+
+| Field | What |
+|---|---|
+| `folder` | Where the run starts, at its Mac path |
+| `source`, `instructions` | Files it reads, read-only; `instructions` are the agent's instruction and memory files |
+| `state` | Files it writes, data only (`state-file-rule.ts`); they come back to the Mac |
+| `limits` | The connections it uses (`vercel`, `supabase`) and what each may be asked, as a command grant's |
+| `queries` | Every database query it may send, in the exact text: at most 100, 8,000 characters each and 100,000 together, with no hidden characters |
+| `projectKeys` | The project's cloud keys it gets, by name. Never a connection's token, GitHub's or an agent's own |
+| `mcp`, `tools` | Shared MCP servers by id; programs it needs |
+| `network` | `sealed` with the sites it may reach, or `open` |
+| `command` | A program the job always runs |
+| `postsTo` | The Mac chat it posts to, and the agent for a cloud chat that stands in for it |
+
+Files are single files under the Mac's home folder (`named-files.ts`), at most 50 together and 5 MB each for source and state. A path spelled as a folder is refused; the parser reads no disk, so a folder spelled like a file is the Mac's to refuse when it reads it (`readNamedFile`). Nor may a run name a file of keys or a sign-in, to read or to write (`secret-paths.ts`): `.env` files (also `prod.env` and the like), key, secrets and service-account files, the tools' sign-in folders, anything in `~/.claude` or `~/.codex` that is not an instruction or memory file, and `~/Library` outside synced documents, Sideboard's own app data with it. A command automation's files are checked as before.
+
+A site is a public host name; private names, GitHub, the connections' vendors and the agents' vendors are never listed.
+
+- **A sealed run** (`isSealedRun`) is to reach only its sites, its connections' vendor hosts and what its agent and GitHub need: no web tools, no GitHub writes, no HTML artifacts, no remote images.
+- **An open run holds nothing that reads data** (`readsData`): no connection, project key or MCP server. The parser refuses the mix.
+- **Database queries are pre-approved.** A run nobody watches may send an `sql` query only when the signed spec carries it, word for word (`queryAllowed`). The Mac is to read them from the approved source without running it, so one sent only when something is found is covered, and to show them with the rest; where it cannot read one, it says so (`RunInventory.notCovered`) and the cloud refuses that query. Nothing the run does adds one. A script that writes the date, or anything else that changes, into a query sends a text nobody approved: the database has to work it out (`now()`). Logs and metrics are bound by `limits`, not by their text.
+- **One machine is sealed or open for good** (`PromptAutomationRef.sealed`): a change makes a new workspace.
+
+Nothing enforces the sealed rules or the query list yet, so the host does not run a spec that needs them (below). Nor does it narrow to `projectKeys` and `mcp` yet: a run still gets every confirmed cloud-only key of its project and every shared MCP server offered to its workspace, also when its spec lists none. Narrowing both is the host's storage slice (below), and `host-prompt-automation-release.test.ts` fails if the feature is listed while either is not narrowed.
 
 ## A Mac that does not claim them
 
@@ -37,7 +66,9 @@ Before the claim layer counts the time limit against a run it is not following, 
 | File (`packages/core/src/`) | Holds |
 |---|---|
 | `cloud/automation/prompt-types.ts` | Spec, signed approval, upload commands, host row, Mac and host records, feature name, limits |
-| `cloud/automation/prompt-spec.ts` | `parsePromptSpec`, sign and verify, `claimedPrompt`, `parsePromptCommand` |
+| `cloud/automation/prompt-spec.ts` | `parsePromptSpec`, sign and verify, `promptVersionOf`, `promptRunLimitMs`, `claimedPrompt`, `parsePromptCommand` |
+| `cloud/automation/run-uses.ts`, `run-uses-spec.ts`, `secret-paths.ts` | What a run uses, the Mac inventory's shape, the parsers of both uses and files, and the files never named |
+| `cloud/workspace/run-folder-wire.ts` | A run's files to the workspace (`run-files`) and its state back (`run-return`), in parts |
 | `cloud/automation/cloud-switch.ts` | The label, and `isCloudSwitchOn(record)`. An existing command approval reads as on |
 | `cloud/automation/types.ts` | `ClaimedAutomation` |
 | `cloud/workspace/wire.ts` | `WorkspaceKind`, `hasNoCheckout`, `PromptAutomationRef` on the boot |
@@ -57,7 +88,7 @@ Ask `hasNoCheckout(kind)`, never whether there is a kind: an `automation` worksp
 - **Timer:** `dueAt`, with **no back-off** after failures, as a command automation has none. Held back on the Mac, the cloud would take the occurrence for one the Mac missed. Three failures in a row still show in Needs you.
 - **Before firing:** `claim`. `run`: fire. `skip`: the next time moves past the occurrence, with no run row (`skipScheduleRun`). `waiting`: nothing fires, and Run now says why. Turned off or deleted while it asked: the claim closes and nothing runs.
 - **Sent to wait** behind a turn already open in its chat (`followUp: 'queue'`), never joined onto its message: the run is found by its own message, and a joined one keeps the earlier time.
-- **Recorded when the turn ends**, as every prompt automation is ([Run results](architecture.md#run-results)). `done(true)` only for a run that counts. A restart closes the claim through the gate's own ledger (`unknown`), so only the Mac's run row is left to settle. A run another live process holds is left to it for an hour (a run's limit), in case its process id was reused.
+- **Recorded when the turn ends**, as every prompt automation is ([Run results](architecture.md#run-results)). `done(true)` only for a run that counts. A restart closes the claim through the gate's own ledger (`unknown`), so only the Mac's run row is left to settle. A run another live process holds is left to it for an hour (the longest a claim lasts), in case its process id was reused.
 - `run.ended` is ignored: a turn is never stopped for it.
 - A claim that moves a firing time calls `changed` (`cloud/automation/mac-wiring.ts`), which arms both kinds.
 - **What is claimed** (`cloud/automation/mac-prompt-source.ts`): an enabled schedule whose `PromptCloudRecord` (`store/schedule-prompt-cloud.ts`, `automation-prompt-cloud.json`) has a `hostSpec`. The sync writes `hostSpec` from the host's rows, only for one that is `ready`, not paused, and matches the spec's hash. `recordedCloudAutomations` sets `claimsPrompts`, so the host fires only for a Mac that asks. Nothing writes an approval yet; whoever does calls `rememberPromptRows` with the host's rows after a command too.
@@ -68,7 +99,7 @@ A claim on the Mac exists only in the desktop app. `run_schedule` from an agent'
 
 ## In the workspace
 
-Built (`cloud/workspace/`): the image says it runs the `automation` kind, and takes a `prompt-run` operation only from `PROMPT_RUN_PRINCIPAL`.
+Built (`cloud/workspace/`): the image says it runs the `automation` kind, and takes a `prompt-run` operation only from `PROMPT_RUN_PRINCIPAL`. Nothing lays a run's files out or returns them yet: it ignores `run-files` and `run-return`, and refuses a `prompt-run` that names a `bundle`.
 
 | File | Does |
 |---|---|
@@ -81,6 +112,7 @@ Built (`cloud/workspace/`): the image says it runs the `automation` kind, and ta
 - **A run id runs once**, whatever operation carries it. The same operation id sent again, also after either side restarts, is answered from its receipt on the volume (a refusal included); another operation id for a run already taken answers `applied` with `already`.
 - **The reset happens inside the run's turn**, in setup's queue, not while the operation is handled: a first run waits for the clone and setup, and Stop still works. A reset that fails ends the run with the reason, and the agent is not started. The host's own follow-up to that turn (the runner's retry or crash-continue, which answers no message) resets first too, so it cannot start on an earlier run's files. A message the person sends afterwards is theirs and runs on the files as they are.
 - **Nothing is thrown away.** Uncommitted and untracked files are stashed, a commit that only that checkout holds gets a `sideboard/kept-…` branch, and ignored files stay.
+- **The reset is not a clean checkout.** An earlier run's agent had a shell there, and a file marked skip-worktree, one listed in `.git/info/exclude` or a rewritten remote URL outlives the reset. Nothing may be trusted because it ran.
 - **Only an automation's own workspace is reset**, only when asked, and only when it has a repository. A `prompt-run` into a person's workspace runs on the files as they are.
 - **Refused while another chat there is working**, when it would reset: the files would move under it.
 - **A new run chat is `startedBy: person`**: they signed its words. An existing chat keeps its settings.
@@ -96,8 +128,9 @@ Built, and reached where the host lists both features (`CloudHostOptions.lists`;
 - **Not listed yet.** `shippedHostLists()` leaves `prompt-automations` out, so no shipped host takes an upload or fires one. The last slice adds it.
 - **A command automation under the same id.** A prompt approval, paused or not, gives way to a command grant the host holds under its id (the Mac removes a grant once its schedule is no longer a command). The row says `it is a command automation now`.
 - **Switched off during a run.** `holds` stays true until the run's end has been told, so it goes to the prompt side.
-- **Workspace shape.** `workspaceShape` (`host-prompt-automation-workspace.ts`) is the one place a run's kind and repository are chosen. Every prompt automation is to get a shell later: a run with no project is then of kind `automation`, not an orchestration machine.
-- **Ready.** A spec can run when this Mac signed it for this host, the host has a workspace pool, its agent has shipped, it starts a new chat each time and it has a clock trigger. A chat it continues and the ticket trigger are reported in `missing` and never fire. A missing sign-in does not make it unready: the firing fails and says to sign in.
+- **Workspace shape.** `workspaceShape` (`host-prompt-automation-workspace.ts`) is the one place a run's kind and repository are chosen.
+- **Ready.** A spec can run when this Mac signed it for this host, the host has a workspace pool, its agent has shipped, it starts a new chat each time, it has a clock trigger and it uses nothing the host cannot give yet: no files or folder, connection, key, MCP server, command, chat to post to or sealed network. Each of these is reported in `missing` and never fires. A missing sign-in does not make it unready: the firing fails and says to sign in.
+- **No files kept yet.** `prompt-put` and `prompt-pause` and `prompt-remove` are taken; the commands that carry versions, keys and state are refused.
 - **One firing.** The run takes one of the four places command runs share, reads the automations' budget, finds or makes the workspace, wakes it, and forwards `prompt-run`. The operation's id comes from the claim's run id, so a resend after a lost answer is one run. The chat is `auto_<run id>`.
 - **A restart.** What a firing needs to be followed is written down, encrypted: its run id, the time it ends, the workspace it was sent to and the approval it was sent under. `resume` wakes the workspace, sends the same operation again (its receipt runs it once) and waits for the turn's event. A refusal ends the run with its reason: the workspace keeps it against the operation id, so asking again gets the same answer. A run that never reached a workspace is started. One whose automation was paused since, or whose approval changed, is stopped and nothing is sent.
 - **No overlap.** A kept workspace that still has a turn going is left alone, and the firing fails. A machine being stopped after an abandoned run is waited for first.
@@ -110,5 +143,9 @@ Built, and reached where the host lists both features (`CloudHostOptions.lists`;
 
 ### Later
 
+- **A run's folder** (workspace): take `run-files` (`parseRunBundle`), lay source read-only and state writable at their Mac paths after any reset, apply `sealed` from the boot, answer `run-return` with the state of a turn that counted and the paths that were missing. It runs `command` as its own user, and not on code an earlier agent could have changed.
+- **Storage** (host): the files, keys, versions and state sets of `PromptAutomationCommand`, checked with `runFilesProblem`, `verifySet` and `promptVersionOf`; send the bundle, keep its `runDigest` for a resend, take the return with `parseRunReturn`; take `prompt-keys` only where `runKeysProblem` is null for the held spec (the command carries none; `prompt-put` is checked by its parser); release only the spec's `projectKeys` and offer only the MCP servers in `mcp`.
+- **Keys and limits** (host proxy): the connections' tokens stay with the host, the sealed rules, and each run's requests held to `limits` and, for database queries, to the spec's `queries` (`queryAllowed`).
+- **Inventory** (Mac): a `TakeInventory`. It reads each query as the exact text the source sends and lists the rest in `notCovered`. A source edit that changes them is a changed spec, which waits for the person, so it is not sent as a new version under the old one. A trial run before arming exercises what only happens when something is found, on made-up data, or says it did not. It also has to keep secrets out of the files it proposes: the parser goes by the path, so a key in a file with an ordinary name passes it.
 - **Approval and the way home** (Mac): `PromptCloudRecord` in a file of its own, the upload, and what the Mac does with a row that has `promptAutomation`. Until then, such a row is a cloud workspace like any other to the Mac, and its return carries files: a chat-only return needs `noCheckout` for the kind in `cloud/workspace/handover.ts`. A host without `prompt-automations` lists no rows, so the Mac claims none. The upload turns `scheduleProjectPath` into `PromptProject`. `prompt-remove` archives the workspace, so chats that should stay reachable there go home first.
 - **A run already going on the Mac** continuing in the cloud, chat-bound automations, data files, orchestration tools and the ticket trigger.

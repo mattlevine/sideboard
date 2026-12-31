@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { claimedPrompt, parsePromptCommand, promptSpecHash, verifyPromptSpec } from '../automation/prompt-spec.js';
 import type { HostPromptRecord, HostPromptRow, PromptAutomationSpec } from '../automation/prompt-types.js';
+import { isSealedRun, readsData, type RunUses } from '../automation/run-uses.js';
 import type { ClaimedAutomation } from '../automation/types.js';
 import { STALE_APPROVAL } from '../automation/upload-wire.js';
 import { cloudHarnessRefusal } from '../harnesses.js';
@@ -32,6 +33,19 @@ export type WatchedPrompt = { spec: PromptAutomationSpec; paused: boolean; phone
  * sent, or was being sent; `sentAs`: under which approval.
  */
 export type PromptRunNote = { run: string; deadline: number; workspaceId: string | null; sentAs?: string };
+
+/**
+ * What a run of this spec needs that the host cannot give it yet, so it never
+ * runs with less than was approved. Each line goes as its part is built.
+ */
+function notCarried(uses: RunUses): string[] {
+  const files = uses.source.length + uses.instructions.length + uses.state.length > 0;
+  const limited = readsData(uses) || isSealedRun(uses) || uses.command !== null || uses.postsTo !== null;
+  return [
+    ...(files || uses.folder !== null ? ['its files cannot go to your cloud yet'] : []),
+    ...(limited ? ['its keys and limits do not work in your cloud yet'] : []),
+  ];
+}
 
 type Held = { record: HostPromptRecord; spec: PromptAutomationSpec | null };
 
@@ -100,6 +114,7 @@ export class HostPromptStore {
       ...(harness ? [harness] : []),
       ...(spec.chatId === null ? [] : ['continuing one chat does not work in your cloud yet']),
       ...(spec.when.kind === 'ticket-assigned' ? ['starting from an assigned ticket does not work in your cloud yet'] : []),
+      ...notCarried(spec.uses),
     ];
   }
 
@@ -113,6 +128,10 @@ export class HostPromptStore {
       paused,
       ready: !paused && !record.phonePaused && missing.length === 0,
       missing,
+      // No files are kept here yet.
+      setAt: 0,
+      version: null,
+      macVersion: null,
     };
   }
 
@@ -165,6 +184,10 @@ export class HostPromptStore {
     const command = parsePromptCommand(raw);
     if (!command) throw new AutomationRefusal('unknown automation command');
     if (command.cmd === 'prompt-put') return this.put(command.approval, command.paused);
+    // Nothing keeps a run's files, keys or state yet.
+    if (command.cmd !== 'prompt-pause' && command.cmd !== 'prompt-remove') {
+      throw new AutomationRefusal('your cloud host cannot keep an automation’s files or keys yet');
+    }
     const held = this.at(command.id);
     if (command.cmd === 'prompt-remove') {
       const floor = this.floor(command.id);

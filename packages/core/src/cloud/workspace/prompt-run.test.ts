@@ -153,7 +153,7 @@ describe('the reset before a run', () => {
 
 describe('who a reset and keys are for', () => {
   it('resets only an automation’s own checkout', () => {
-    const automation = { id: 'p1', macPath: null };
+    const automation = { id: 'p1', macPath: null, sealed: false };
     const repo = 'example/widgets';
     expect(resetsCheckout({ kind: 'automation', promptAutomation: automation, repo }, true)).toBe(true);
     expect(resetsCheckout({ kind: 'automation', promptAutomation: automation, repo }, false)).toBe(false);
@@ -178,7 +178,7 @@ describe('who a reset and keys are for', () => {
     const key = (name: string) => ({ id: name, version: 1, project: 'proj_1', kind: 'cli', name, value: 'made-up', cloudOnly: true, cloudOnlyConfirmed: true }) as unknown as VaultItem;
     const items = [key('VERCEL_TOKEN'), key('SUPABASE_ACCESS_TOKEN'), key('WIDGET_TOKEN')];
     const names = (over: Partial<WorkspaceRow>) => Object.keys(releasableItems(items, { project: 'proj_1', ...over } as WorkspaceRow, null, new Set(), false).env).sort();
-    expect(names({ kind: 'automation', promptAutomation: { id: 'p1', macPath: null } })).toEqual(['WIDGET_TOKEN']);
+    expect(names({ kind: 'automation', promptAutomation: { id: 'p1', macPath: null, sealed: false } })).toEqual(['WIDGET_TOKEN']);
     expect(names({})).toEqual(['SUPABASE_ACCESS_TOKEN', 'VERCEL_TOKEN', 'WIDGET_TOKEN']);
   });
 
@@ -187,7 +187,7 @@ describe('who a reset and keys are for', () => {
     const items = [key('MINE', 'proj_1', true), key('SHARED', '', true), key('UNCONFIRMED', 'proj_1', false), key('THEIRS', 'proj_2', true)];
     const row = (over: Partial<WorkspaceRow>) => ({ project: 'proj_1', repo: 'example/widgets', ...over }) as WorkspaceRow;
     const names = (over: Partial<WorkspaceRow>) => Object.keys(releasableItems(items, row(over), null, new Set(), false).env).sort();
-    const promptAutomation = { id: 'p1', macPath: null };
+    const promptAutomation = { id: 'p1', macPath: null, sealed: false };
     expect(names({ kind: 'automation', promptAutomation })).toEqual(['MINE', 'SHARED']);
     expect(names({ kind: 'orchestration', promptAutomation })).toEqual([]);
     expect(names({})).toEqual(['MINE', 'SHARED', 'UNCONFIRMED']);

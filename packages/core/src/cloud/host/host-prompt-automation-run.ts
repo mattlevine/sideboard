@@ -7,8 +7,8 @@
  * follows the run it left (`resume`).
  */
 import { opFingerprint } from '../op-envelope.js';
-import { promptSpecHash } from '../automation/prompt-spec.js';
-import { PROMPT_RUN_LIMIT_MS, type PromptAutomationSpec } from '../automation/prompt-types.js';
+import { promptRunLimitMs, promptSpecHash } from '../automation/prompt-spec.js';
+import type { PromptAutomationSpec } from '../automation/prompt-types.js';
 import type { AutomationOccurrence } from '../automation/types.js';
 import { SIGN_IN_LABELS, isSignInService } from '../sign-in.js';
 import { PROMPT_RUN_OP, PROMPT_RUN_PRINCIPAL, promptRunEndOf, type PromptRunPayload } from '../workspace/prompt-run-wire.js';
@@ -103,7 +103,7 @@ export class PromptRuns {
   async run({ id }: AutomationOccurrence, run: string): Promise<void> {
     const spec = promptStore(this.host).ready(id);
     if (!spec) throw new Error(NOT_READY);
-    const deadline = this.host.now() + (this.o.limitMs ?? PROMPT_RUN_LIMIT_MS - STOP_MARGIN_MS);
+    const deadline = this.host.now() + (this.o.limitMs ?? promptRunLimitMs(spec.when) - STOP_MARGIN_MS);
     await this.go(spec, { run, deadline, workspaceId: null });
   }
 
@@ -302,6 +302,7 @@ export class PromptRuns {
       title: spec.name,
       text: `[Scheduled: ${spec.name}]\n${spec.prompt}`,
       attachments: spec.attachments,
+      bundle: null,
       model: spec.model,
       effort: spec.effort,
       fast: spec.fast,

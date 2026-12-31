@@ -1,13 +1,14 @@
 /**
  * The one workspace a prompt automation keeps in the cloud
- * (docs/system/cloud-automations-prompts.md): found, made, or taken away. With
- * a project it is a checkout like any other; without one, an orchestration
- * machine with no checkout or shell. It is made with `promptAutomation`, which
- * limits what a turn there may do (takeoverLimits).
+ * (docs/system/cloud-automations-prompts.md): found, made, or taken away. It is
+ * of kind `automation`: with a project a checkout of it, without one a shell
+ * and no repository. It is made with `promptAutomation`, which limits what a
+ * turn there may do (takeoverLimits).
  */
 import { GLOBAL_WORKSPACE_ID } from '../../store/orchestrator-thread.js';
 import type { PromptAutomationSpec } from '../automation/prompt-types.js';
-import type { WorkspaceKind } from '../workspace/wire.js';
+import { isSealedRun } from '../automation/run-uses.js';
+import type { PromptAutomationRef, WorkspaceKind } from '../workspace/wire.js';
 import type { CloudHost } from './cloud-host.js';
 import { hashName } from './host-mirror-store.js';
 import { poolOf } from './host-takeover.js';
@@ -36,16 +37,12 @@ export async function retireWorkspace(host: CloudHost, workspaceId: string): Pro
   workspaces.journalRow(workspaceId, { final: true }, 'archived');
 }
 
-/**
- * The one place a spec's workspace kind and repository are chosen. Every prompt
- * automation is to get a shell later: a run with no project is then of kind
- * `automation` too, not an orchestration machine.
- */
+/** The one place a spec's workspace kind and repository are chosen. */
 export function workspaceShape(spec: PromptAutomationSpec): { kind: WorkspaceKind; repo: string; projectId: string | null } {
-  return spec.project
-    ? { kind: 'automation', repo: spec.project.repo, projectId: spec.project.projectId }
-    : { kind: 'orchestration', repo: '', projectId: null };
+  return { kind: 'automation', repo: spec.project?.repo ?? '', projectId: spec.project?.projectId ?? null };
 }
+
+const refOf = (spec: PromptAutomationSpec): PromptAutomationRef => ({ id: spec.id, macPath: spec.project?.path ?? null, sealed: isSealedRun(spec.uses) });
 
 /** Whether a kept workspace is still the one this spec describes, on this release. */
 function fits(row: WorkspaceRow, spec: PromptAutomationSpec, image: string): boolean {
@@ -58,7 +55,8 @@ function fits(row: WorkspaceRow, spec: PromptAutomationSpec, image: string): boo
     row.state !== 'failed' &&
     row.kind === kind &&
     row.repo === repo &&
-    row.promptAutomation?.macPath === (spec.project?.path ?? null) &&
+    row.promptAutomation?.macPath === refOf(spec).macPath &&
+    row.promptAutomation.sealed === refOf(spec).sealed &&
     row.harness === spec.agent &&
     row.image === image &&
     (spec.autonomy === null || row.autonomy === spec.autonomy)
@@ -87,7 +85,7 @@ export async function runWorkspace(host: CloudHost, spec: PromptAutomationSpec, 
   const { kind, repo, projectId } = workspaceShape(spec);
   for (;;) {
     const made = await pool.create(opId, {
-      promptAutomation: { id: spec.id, macPath: spec.project?.path ?? null },
+      promptAutomation: refOf(spec),
       kind,
       project: projectId ? (heldProjectPath(host, projectId) ?? projectId) : GLOBAL_WORKSPACE_ID,
       ...(projectId ? { projectId } : {}),

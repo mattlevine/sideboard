@@ -45,6 +45,7 @@ export function parsePromptRun(raw: Record<string, unknown>): PromptRunPayload |
     title: typeof p.title === 'string' && p.title ? p.title.slice(0, 200) : p.text.slice(0, 60),
     text: p.text,
     attachments,
+    bundle: typeof p.bundle === 'string' && p.bundle ? p.bundle.slice(0, 100) : null,
     model: typeof p.model === 'string' && p.model ? p.model.slice(0, 200) : null,
     effort: normalizeThinkingEffort(p.effort) ?? null,
     fast: typeof p.fast === 'boolean' ? p.fast : null,
@@ -76,6 +77,8 @@ export function applyPromptRun(
   if (op.principal !== PROMPT_RUN_PRINCIPAL) return refused('not this workspace’s operation');
   const p = parsePromptRun(op.payload);
   if (!p) return refused('not a run');
+  // Laying a run's files out is not built: one that names a bundle would run without them.
+  if (p.bundle !== null) return refused('this cloud workspace cannot take a run’s files yet');
   const chats = ctx.store.allChats();
   // Sent again under another operation: one firing runs once.
   if (chats.some((c) => hasRun(c, p.run))) return { events: [], receipt: receipt('applied', { already: true }) };

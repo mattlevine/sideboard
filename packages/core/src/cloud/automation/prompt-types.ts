@@ -8,6 +8,9 @@ import type { ScheduleWhen } from '../../store/schedule-when.js';
 import type { Autonomy, ThreadAttachment } from '../../types/thread.js';
 import type { ThinkingEffort } from '../../types/thinking-effort.js';
 import type { CloudHarnessId } from '../harnesses.js';
+import type { SignedSet } from './grant.js';
+import type { RunUses } from './run-uses.js';
+import type { AutomationFile } from './types.js';
 
 /**
  * The host lists this, with `AUTOMATIONS_FEATURE`, once it can run prompt
@@ -15,8 +18,13 @@ import type { CloudHarnessId } from '../harnesses.js';
  */
 export const PROMPT_AUTOMATIONS_FEATURE = 'prompt-automations';
 
-/** How long a prompt run keeps its claim. A command's is 25 minutes. */
+/** A spec of another version is refused: one from before it says nothing of what a run uses. */
+export const PROMPT_SPEC_VERSION = 2;
+
+/** How long a prompt run keeps its claim, at most (`promptRunLimitMs`). A command's is 25 minutes. */
 export const PROMPT_RUN_LIMIT_MS = 60 * 60_000;
+/** The claim of one that can fire again within that hour. */
+export const PROMPT_SHORT_RUN_LIMIT_MS = 15 * 60_000;
 
 /** The message a cloud run gets also has its `[Scheduled: name]` line. */
 export const PROMPT_MAX_CHARS = 90_000;
@@ -48,6 +56,7 @@ export interface PromptProject {
  * for the person again. Never safe to run twice, so that is not a field.
  */
 export interface PromptAutomationSpec {
+  v: typeof PROMPT_SPEC_VERSION;
   /** The `ScheduledTask` id. */
   id: string;
   name: string;
@@ -57,9 +66,10 @@ export interface PromptAutomationSpec {
   attachments: PromptAttachment[];
   /** The chat it continues; null: a new chat each firing. */
   chatId: string | null;
-  /** Null: an orchestration chat, with no checkout or shell. */
+  /** The checkout it works in; null: none. Either way the run has a shell. */
   project: PromptProject | null;
-  /** Without a project only `claude`, whose shell and file tools can be taken away. */
+  /** What it has besides: files, connections, keys, sites (run-uses.ts). */
+  uses: RunUses;
   agent: CloudHarnessId;
   model: string | null;
   effort: ThinkingEffort | null;
@@ -85,8 +95,20 @@ export interface SignedPromptSpec {
 // ── Mac → host, in `automation-part` messages beside the command uploads ──
 
 export type PromptAutomationCommand =
-  /** A new or changed approval. `paused`: the automation is turned off on the Mac. */
-  | { cmd: 'prompt-put'; approval: SignedPromptSpec; paused: boolean }
+  /**
+   * A new or changed approval, with everything a run needs: its files under a
+   * signed set (`promptVersionOf`) and its connections' tokens by their env
+   * names. `paused`: the automation is turned off on the Mac.
+   */
+  | { cmd: 'prompt-put'; approval: SignedPromptSpec; set: SignedSet; files: AutomationFile[]; keys: Record<string, string>; paused: boolean }
+  /** A new set of the source files under the same approval. */
+  | { cmd: 'prompt-version'; id: string; set: SignedSet; files: AutomationFile[] }
+  | { cmd: 'prompt-keys'; id: string; keys: Record<string, string> }
+  /** The version on the Mac now, sent or not. */
+  | { cmd: 'prompt-seen'; id: string; version: string }
+  /** The state after a Mac run that counted, and the cloud's set the Mac wrote: as a command automation's. */
+  | { cmd: 'prompt-state'; id: string; files: AutomationFile[]; ago: number }
+  | { cmd: 'prompt-took'; id: string; seq: number }
   | { cmd: 'prompt-pause'; id: string; paused: boolean }
   /** `at`: when. No approval from before it is taken again. */
   | { cmd: 'prompt-remove'; id: string; at: number };
@@ -102,6 +124,11 @@ export interface HostPromptRow {
   ready: boolean;
   /** Why not, in words for the person. */
   missing: string[];
+  /** When the newest set of files taken was signed (0: none), and as a command automation's row. */
+  setAt: number;
+  version: string | null;
+  macVersion: string | null;
+  cloudState?: number | null;
 }
 
 // ── Records ──

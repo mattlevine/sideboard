@@ -20,7 +20,7 @@ import { codexSignIns } from './codex-sign-in.js';
 import type { WorkspaceHooks } from './workspace-hooks.js';
 import { lostFirstMessages, sendFirstMessage, sweepFirstMessages } from './first-message.js';
 import type { CodexCli } from '../codex-cli.js';
-import { EVENT_KINDS, hasNoCheckout, isWorkspaceId, LEASE_MS, LEASE_RENEW_MS, MAX_ASK_EVENT_BODY, STACK_PROTOCOL, type LaunchEnvRequest, type WorkspaceEvent, type WorkspaceToHost } from '../workspace/wire.js';
+import { EVENT_KINDS, hasNoCheckout, hasNoRepo, isWorkspaceId, LEASE_MS, LEASE_RENEW_MS, MAX_ASK_EVENT_BODY, STACK_PROTOCOL, type LaunchEnvRequest, type WorkspaceEvent, type WorkspaceToHost } from '../workspace/wire.js';
 import type { WorkspaceRow } from './machine-registry.js';
 import { OwedKills, type KillDeps } from './owed-kill.js';
 import { MachineKinds } from './orchestration.js';
@@ -193,7 +193,7 @@ export class HostWorkspaces {
     const now = this.releasable(row, slotOwner, req.harness);
     const env: Record<string, string> = {};
     for (const name of Object.keys(planned.env)) if (name in now.env) env[name] = now.env[name]!;
-    const names = hasNoCheckout(row.kind) ? Object.keys(env) : addGithubPlaceholder(env, now.withheld, host.router.bearers.issuePlaceholder(launchId));
+    const names = hasNoRepo(row) ? Object.keys(env) : addGithubPlaceholder(env, now.withheld, host.router.bearers.issuePlaceholder(launchId));
     // Read again after the awaits; a file that was not there when the taint was decided waits for the next launch.
     const current = files();
     const envFiles = current && (current.files.length === 0 || plannedFiles > 0) ? current : undefined;

@@ -7,7 +7,8 @@
 import type { PromptAutomationSpec } from '../automation/prompt-types.js';
 import { PROMPT_AUTOMATIONS_FEATURE } from '../automation/prompt-types.js';
 import { automationReplyType } from '../automation/wire.js';
-import { signPromptSpec } from '../automation/prompt-spec.js';
+import { signSet } from '../automation/grant.js';
+import { promptVersionOf, signPromptSpec } from '../automation/prompt-spec.js';
 import { AUTOMATIONS_FEATURE } from '../automation/types.js';
 import { resumeSession } from '../client/client-flows.js';
 import type { WorkspaceMachineSpec } from '../fly/fly-workspaces.js';
@@ -18,12 +19,13 @@ import { automationLeadOf, tickAutomations } from '../host/host-automation-wirin
 import type { PoolLimits } from '../host/host-pool.js';
 import { pushOf } from '../host/host-push.js';
 import type { SpritesApi, UsageRow } from '../sprites/sprites-api.js';
-import { openControl, type ControlChannel } from '../workspace/host-link.js';
+import { fetchLaunchEnv, openControl, type ControlChannel } from '../workspace/host-link.js';
 import { PROMPT_RUN_OP, type PromptRunPayload } from '../workspace/prompt-run-wire.js';
 import { STACK_PROTOCOL, WORKSPACE_PATHS, type HostToWorkspace, type WorkspaceBoot, type WorkspaceEvent } from '../workspace/wire.js';
 import { startCloudStack, until } from './cloud-stack.js';
 import { approveAsOwner } from './flows.js';
 import { startPool } from './pool-stack.js';
+import { USES_NOTHING } from './run-uses-fixture.js';
 
 export const MIN = 60_000;
 export const HOUR = 60 * MIN;
@@ -56,6 +58,11 @@ export class Stand {
     private readonly token: string,
     private readonly rig: { behave: Behave; swallow: number; refuse: string | null; ops: RunOp[]; ran: Map<string, string> },
   ) {}
+
+  /** What this machine's workspace host asks for before it starts its agent. */
+  launchEnv(harness = 'claude') {
+    return fetchLaunchEnv(this.target, this.token, { workspaceId: this.boot.workspaceId, chatId: 'c', harness });
+  }
 
   /** The host restarted: it listens somewhere new. */
   async reconnect(port: number): Promise<void> {
@@ -242,6 +249,8 @@ export async function promptRig(opts: RigOptions = {}) {
   };
 
   const spec = (over: Partial<PromptAutomationSpec> = {}): PromptAutomationSpec => ({
+    v: 2,
+    uses: USES_NOTHING,
     id: 'morning-notes',
     name: 'Morning notes',
     when: { kind: 'every', every: '2h' },
@@ -268,9 +277,16 @@ export async function promptRig(opts: RigOptions = {}) {
   };
   let signedAt = 0;
   const approval = (made: PromptAutomationSpec) => signPromptSpec(mac.device, { spec: made, host: stack.host.identity.publicKey, at: (signedAt = Math.max(signedAt + 1, now())) });
+  /** The command that switches one on, for a spec that reads no files. */
+  const putCommand = (made: PromptAutomationSpec, paused = false) => {
+    const host = stack.host.identity.publicKey;
+    const signed = approval(made);
+    const set = signSet(mac.device, { id: made.id, version: promptVersionOf(made, []), host, at: signed.at });
+    return { cmd: 'prompt-put', approval: signed, set, files: [], keys: {}, paused };
+  };
   /** Switched on and sent; the claims have it from the next tick. */
   const put = async (made: PromptAutomationSpec = spec(), paused = false) => {
-    const reply = await send({ cmd: 'prompt-put', approval: approval(made), paused });
+    const reply = await send(putCommand(made, paused));
     tick();
     return reply;
   };
@@ -298,6 +314,7 @@ export async function promptRig(opts: RigOptions = {}) {
     spec,
     send,
     approval,
+    putCommand,
     put,
     rows,
     runsOf,
