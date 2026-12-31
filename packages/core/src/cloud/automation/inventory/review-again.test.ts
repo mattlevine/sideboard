@@ -62,6 +62,14 @@ describe('a query changed before it is sent', () => {
     if (how !== 'added to in the body') expect(texts(inventory)).toEqual([]);
   });
 
+  it('lists the trimmed text where the trim always happens, and not where it may', async () => {
+    const run = (trim: string) => check({ 'a/db.py': DB, 'a/check.py': `${HEAD}def run(sql, tidy):\n${trim}\n    db.query(REF, sql)\nrun("\\n ${OFFSET} \\n", 1)\n` }).take();
+    expect(texts(await run('    sql = sql.strip()'))).toEqual([OFFSET]);
+    const may = await run('    if tidy:\n        sql = sql.strip()');
+    expect(texts(may)).toEqual([]);
+    expect(may.unchecked).toHaveLength(1);
+  });
+
   it('keeps one a trim leaves as it was, and reports a loop over a list that is added to', async () => {
     const kept = await check({ 'a/db.py': DB, 'a/check.py': `${HEAD}def run(sql):\n    sql = sql.strip()\n    db.query(REF, sql)\nrun('${OFFSET}')\n` }).take();
     expect(texts(kept)).toEqual([OFFSET]);

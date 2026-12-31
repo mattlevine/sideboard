@@ -9,7 +9,7 @@ import { braceFormat, percentFormat } from './source-format.js';
 import { PLAIN, type Bound, type Frame } from './source-frames.js';
 import { memberOf, type SourceLanguage, type StringPiece } from './source-lex.js';
 import { isName, OPEN, punct, SourceShape, type Call, type Loop, type SourceFunction, type Span } from './source-shape.js';
-import { findGiven, type Given } from './source-values.js';
+import { findGiven, sentText, type Given } from './source-values.js';
 
 export type { Argument, Call, Loop, SourceFunction, Span } from './source-shape.js';
 
@@ -120,13 +120,6 @@ export class SourceFile extends SourceShape {
     return this.given.grown.has(name);
   }
 
-  /** A parameter's or loop item's text, when the code that has it has not written it again. */
-  private kept(scope: number, name: string, value: string): string | null {
-    const key = `${scope}:${name}`;
-    if (this.given.written.has(key) || this.given.everywhere.has(name)) return null;
-    return (this.given.trimmed.get(key) ?? []).every((trim) => trim(value) === value) ? value : null;
-  }
-
   private defines(name: string, at: number): boolean {
     const fn = this.functionAt(at);
     return Boolean(fn && (fn.params.includes(name) || this.given.values.has(`${this.functions.indexOf(fn)}:${name}`))) || this.given.values.has(`-1:${name}`);
@@ -190,7 +183,7 @@ export class SourceFile extends SourceShape {
     if (name === '__dirname') return posix.dirname(this.path);
     if (this.binds(frame, name, at)) {
       const value = textOf(frame.bound.get(name) ?? null);
-      return value === null || !strict ? value : this.kept(frame.scope, name, value);
+      return value === null || !strict ? value : sentText(this.given, frame.scope, name, value);
     }
     if (strict && this.isChanged(name, at)) return null;
     const plain = frame.bound.size === 0;

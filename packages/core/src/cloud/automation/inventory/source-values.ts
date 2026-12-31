@@ -5,8 +5,11 @@
  */
 import { isName, punct, type Loop, type SourceShape, type Span } from './source-shape.js';
 
-/** A rewrite that only trims: the value holds when trimming leaves it as it was. */
-type Trim = (text: string) => string;
+/** A rewrite that only trims. `always`: it happens on every way through, so the trimmed text is what goes. */
+export interface Trim {
+  apply: (text: string) => string;
+  always: boolean;
+}
 
 export interface Given {
   /** `scope:name` → where each value given to it is written; null when one is not a plain assignment. */
@@ -29,7 +32,9 @@ const BEFORE_EQUALS = new Set(['||', '??', '&&', '%', '|', '&', '^']);
 /** Words whose `:` opens a block, not an annotation. */
 const BLOCKS = new Set(['else', 'try', 'finally', 'except']);
 const GROWS = new Set(['append', 'extend', 'insert', 'update', 'setdefault', 'push', 'unshift', 'splice']);
-const TRIMS: Record<string, Trim> = {
+/** Blocks that run whenever the code around them does, or each time round. */
+const RUNS = new Set(['def', 'async', 'for', 'with']);
+const TRIMS: Record<string, Trim['apply']> = {
   strip: (s) => s.trim(),
   trim: (s) => s.trim(),
   lstrip: (s) => s.trimStart(),
@@ -52,15 +57,24 @@ export function findGiven(shape: SourceShape, scopeOf: (i: number) => number, lo
   const mentions = (span: Span, name: string) =>
     t.slice(span.from, span.to).some((x) => (x.kind === 'name' && x.text === name) || x.pieces?.some((p) => 'name' in p && (p.name === name || (p.expr ?? '').split(/\W+/).includes(name))));
   const augmented = (i: number) => COMBINE.has(t[i]?.text ?? '') || (BEFORE_EQUALS.has(t[i]?.text ?? '') && punct(t[i + 1], '='));
+  /** Whether the Python statement starting at `i` is under no condition. */
+  const unconditional = (i: number): boolean => {
+    const own = t[i]!;
+    if (shape.lang !== 'py' || (i > 0 && t[i - 1]!.kind !== 'nl')) return false;
+    for (let j = i - 1; own.indent > 0 && j >= 0; j -= 1) {
+      if (t[j]!.indent < own.indent && t[j]!.kind !== 'nl' && (j === 0 || t[j - 1]!.kind === 'nl')) return RUNS.has(t[j]!.text);
+    }
+    return true;
+  };
   /** Trimming alone, `name = name.strip()`, or null. */
-  const trimOf = (span: Span, name: string): Trim | null => {
+  const trimOf = (span: Span, name: string): Trim['apply'] | null => {
     const word = t.slice(span.from, span.to).map((x) => x.text);
     return word.length === 5 && word[0] === name && word[1] === '.' && word[3] === '(' && word[4] === ')' ? (TRIMS[word[2]!] ?? null) : null;
   };
   const write = (key: string, name: string, value: Span) => {
     const trim = trimOf(value, name);
     if (trim) {
-      out.trimmed.set(key, [...(out.trimmed.get(key) ?? []), trim]);
+      out.trimmed.set(key, [...(out.trimmed.get(key) ?? []), { apply: trim, always: unconditional(value.from - 2) }]);
       return;
     }
     // The first value of a name is not a change to one it was passed.
@@ -115,4 +129,17 @@ export function findGiven(shape: SourceShape, scopeOf: (i: number) => number, lo
   for (const loop of loops) for (const { name } of loop.names) note(scopeOf(loop.body.from), name, null);
   for (const name of spoil) if (out.values.has(`-1:${name}`)) out.values.set(`-1:${name}`, null);
   return out;
+}
+
+/** A parameter's or loop item's text as it is sent; null when the code that has it writes it again. */
+export function sentText(given: Given, scope: number, name: string, value: string): string | null {
+  const key = `${scope}:${name}`;
+  if (given.written.has(key) || given.everywhere.has(name)) return null;
+  let sent = value;
+  for (const { apply, always } of given.trimmed.get(key) ?? []) {
+    const next = apply(sent);
+    if (next !== sent && !always) return null;
+    sent = next;
+  }
+  return sent;
 }
