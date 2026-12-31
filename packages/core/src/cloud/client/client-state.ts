@@ -101,6 +101,8 @@ export type CloudClientState = {
   auditTip: AuditPoint | null;
   /** When this device last pulled the copy up to the host's newest entry (this device's clock). Absent: never, or not recorded. */
   auditSyncedAt?: number;
+  /** The identity key of the cloud host the copy was last pulled from. A replacement host has another. */
+  auditHost?: string;
   /** Verified history whose bodies the host rotated away (§19.1 R1 `audit-gap`). */
   auditGaps: { fromSeq: number; toSeq: number }[];
   auditBreak: AuditBreak | null;

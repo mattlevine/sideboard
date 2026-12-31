@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { Command } from 'commander';
 import { afterEach, describe, expect, it } from 'vitest';
 import { nextAuditEntry } from '../../core/src/cloud/audit-log.js';
+import { generateSigningKeyPair } from '../../core/src/cloud/keys.js';
 import { registerCloudCommand, type CloudCliIo } from './cloud-command.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'cloud-records-cli-'));
@@ -49,7 +50,8 @@ describe('sideboard cloud records', () => {
 
     const first = nextAuditEntry(null, 'boot', {}, Date.now());
     const second = nextAuditEntry(first, 'ready', {}, Date.now());
-    const client = { audit: [first, second], auditTip: { seq: 2, hash: second.hash }, auditSyncedAt: Date.now() - 3_600_000 };
+    const host = generateSigningKeyPair().publicKey;
+    const client = { pinnedHostKey: host, auditHost: host, audit: [first, second], auditTip: { seq: 2, hash: second.hash }, auditSyncedAt: Date.now() - 3_600_000 };
     writeFileSync(join(dir, 'state.json'), JSON.stringify({ v: 1, client }));
     const ok = await run(['--since', '1']);
     expect([ok.exitCode, ok.err, JSON.parse(ok.out).entries.map((e: { event: string }) => e.event)]).toEqual([0, '', ['ready']]);

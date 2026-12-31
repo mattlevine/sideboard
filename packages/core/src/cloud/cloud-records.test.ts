@@ -5,14 +5,17 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { nextAuditEntry, type AuditEntry } from './audit-log.js';
 import { cloudRecords } from './cli/records.js';
+import { continueAudit } from './client/audit-pull.js';
 import { emptyClientState, type CloudClientState } from './client/client-state.js';
-import { pairingCode } from './keys.js';
+import { bootstrapKeyPair, generateOwnerSecret, generateSigningKeyPair, pairingCode } from './keys.js';
 import { MacClientStore, updateMacCloudState, type MacCloudState } from './mac-state.js';
+import { signLogEntry, signOwnerBound } from './revocation-log.js';
 import { startCloudStack, type CloudStack } from './testing/cloud-stack.js';
 import { addPhone, approveAsOwner } from './testing/flows.js';
 
 const NOW = Date.parse('2026-12-30T12:00:00Z');
 const HOUR = 3_600_000;
+const HOST = generateSigningKeyPair().publicKey;
 const dirs: string[] = [];
 let stack: CloudStack | null = null;
 
@@ -36,10 +39,11 @@ function chain(n: number, data: (i: number) => AuditEntry['data'] = () => ({})):
 
 const tip = (copy: AuditEntry[]) => ({ seq: copy.at(-1)!.seq, hash: copy.at(-1)!.hash });
 
+/** A state folder of a Mac whose cloud host is `HOST`, where the copy came from. */
 function write(client: Partial<CloudClientState>, rest: Partial<Omit<MacCloudState, 'client'>> = {}): string {
   const dir = temp();
   const { device: _device, ...base } = emptyClientState();
-  writeFileSync(join(dir, 'state.json'), JSON.stringify({ v: 1, ...rest, client: { ...base, ...client } }));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ v: 1, ...rest, client: { ...base, pinnedHostKey: HOST, auditHost: HOST, ...client } }));
   return dir;
 }
 
@@ -74,7 +78,8 @@ describe('cloud records', () => {
     expect(records.entries.length).toBe(mac.state.audit.length);
     expect(records.copy.newestSeq).toBe(records.entries.at(-1)!.seq);
     const host = pairingCode(stack.execKey());
-    expect(records.hosts).toEqual([expect.objectContaining({ id: host, current: true, relayDeviceId: stack.deviceId, relayOrigin: stack.origin, locked: false })]);
+    expect(records.copy.host).toBe(host);
+    expect(records.hosts).toEqual([expect.objectContaining({ id: host, current: true, relayDeviceId: stack.deviceId, relayOrigin: stack.origin, state: 'known', locked: false })]);
     expect(records.devices.map((d) => [d.label, d.owner, d.thisMac, d.host])).toEqual(
       expect.arrayContaining([['Owner', true, true, host], ['My phone', false, false, host]]),
     );
@@ -131,7 +136,7 @@ describe('cloud records', () => {
     expect(records.status).toBe('current');
     expect(records.entries[0]!.data).toEqual({ version: 3, workspace: 'ws-1' });
     expect(records.entries[0]!.withheld).toBe(9);
-    expect(records.hosts).toEqual([]);
+    expect(records.hosts).toEqual([expect.objectContaining({ id: pairingCode(HOST), relayOrigin: 'https://relay.example' })]);
     expect(records.stack).toMatchObject({ name: 'mine', flyOrg: 'o' });
   });
 
@@ -187,6 +192,93 @@ describe('cloud records', () => {
     const dir = write({ audit: [audit[0]!, ...audit.slice(3)], auditTip: tip(audit), auditSyncedAt: NOW, auditGaps: [{ fromSeq: 2, toSeq: 3 }] });
     const records = cloudRecords({ dir, now: NOW });
     expect([records.status, records.chain.gaps, records.entries.map((e) => e.seq)]).toEqual(['current', [{ fromSeq: 2, toSeq: 3 }], [1, 4, 5, 6]]);
+  });
+
+  it('shows nothing from a position that is not a whole number', () => {
+    const audit = chain(2);
+    const secret = 'ghp_CANARYffffffffffffffffffffffffffffffff';
+    const ok = { audit, auditTip: tip(audit), auditSyncedAt: NOW };
+    const bad: Partial<CloudClientState>[] = [
+      { ...ok, auditTip: { seq: secret as never, hash: audit[1]!.hash } },
+      { ...ok, auditRoot: { seq: secret as never, hash: audit[1]!.hash } },
+      { ...ok, auditGaps: [{ fromSeq: secret as never, toSeq: secret as never }] },
+      { ...ok, auditBreak: { reason: secret as never, at: secret as never, clientHead: null, hostHead: null, time: NOW } },
+      { ...ok, auditEvidence: [{ host: secret, at: secret as never, root: null, copy: secret as never, gaps: [], brk: {} as never, ack: secret }] },
+      { ...ok, auditHost: secret, auditSyncedAt: secret as never },
+    ];
+    for (const [i, client] of bad.entries()) {
+      const records = cloudRecords({ dir: write(client), now: NOW });
+      expect(JSON.stringify(records), `case ${i}`).not.toContain('CANARY');
+      if (i < 4) expect([records.status, records.chain.verified], `case ${i}`).toEqual(['not-verified', false]);
+    }
+  });
+
+  it('reads a copy that is one gap, with no entries, as missing and keeps the gap', () => {
+    const dir = write({ audit: [], auditGaps: [{ fromSeq: 1, toSeq: 9 }], auditTip: { seq: 9, hash: 'not a hash' }, auditSyncedAt: NOW });
+    expect(cloudRecords({ dir, now: NOW })).toMatchObject({
+      status: 'missing',
+      message: expect.stringContaining('chain.gaps'),
+      copy: { newestSeq: null },
+      chain: { verified: false, gaps: [{ fromSeq: 1, toSeq: 9 }] },
+      entries: [],
+    });
+  });
+
+  it('does not give a replacement cloud host the earlier one’s copy or its sync time', () => {
+    const audit = chain(3);
+    const copy = { audit, auditTip: tip(audit), auditSyncedAt: NOW, auditHost: HOST };
+    const next = generateSigningKeyPair().publicKey;
+    // Destroyed and deployed again: the pin is cleared, and `deploy` has read the new host's key.
+    const replaced = write({ ...copy, pinnedHostKey: null }, { execKey: next, relay: { deviceId: 'd2', relayUrl: 'wss://relay.example', origin: 'https://relay.example' } });
+    expect(cloudRecords({ dir: replaced, now: NOW })).toMatchObject({
+      status: 'missing',
+      message: expect.stringContaining('no copy from the current cloud host'),
+      copy: { host: pairingCode(HOST), lastSyncedAt: null, ageSeconds: null },
+    });
+    // Destroyed only: there is no cloud host to be current with.
+    const gone = write({ ...copy, pinnedHostKey: null });
+    expect(cloudRecords({ dir: gone, now: NOW })).toMatchObject({ status: 'stale', message: expect.stringContaining('No cloud host is set up'), copy: { host: pairingCode(HOST) } });
+  });
+
+  it('drops the sync time when a copy starts coming from another cloud host', async () => {
+    const next = generateSigningKeyPair().publicKey;
+    const [entry] = chain(1);
+    const state: CloudClientState = { ...emptyClientState(), auditHost: HOST, auditSyncedAt: NOW };
+    const replies = [{ type: 'audit-page', entries: [entry], more: true }];
+    const client = { state, hostKey: next, boot: 'b', device: generateSigningKeyPair(), now: () => NOW, save: () => {}, note: () => {} };
+    // The pull stops after its first page.
+    await expect(continueAudit({ ...client, request: async () => replies.shift() ?? Promise.reject(new Error('gone')) } as never)).rejects.toThrow('gone');
+    expect([state.auditHost, state.auditSyncedAt]).toEqual([next, undefined]);
+  });
+
+  it('keeps an earlier cloud host’s devices after a new approval, without claiming their standing', () => {
+    const old = generateSigningKeyPair().publicKey;
+    const mac = generateSigningKeyPair();
+    const phone = generateSigningKeyPair();
+    const secrets = [generateOwnerSecret(), generateOwnerSecret()];
+    const bound = [old, HOST].map((host, i) => signOwnerBound({ ownerSecretKey: mac.secretKey, ownerSecret: secrets[i]!, host, counter: i * 10 + 1, time: NOW }));
+    const added = signLogEntry(mac.secretKey, { host: old, counter: 2, kind: 'add-client', target: { client: phone.publicKey, label: 'Old phone' }, time: NOW });
+    const locked = signLogEntry(mac.secretKey, { host: old, counter: 3, kind: 'lock', target: {}, time: NOW });
+    const log = [...bound, added, locked];
+    const read = (secret: string, pinned: string) => cloudRecords({ dir: write({ log, pinnedHostKey: pinned, bootstrapKey: bootstrapKeyPair(secret).publicKey }), now: NOW });
+    const of = (records: ReturnType<typeof cloudRecords>, key: string) => ({
+      host: records.hosts.find((h) => h.id === pairingCode(key)),
+      devices: records.devices.filter((d) => d.host === pairingCode(key)).map((d) => [d.id, d.label, d.owner, d.removed]).sort(),
+    });
+
+    const before = of(read(secrets[0]!, old), old);
+    expect(before.host).toMatchObject({ state: 'known', locked: true });
+
+    const after = of(read(secrets[1]!, HOST), old);
+    expect(after.host).toMatchObject({ state: 'unavailable', locked: null });
+    expect(after.devices).toEqual([[pairingCode(mac.publicKey), '', null, null], [pairingCode(phone.publicKey), 'Old phone', null, null]].sort());
+    expect(of(read(secrets[1]!, HOST), HOST).host).toMatchObject({ state: 'known', locked: false });
+  });
+
+  it('gives as approvedAt when the approval finished, not when the relay first had it', () => {
+    const relayOnly = { ownerBound: { entryId: 'e', relayAckAt: NOW - HOUR } };
+    expect(cloudRecords({ dir: write({}, relayOnly) }).hosts[0]!.approvedAt).toBeNull();
+    expect(cloudRecords({ dir: write({}, { ...relayOnly, approvedAt: NOW }) }).hosts[0]!.approvedAt).toBe(new Date(NOW).toISOString());
   });
 
   it('does not repeat an unreadable state file in its answer', () => {

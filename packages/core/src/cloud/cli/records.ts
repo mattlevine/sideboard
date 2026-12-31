@@ -12,7 +12,7 @@ import { AUDIT_GENESIS, auditBreakIndex, type AuditEntry } from '../audit-log.js
 import { AUDIT_BREAK_TEXT, type CloudClientState } from '../client/client-state.js';
 import { isPublicKey, pairingCode } from '../keys.js';
 import { macCloudDir, macCloudStatePath, readMacCloudState, type MacCloudState } from '../mac-state.js';
-import { computeLogState, parseLogEntry, type LogEntry } from '../revocation-log.js';
+import { computeLogState, parseLogEntry, type AddClientTarget, type LogEntry } from '../revocation-log.js';
 import { readStackConfig } from '../stack-config.js';
 
 export const RECORDS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -35,7 +35,11 @@ export type CloudRecordsEntry = {
 export type CloudRecords = {
   status: CloudRecordsStatus;
   message: string;
-  copy: { lastSyncedAt: string | null; ageSeconds: number | null; maxAgeSeconds: number; newestSeq: number | null };
+  /**
+   * `host`: the cloud host the copy came from (an id in `hosts`), when recorded. `lastSyncedAt` is null while
+   * another cloud host is the current one. `seq` numbers belong to one host, so a script keeps `host` with `since`.
+   */
+  copy: { host: string | null; lastSyncedAt: string | null; ageSeconds: number | null; maxAgeSeconds: number; newestSeq: number | null };
   chain: {
     verified: boolean;
     problem: string | null;
@@ -45,15 +49,19 @@ export type CloudRecords = {
     startsAfter: number;
     /** Entries the cloud host no longer had when this Mac synced. */
     gaps: { fromSeq: number; toSeq: number }[];
-    /** Copies set aside with "Continue anyway". Their entries are not listed. */
-    earlierCopies: { host: string | null; setAsideAt: string | null; entries: number }[];
+    /** Copies set aside with "Continue anyway", with the host each was set aside against. Their entries are not listed. */
+    earlierCopies: { againstHost: string | null; setAsideAt: string | null; entries: number }[];
   };
   since: number;
   /** After `since`, oldest first; only entries that verify. */
   entries: CloudRecordsEntry[];
   stack: { name: string; release: string; provider: string; flyOrg: string; region: string } | null;
-  hosts: { id: string; current: boolean; relayDeviceId: string | null; relayOrigin: string | null; approvedAt: string | null; locked: boolean }[];
-  devices: { id: string; label: string; host: string; owner: boolean; removed: boolean; thisMac: boolean }[];
+  /**
+   * `state: 'unavailable'`: this Mac cannot check that host's owner (it keeps the anchor of one approval, the
+   * latest), so `locked` and its devices' `owner` and `removed` are null. `approvedAt`: when the approval finished.
+   */
+  hosts: { id: string; current: boolean; relayDeviceId: string | null; relayOrigin: string | null; approvedAt: string | null; state: 'known' | 'unavailable'; locked: boolean | null }[];
+  devices: { id: string; label: string; host: string; owner: boolean | null; removed: boolean | null; thisMac: boolean | null }[];
 };
 
 /**
@@ -80,6 +88,8 @@ const EVENT_SHAPE = /^[a-z][a-z0-9-]{0,60}$/;
 const text = (v: unknown, max = 128): string => (typeof v === 'string' && !TOKEN_SHAPE.test(v) ? v.slice(0, max) : '');
 const iso = (ms: unknown): string | null => (typeof ms === 'number' && ms > 0 && ms < 8.64e15 ? new Date(ms).toISOString() : null);
 const shortId = (key: unknown): string | null => (isPublicKey(key) ? pairingCode(key) : null);
+/** A position or count from the state file, or null: nothing else from those fields is shown. */
+const count = (v: unknown): number | null => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null);
 
 function safeString(field: string, v: unknown): string | null {
   if (typeof v !== 'string' || TOKEN_SHAPE.test(v)) return null;
@@ -113,6 +123,8 @@ type Checked = { good: AuditEntry[]; problem: string | null; at: number | null }
 /** The copy's chain from its start, across the recorded gaps, up to the newest position the last sync reached. */
 function checkChain(client: MacCloudState['client']): Checked {
   const good: AuditEntry[] = [];
+  const positions = [client.auditRoot?.seq ?? 0, client.auditTip?.seq ?? 0, ...client.auditGaps.flatMap((g) => [g.fromSeq, g.toSeq])];
+  if (positions.some((p) => count(p) === null)) return { good, problem: 'This Mac’s record of where its copy starts and ends is malformed.', at: null };
   let seq = client.auditRoot?.seq ?? 0;
   // Null after a gap: the bodies in it are gone, so the next entry's link cannot be checked.
   let hash: string | null = client.auditRoot?.hash ?? AUDIT_GENESIS;
@@ -149,10 +161,28 @@ const BREAK_REASON = {
   corrupt: 'An entry did not hash or link when it was checked.',
 } as const;
 
+/** The cloud host this Mac is set up with now: the pinned one, or the one `deploy` just read. */
+function currentHost(state: MacCloudState): string | null {
+  return state.client.pinnedHostKey ?? (state.relay ? state.execKey : undefined) ?? null;
+}
+
+/** The devices a host's log names, for a host whose owner cannot be checked: nothing is said about their standing. */
+function namedDevices(log: LogEntry[], host: string): [string, string][] {
+  const own = log.filter((e) => e.host === host);
+  const owners = new Set(own.filter((e) => e.kind === 'owner-bound').map((e) => e.device));
+  const named = new Map<string, string>([...owners].map((device) => [device, '']));
+  for (const e of own) {
+    if (e.kind !== 'add-client' || !owners.has(e.device)) continue;
+    const target = e.target as AddClientTarget;
+    named.set(target.client, target.label);
+  }
+  return [...named];
+}
+
 function machines(state: MacCloudState): Pick<CloudRecords, 'hosts' | 'devices'> {
   const client = state.client;
   const log = client.log.map((e) => parseLogEntry(e)).filter((e): e is LogEntry => e !== null);
-  const current = client.pinnedHostKey ?? (state.relay ? state.execKey : undefined) ?? null;
+  const current = currentHost(state);
   const keys = [...new Set([current, state.execKey, ...log.map((e) => e.host), ...client.auditEvidence.map((e) => e.host)])].filter(isPublicKey);
   const mac = log.find((e) => e.id === state.ownerBound?.entryId)?.device ?? null;
   let relayOrigin: string | null = null;
@@ -167,18 +197,22 @@ function machines(state: MacCloudState): Pick<CloudRecords, 'hosts' | 'devices'>
   for (const key of keys) {
     const host = pairingCode(key);
     const isCurrent = key === current;
-    const st = client.bootstrapKey ? computeLogState(log, { host: key, bootstrapKeys: new Set([client.bootstrapKey]), applied: new Set(client.applied) }) : null;
+    // The bootstrap key is the latest approval's. An earlier host's owner-bound does not pass it.
+    const computed = client.bootstrapKey ? computeLogState(log, { host: key, bootstrapKeys: new Set([client.bootstrapKey]), applied: new Set(client.applied) }) : null;
+    const st = computed?.owner ? computed : null;
     hosts.push({
       id: host,
       current: isCurrent,
       relayDeviceId: isCurrent ? text(state.relay?.deviceId) || null : null,
       relayOrigin: isCurrent ? relayOrigin : null,
-      approvedAt: isCurrent ? iso(state.ownerBound?.relayAckAt) : null,
-      locked: st?.locked ?? false,
+      approvedAt: isCurrent ? iso(state.approvedAt) : null,
+      state: st ? 'known' : 'unavailable',
+      locked: st ? st.locked : null,
     });
-    for (const [device, label] of Object.entries(st?.labels ?? {})) {
+    for (const [device, label] of st ? Object.entries(st.labels) : namedDevices(log, key)) {
       const id = shortId(device);
-      if (id) devices.push({ id, label: text(label, 80), host, owner: device === st!.owner, removed: st!.removed.includes(device), thisMac: device === mac });
+      if (!id) continue;
+      devices.push({ id, label: text(label, 80), host, owner: st ? device === st.owner : null, removed: st ? st.removed.includes(device) : null, thisMac: mac ? device === mac : null });
     }
   }
   return { hosts, devices };
@@ -192,7 +226,7 @@ export function cloudRecords(input: { dir?: string; since?: number; maxAgeMs?: n
   const empty: CloudRecords = {
     status: 'missing',
     message: 'This Mac holds nothing about a cloud.',
-    copy: { lastSyncedAt: null, ageSeconds: null, maxAgeSeconds: Math.round(maxAgeMs / 1000), newestSeq: null },
+    copy: { host: null, lastSyncedAt: null, ageSeconds: null, maxAgeSeconds: Math.round(maxAgeMs / 1000), newestSeq: null },
     chain: { verified: false, problem: null, at: null, startsAfter: 0, gaps: [], earlierCopies: [] },
     since,
     entries: [],
@@ -214,38 +248,52 @@ export function cloudRecords(input: { dir?: string; since?: number; maxAgeMs?: n
     const known = machines(state);
     const checked = checkChain(client);
     const brk: CloudClientState['auditBreak'] = client.auditBreak;
-    const syncedAt = iso(client.auditSyncedAt);
+    const current = currentHost(state);
+    const source = isPublicKey(client.auditHost) ? client.auditHost : null;
+    // A sync time counts for the cloud host it was recorded with, never for a replacement.
+    const syncedAt = current === null || source === current ? iso(client.auditSyncedAt) : null;
     const age = syncedAt ? Math.max(0, now - client.auditSyncedAt!) : null;
-    const newestSeq = client.auditTip?.seq ?? null;
-    const problem = brk ? (BREAK_REASON[brk.reason] ?? BREAK_REASON.corrupt) : checked.problem;
-    const none = client.auditTip === null && client.audit.length === 0;
+    const problem = brk ? (Object.hasOwn(BREAK_REASON, brk.reason) ? BREAK_REASON[brk.reason] : BREAK_REASON.corrupt) : checked.problem;
+    const none = client.audit.length === 0;
+    const replaced = current !== null && source !== null && source !== current;
     let status: CloudRecordsStatus = 'current';
     let message = 'The copy verifies and was synced recently.';
     if (problem) {
       status = 'not-verified';
       message = brk ? `${AUDIT_BREAK_TEXT} Review it in Sideboard on this Mac.` : problem;
+      if (replaced) message += ' The copy is from an earlier cloud host.';
     } else if (none) {
       status = 'missing';
-      message = 'This Mac has no copy of the cloud host’s audit history yet. Sideboard takes one when it connects to the cloud host.';
+      message = client.auditGaps.length
+        ? 'This Mac holds no entries of the audit history: the cloud host no longer had the ones in chain.gaps.'
+        : 'This Mac has no copy of the cloud host’s audit history yet. Sideboard takes one when it connects to the cloud host.';
+    } else if (replaced) {
+      status = 'missing';
+      message = 'This Mac has no copy from the current cloud host. The entries are from an earlier one. Sideboard takes a copy when it connects to the cloud host.';
+    } else if (current === null) {
+      status = 'stale';
+      message = 'No cloud host is set up on this Mac now. The copy is from an earlier one.';
     } else if (age === null || age > maxAgeMs) {
       status = 'stale';
       message =
         age === null
-          ? 'This Mac has not recorded when the copy was synced. Newer entries may be missing.'
+          ? 'This Mac has not recorded when this cloud host’s copy was synced. Newer entries may be missing.'
           : `The copy was last synced ${Math.floor(age / 3_600_000)} hours ago. Newer entries may be missing. Sideboard syncs it when it connects to the cloud host.`;
     }
-    if (status !== 'missing' && !known.hosts.some((h) => h.current)) message += ' No cloud host is set up on this Mac now.';
     return {
       status,
       message,
-      copy: { ...empty.copy, lastSyncedAt: syncedAt, ageSeconds: age === null ? null : Math.round(age / 1000), newestSeq },
+      copy: { ...empty.copy, host: shortId(source), lastSyncedAt: syncedAt, ageSeconds: age === null ? null : Math.round(age / 1000), newestSeq: none ? null : count(client.auditTip?.seq) },
       chain: {
         verified: !problem && !none,
         problem,
-        at: brk ? (brk.at ?? null) : checked.at,
-        startsAfter: client.auditRoot?.seq ?? 0,
-        gaps: client.auditGaps.map((g) => ({ fromSeq: Number(g.fromSeq), toSeq: Number(g.toSeq) })),
-        earlierCopies: client.auditEvidence.map((e) => ({ host: shortId(e.host), setAsideAt: iso(e.at), entries: e.copy.length })),
+        at: brk ? count(brk.at) : checked.at,
+        startsAfter: count(client.auditRoot?.seq) ?? 0,
+        gaps: client.auditGaps.flatMap((g) => {
+          const [fromSeq, toSeq] = [count(g.fromSeq), count(g.toSeq)];
+          return fromSeq === null || toSeq === null ? [] : [{ fromSeq, toSeq }];
+        }),
+        earlierCopies: client.auditEvidence.map((e) => ({ againstHost: shortId(e.host), setAsideAt: iso(e.at), entries: e.copy.length })),
       },
       since,
       entries: checked.good.filter((e) => e.seq > since).map(shown),
