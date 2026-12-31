@@ -66,7 +66,8 @@ async function running(over: { uses?: RunUses; spec?: Partial<PromptAutomationSp
   expect(reply.result).toMatchObject({ ready: !over.trial, missing: [] });
   if (over.trial) await r.send({ cmd: 'prompt-trial', id: spec.id, specHash: promptSpecHash(spec), approvedAt: (reply.result as HostPromptRow).approvedAt });
   else r.pass(2 * HOUR);
-  await until(() => r.ops().length === 1, 5000, 'the run was sent');
+  // This rig leaves the host's timer out: a trial asked for before the pool is ready goes on a later tick.
+  await until(() => (over.trial && r.tick(), r.ops().length === 1), 5000, 'the run was sent');
   const stand = [...r.stands.values()][0]!;
   return { r, fake, keys, stand, said, spec };
 }

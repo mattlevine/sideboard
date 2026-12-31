@@ -317,7 +317,8 @@ describe('switching on', () => {
     rig.returns = (bundle) => ({ v: 2, run: bundle.run, state: bundle.files.filter((f) => f.role === 'state'), command: { attempts: [{ status: 'success', output: 'OK' }], quiet: true, counted: true }, missing: [] });
     const job = notesJob();
     await approve(job.id);
-    await until(() => rig.ops().length === 1, 5000, 'the trial asked for');
+    // The host's own timer, which this rig leaves out.
+    await until(() => (rig.tick(), rig.ops().length === 1), 5000, 'the trial asked for');
     await until(() => rig.stack.host.machines.all().some((r) => r.state === 'stopped'), 5000, 'the trial over');
     clockSkew += 16_000;
     await cloud.pass();

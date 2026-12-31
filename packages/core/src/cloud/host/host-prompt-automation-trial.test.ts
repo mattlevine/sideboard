@@ -56,12 +56,17 @@ const ask = async (r: PromptRig, spec = r.spec(), files = spec.uses.command ? FI
   await r.put(spec, true, files ? { files } : {});
   return (await r.send(trialCommand(r, spec))).result as HostPromptRow;
 };
+/**
+ * Waits as the host's own timer would, which this rig leaves out: a trial asked
+ * for before the pool is ready goes on a later tick.
+ */
+const ticking = (r: PromptRig, check: () => boolean, what: string) => until(() => (r.tick(), check()), 8000, what);
 const judged = async (r: PromptRig): Promise<PromptTrial> => {
-  await until(() => trialOf(r) !== undefined && trialOf(r)!.state !== 'running', 8000, 'the trial judged');
+  await ticking(r, () => trialOf(r) !== undefined && trialOf(r)!.state !== 'running', 'the trial judged');
   await until(() => r.rows().every((row) => row.state === 'stopped'), 8000, 'its machine stopped');
   return trialOf(r)!;
 };
-const started = (r: PromptRig, n = 1) => until(() => r.ops().length === n, 8000, `${n} runs sent`);
+const started = (r: PromptRig, n = 1) => ticking(r, () => r.ops().length === n, `${n} runs sent`);
 /** A run whose command printed this: `quiet`, it found nothing. */
 const counted = (quiet: boolean) => (bundle: { run: string }): RunReturn => ({ v: 2, run: bundle.run, state: [madeFile(SEEN, 'state', '[2]')], command: { counted: true, quiet, attempts: [] }, missing: [] });
 
@@ -268,13 +273,11 @@ describe('a host restart during a trial run', () => {
     const first = r.ops()[0]!.payload.run;
 
     await r.restart();
-    r.tick();
     await started(r, 2);
     expect(r.ops()[1]!.payload.run).not.toBe(first);
     expect(trialOf(r)).toMatchObject({ state: 'running' });
 
     await r.restart();
-    r.tick();
     expect(await judged(r)).toMatchObject({ state: 'failed', why: 'your cloud host restarted during the trial run' });
     expect(r.ops()).toHaveLength(2);
     expect(r.alerts()).toEqual([]);
