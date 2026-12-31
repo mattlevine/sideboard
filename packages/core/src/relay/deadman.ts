@@ -35,6 +35,8 @@ export class DeadMan {
       sweepMs?: number;
       graceMs?: number;
       onLog?: (line: string) => void;
+      /** The last push a silent host gets has gone: the relay stops alerting for it. */
+      onEnded?: (deviceId: string) => void;
     },
   ) {
     db.exec(`
@@ -59,9 +61,15 @@ export class DeadMan {
     this.opts.onLog?.(`deadline: ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  /** The host's next check-in, `within` from now; null: nothing to watch. */
-  set(deviceId: string, within: number | null): void {
-    if (within === null) return this.forget(deviceId);
+  /** What ending the watch now would end: nothing, one on time, or one already overdue. */
+  ended(deviceId: string): 'cleared' | 'overdue' | null {
+    const row = this.db.prepare('SELECT due_at FROM cloud_deadlines WHERE device_id = ?').get(deviceId) as { due_at: number } | undefined;
+    if (!row) return null;
+    return row.due_at <= this.opts.now() ? 'overdue' : 'cleared';
+  }
+
+  /** The host's next check-in, `within` from now. */
+  set(deviceId: string, within: number): void {
     const due = this.opts.now() + Math.min(MAX_WITHIN_MS, Math.max(MIN_WITHIN_MS, within));
     this.db
       .prepare(
@@ -88,9 +96,10 @@ export class DeadMan {
       const now = this.opts.now();
       const gone = result === 'sent' || result === 'nobody' || result === 'duplicate';
       // Only if the host has not checked in meanwhile.
-      this.db
+      const { changes } = this.db
         .prepare('UPDATE cloud_deadlines SET next_at = ?, pushes = pushes + ? WHERE device_id = ? AND due_at = ?')
         .run(now + (gone ? REPEAT_MS : RETRY_MS), result === 'sent' ? 1 : 0, row.device_id, row.due_at);
+      if (Number(changes) && result === 'sent' && row.pushes + 1 >= MAX_PUSHES) this.opts.onEnded?.(row.device_id);
     } finally {
       this.sending.delete(row.device_id);
     }

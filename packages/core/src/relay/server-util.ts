@@ -23,6 +23,12 @@ export function relayClientIp(req: IncomingMessage): string {
   return req.socket.remoteAddress ?? 'unknown';
 }
 
+/** The commit the relay was built from, as `/health` reports it; nothing unless the deploy gave one. */
+export function relayBuild(explicit?: string): { build?: string } {
+  const build = (explicit ?? process.env.SIDEBOARD_RELAY_BUILD ?? '').trim();
+  return /^[A-Za-z0-9._-]{1,64}$/.test(build) ? { build } : {};
+}
+
 /** Production OAuth redirects need the public https origin. Dev may omit it. */
 export function assertRelayPublicOrigin(env: NodeJS.ProcessEnv = process.env): void {
   if (env.NODE_ENV !== 'production') return;

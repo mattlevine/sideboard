@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import type { AccountEventSink } from './account-events.js';
 import { openDatabase, sameHash, sha256 } from './cloud-store-db.js';
 import { isPublicKey } from '../cloud/keys.js';
 import {
@@ -10,6 +11,7 @@ import {
   parseLogEntry,
   type LogEntry,
 } from '../cloud/revocation-log.js';
+import { CLOUD_DEVICE_PREFIX, cleanCloudLabel, newDeviceId } from './cloud-device-id.js';
 import { appliedIds, ledgerHead } from './cloud-ledger.js';
 import { CLOUD_TOMBSTONE_TTL_MS, CloudTombstones, type CloudEvidenceSource } from './cloud-tombstones.js';
 
@@ -28,15 +30,13 @@ import { CLOUD_TOMBSTONE_TTL_MS, CloudTombstones, type CloudEvidenceSource } fro
  */
 
 export { appliedIds, ledgerHead, MAX_LEDGER_BYTES } from './cloud-ledger.js';
+export { CLOUD_DEVICE_PREFIX, cleanCloudLabel };
 
 export const CLOUD_ENROLL_TTL_MS = 10 * 60 * 1000;
-export const CLOUD_DEVICE_PREFIX = 'cloud-';
 /** Lock, removal and owner-bound entries never compete with revocations for space. */
 export const RESERVED_LOG_ENTRIES = 1000;
 /** A device other than the owner may hold at most this many counting general entries (a stolen phone cannot fill the pool). */
 export const MAX_DEVICE_LOG_ENTRIES = 1000;
-
-const LABEL_MAX = 60;
 
 export type CloudDeviceRow = {
   deviceId: string;
@@ -57,16 +57,6 @@ export type CloudLogAppendResult = {
   added: LogEntry[];
 };
 
-function newDeviceId(): string {
-  const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
-  return `${CLOUD_DEVICE_PREFIX}${[...randomBytes(16)].map((b) => alphabet[b % 32]).join('')}`;
-}
-
-export function cleanCloudLabel(raw: unknown): string {
-  const text = typeof raw === 'string' ? raw.replace(/[\u0000-\u001f\u007f]/g, '').trim() : '';
-  return text.slice(0, LABEL_MAX) || 'Cloud';
-}
-
 export class RelayCloudStore {
   private readonly db: DatabaseSync;
 
@@ -76,7 +66,10 @@ export class RelayCloudStore {
   /** Forgotten hosts' evidence, kept 30 days (§19.1 R7). */
   readonly tombstones: CloudTombstones;
 
-  constructor(filePath: string, opts: { maxEntries?: number; maxPerDevice?: number } = {}) {
+  private readonly onEvent: AccountEventSink | undefined;
+
+  constructor(filePath: string, opts: { maxEntries?: number; maxPerDevice?: number; onEvent?: AccountEventSink } = {}) {
+    this.onEvent = opts.onEvent;
     this.maxEntries = opts.maxEntries ?? MAX_LOG_ENTRIES;
     this.maxPerDevice = opts.maxPerDevice ?? MAX_DEVICE_LOG_ENTRIES;
     mkdirSync(dirname(filePath), { recursive: true });
@@ -147,6 +140,18 @@ export class RelayCloudStore {
       if (row) return row.account_id;
     }
     return null;
+  }
+
+  hasAccount(accountId: string): boolean {
+    return this.db.prepare('SELECT 1 FROM accounts WHERE id = ?').get(accountId) !== undefined;
+  }
+
+  /** Expo tokens of the phones that asked for alerts from any Mac on this account, newest first. */
+  accountPushTokens(accountId: string): string[] {
+    const rows = this.db
+      .prepare('SELECT p.token FROM push_tokens p JOIN devices d ON d.device_id = p.device_id WHERE d.account_id = ? ORDER BY p.updated_at DESC')
+      .all(accountId) as { token: string }[];
+    return rows.map((row) => row.token);
   }
 
   /**
@@ -233,6 +238,7 @@ export class RelayCloudStore {
         )
         .run(deviceId, enrollment.account_id, sha256(hostSecret), enrollment.label, input.identityKey, enrollment.bootstrap_key, now);
       this.db.exec('COMMIT');
+      this.onEvent?.('cloud_enrolled', { accountId: enrollment.account_id, deviceId });
       return { ok: true, accountId: enrollment.account_id, deviceLabel: enrollment.label };
     } catch (err) {
       this.db.exec('ROLLBACK');
