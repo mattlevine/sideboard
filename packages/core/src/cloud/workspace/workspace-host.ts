@@ -7,6 +7,7 @@ import type { CloudSpawnDeps } from './cloud-spawn.js';
 import { DeviceTrust } from './device-trust.js';
 import { waitForGithubTrust } from './github-ca.js';
 import type { HarnessCommand } from './harness-launch.js';
+import { noteSignIns } from './model-gate.js';
 import { PromptRunTurns, runEnd, turnRun, type SendExtras } from './prompt-run.js';
 import { RunFolders, runSteps } from './run-folder.js';
 import type { WorkspaceHostOptions } from './workspace-host-options.js';
@@ -116,6 +117,7 @@ export class WorkspaceHost {
       launchEnded: (launchId) => this.send({ type: 'launch-ended', launchId }),
       signInRejected: (launchId) => this.send({ type: 'sign-in-rejected', launchId }),
       writeSignInFile: (auth, home) => this.signInFile(auth, home),
+      noteSignIns: (hashes) => (opts.signInsFile ? noteSignIns(opts.signInsFile, hashes) : undefined),
       dead: () => this.stopped,
       ...runSteps({ folders: this.folders, runs: this.runs, repo: { reset: (...a) => this.repo.reset(...a) }, automation: opts.boot.promptAutomation, gitBase: opts.gitBase }),
       unattended: (chatId) => Boolean(this.runs.runOf(chatId)),

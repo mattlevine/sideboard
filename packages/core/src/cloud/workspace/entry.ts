@@ -5,14 +5,15 @@ import { createInterface } from 'node:readline';
 import { Resolver } from 'node:dns/promises';
 import { EgressAudit } from './egress-audit.js';
 import { postAudit, type HostTarget } from './host-link.js';
-import { flyResolver, startSniProxy, type EgressDecision } from './sni-proxy.js';
+import { flyResolver, startSniProxy, type EgressDecision, type SniProxyOptions } from './sni-proxy.js';
+import { readSignIns } from './model-gate.js';
 import { startStubDns, type DnsDecision } from './stub-dns.js';
 import { SENTINEL_V4, STUB_V4 } from './egress-policy.js';
 import { DirectSpawner, inputOf, type AgentProcess, type AgentSpawner, type AgentSpawnSpec } from './agent-spawner.js';
 import { WorkspaceHost } from './workspace-host.js';
 import { SudoRunFolder } from './run-folder.js';
-import { AGENT_COMMAND, WORKSPACE_PATHS, type WorkspaceBoot } from './wire.js';
-import { githubTls, writeGithubTrust } from './github-ca.js';
+import { AGENT_COMMAND, SEALED_MODEL_HOSTS, WORKSPACE_PATHS, type WorkspaceBoot } from './wire.js';
+import { constrainedTls, githubTls, writeGithubTrust } from './github-ca.js';
 import { vendorTls, writeVendorTrust } from './automation-intercept.js';
 import { connectionsCarry, noteConnections } from './connection-intercept.js';
 import { SPRITE_CA_ENV } from './sprites-supervisor.js';
@@ -125,6 +126,7 @@ export function startWorkspaceHostFromEnv(): WorkspaceHost {
       renameSync(tmp, WORKSPACE_PATHS.lease);
     },
     onConnections: (listed) => noteConnections(WORKSPACE_PATHS.connections, listed),
+    signInsFile: WORKSPACE_PATHS.signIns,
     log: (line) => console.log(line),
   });
   host.start();
@@ -132,6 +134,16 @@ export function startWorkspaceHostFromEnv(): WorkspaceHost {
 }
 
 /** uid `egress`: the stub on 127.0.0.53:53 and the proxy on 127.10.0.1:80/443, hosts reached and refused audited through 8791. */
+function sealedEgress(boot: WorkspaceBoot): NonNullable<SniProxyOptions['sealed']> {
+  const models = SEALED_MODEL_HOSTS[boot.harness] ?? [];
+  return {
+    hosts: boot.promptAutomation?.hosts ?? [],
+    models,
+    tls: constrainedTls('Sideboard model proxy (this machine only)', models.length ? models : ['invalid']),
+    signIns: () => readSignIns(WORKSPACE_PATHS.signIns),
+  };
+}
+
 export async function startEgressFromEnv(): Promise<{ close(): Promise<void> }> {
   const { boot, pin, token, bootKey } = readBoot();
   const router = target(boot, pin, bootKey);
@@ -152,7 +164,9 @@ export async function startEgressFromEnv(): Promise<{ close(): Promise<void> }> 
   const vendor = boot.automation ? vendorTls() : undefined;
   // §28: the connected vendors' names, carried once the host says it lists them. Its CA joins the bundle every launch trusts.
   const connections = connectionsCarry(boot, WORKSPACE_PATHS.connections);
-  if (github) writeGithubTrust(WORKSPACE_PATHS.github, `${github.ca}${connections?.tls.ca ?? ''}`, platform);
+  // A sealed prompt run: its approved sites, and its model through the proxy's own check.
+  const sealed = boot.promptAutomation?.sealed ? sealedEgress(boot) : undefined;
+  if (github) writeGithubTrust(WORKSPACE_PATHS.github, `${github.ca}${connections?.tls.ca ?? ''}${sealed?.tls.ca ?? ''}`, platform);
   if (vendor) writeVendorTrust({ bundle: WORKSPACE_PATHS.vendorCaBundle, extra: WORKSPACE_PATHS.vendorCaExtra }, vendor.ca, platform);
   const dns = await startStubDns({ host: STUB_V4, port: 53, onQuery: onDns });
   const proxy = await startSniProxy({
@@ -165,6 +179,7 @@ export async function startEgressFromEnv(): Promise<{ close(): Promise<void> }> 
     ...(github ? { github } : {}),
     ...(vendor ? { vendor } : {}),
     ...(connections ? { connections } : {}),
+    ...(sealed ? { sealed } : {}),
     onDecision: onEgress,
   });
   const timer = setInterval(() => void audit.flush(), 2000).unref();

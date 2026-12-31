@@ -13,6 +13,7 @@ import type { CloudHost } from './cloud-host.js';
 import type { ControlConnection, LaunchRelease, MachineRecord } from './router.js';
 import { signLease } from './launch-bearers.js';
 import { addGithubPlaceholder } from '../github/credentials.js';
+import { serveRunKeys } from './host-prompt-automation-keys.js';
 import { connectionsWelcome, serveConnections } from './connection-inject.js';
 import { releasableItems, slotOwnerOf } from './launch-release.js';
 import { runAllowance } from './host-prompt-automation-release.js';
@@ -76,7 +77,7 @@ export class HostWorkspaces {
     deps: WorkspaceDeps = {},
   ) {
     this.deps = { preview: true, ...deps };
-    host.launchEnvProvider = serveConnections(host, withSignIn(host, (machine, req, launchId) => this.releaseLaunchEnv(machine, req, launchId), this.deps.codex));
+    host.launchEnvProvider = serveRunKeys(host, serveConnections(host, withSignIn(host, (machine, req, launchId) => this.releaseLaunchEnv(machine, req, launchId), this.deps.codex)));
     // An MCP launch ends with its router binding: launch-ended, a dropped connection, revoke, Lock.
     host.router.bearers.onEnd((ended) => {
       for (const b of ended) {

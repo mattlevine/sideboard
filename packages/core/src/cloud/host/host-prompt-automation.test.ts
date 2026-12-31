@@ -113,20 +113,23 @@ describe('with the Mac off', () => {
 
   it('never runs one with less than was approved', async () => {
     const r = await rig();
-    const home = '/Users/alex';
-    const limits = 'its keys and limits do not work in your cloud yet';
-    const one = async (id: string, uses: Partial<typeof USES_NOTHING>) => {
-      const reply = await r.put(r.spec({ id, uses: { ...USES_NOTHING, ...uses } }));
-      expect(reply.result, id).toMatchObject({ ready: false, missing: [limits] });
-    };
-    const sealed = { mode: 'sealed' as const, hosts: [] };
-    await one('sealed-one', { network: sealed });
-    await one('names-a-project-key', { network: sealed, projectKeys: ['WIDGET_TOKEN'] });
-    await one('runs-a-command', { command: { command: 'date', cwd: home, timeoutMinutes: 1 } });
-    await one('posts-back', { postsTo: { chatId: 'chat-1', title: 'Stock room', agent: 'claude', model: null } });
+    const reply = await r.put(r.spec({ id: 'posts-back', uses: { ...USES_NOTHING, postsTo: { chatId: 'chat-1', title: 'Stock room', agent: 'claude', model: null } } }));
+    expect(reply.result).toMatchObject({ ready: false, missing: ['posting to a chat does not work in your cloud yet'] });
     r.pass(5 * HOUR);
     await settle();
     expect(r.ops()).toEqual([]);
+  });
+
+  it('takes a sealed run, its project keys and its command', async () => {
+    const r = await rig();
+    const sealed = { mode: 'sealed' as const, hosts: [] };
+    const one = async (id: string, uses: Partial<typeof USES_NOTHING>) => {
+      const reply = await r.put(r.spec({ id, uses: { ...USES_NOTHING, ...uses } }));
+      expect(reply.result, id).toMatchObject({ ready: true, missing: [] });
+    };
+    await one('sealed-one', { network: sealed });
+    await one('names-a-project-key', { network: sealed, projectKeys: ['WIDGET_TOKEN'] });
+    await one('runs-a-command', { command: { command: 'date', cwd: '/Users/alex', timeoutMinutes: 1 } });
   });
 });
 

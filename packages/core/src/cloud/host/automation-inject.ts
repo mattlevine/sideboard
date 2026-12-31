@@ -62,12 +62,12 @@ type Held = { run: Run; vendor: AutomationVendor };
 
 /** A cloud run's limit for one attempt; two attempts and some room is how long its placeholders live. */
 const MAX_TIMEOUT_MINUTES = 10;
-const MAX_REQUEST_BODY = 256 * 1024;
+export const MAX_REQUEST_BODY = 256 * 1024;
 const MAX_ANSWER = 16 * 1024 * 1024;
 const UPSTREAM_MS = 120_000;
 const MAX_REFUSED = 100;
 /** What a bearer token may hold. Anything else (a pasted line break, say) cannot be put in a header. */
-const SENDABLE_KEY = /^[\x21-\x7e]+$/;
+export const SENDABLE_KEY = /^[\x21-\x7e]+$/;
 
 const hash = (value: string) => createHash('sha256').update(value).digest('base64url');
 const pinKey = (q: AutomationQuery) => JSON.stringify([q.kind, q.project, q.text]);
@@ -266,10 +266,10 @@ class AutomationRuns {
   }
 }
 
-type Answer = { status: number; headers: IncomingHttpHeaders; body: Buffer; encoded: boolean };
+export type Answer = { status: number; headers: IncomingHttpHeaders; body: Buffer; encoded: boolean };
 
 /** The request as the rule wrote it, with the real key. Nothing the sandbox sent as a header goes with it. */
-function send(url: string, out: Upstream, key: string, signal: AbortSignal): Promise<Answer> {
+export function send(url: string, out: Upstream, key: string, signal: AbortSignal): Promise<Answer> {
   const target = new URL(url);
   const body = out.body === undefined ? undefined : Buffer.from(out.body);
   const headers = {
@@ -296,7 +296,7 @@ function send(url: string, out: Upstream, key: string, signal: AbortSignal): Pro
   });
 }
 
-function parseJson(body: Buffer): unknown {
+export function parseJson(body: Buffer): unknown {
   try {
     return JSON.parse(body.toString('utf8'));
   } catch {
@@ -306,7 +306,7 @@ function parseJson(body: Buffer): unknown {
 
 const KEPT_HEADERS = ['content-type', 'retry-after', 'x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset'];
 
-function passOn(res: ServerResponse, answer: Answer): void {
+export function passOn(res: ServerResponse, answer: Answer): void {
   if (res.headersSent) return void res.destroy();
   const headers = Object.fromEntries(KEPT_HEADERS.flatMap((h) => (answer.headers[h] === undefined ? [] : [[h, answer.headers[h]!]])));
   res.writeHead(answer.status, { ...headers, 'content-length': answer.body.length, 'cache-control': 'no-store' });
@@ -314,7 +314,7 @@ function passOn(res: ServerResponse, answer: Answer): void {
 }
 
 /** A string is Sideboard's own reason, in the shape both vendors' clients read an error from. */
-function reply(res: ServerResponse, status: number, content: unknown): void {
+export function reply(res: ServerResponse, status: number, content: unknown): void {
   if (res.headersSent) return void res.destroy();
   const message = typeof content === 'string' ? `Sideboard: ${content}` : null;
   const body = Buffer.from(JSON.stringify(message === null ? content : { message, error: { code: 'sideboard_refused', message } }));

@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { runCommandAttempt } from '../../orchestrator/command-exec.js';
 import { runCommandAttempts } from '../../orchestrator/command-run.js';
 import { withAppDataDir } from '../../store/paths.js';
+import { CLOUD_KEY_FOR } from '../automation/grant.js';
 import { OSASCRIPT_STAND_IN, SANDBOX } from '../automation/sandbox.js';
 import { ownStateFiles, readNotifications } from './automation-files.js';
 import { attemptsOf } from './automation-run.js';
@@ -18,10 +19,11 @@ import type { RunCommandRecord } from './run-folder-wire.js';
 
 /**
  * What the host may add to the command's environment: this machine's trusted
- * CAs and git settings (github-ca.ts `githubTrustEnv`). Root starts the tracer
- * with this environment, so a name such as `LD_PRELOAD` would run code as root.
+ * CAs and git settings (github-ca.ts `githubTrustEnv`), and the placeholders
+ * that stand for the connections' tokens. Root starts the tracer with this
+ * environment, so a name such as `LD_PRELOAD` would run code as root.
  */
-const CALLER_ENV = ['CURL_CA_BUNDLE', 'DENO_CERT', 'GIT_CONFIG_SYSTEM', 'GIT_SSL_CAINFO', 'NODE_EXTRA_CA_CERTS', 'REQUESTS_CA_BUNDLE', 'SSL_CERT_FILE'];
+const CALLER_ENV = ['CURL_CA_BUNDLE', 'DENO_CERT', 'GIT_CONFIG_SYSTEM', 'GIT_SSL_CAINFO', 'NODE_EXTRA_CA_CERTS', 'REQUESTS_CA_BUNDLE', 'SSL_CERT_FILE', ...Object.values(CLOUD_KEY_FOR)];
 
 const fromCaller = (env: Record<string, string>): Record<string, string> =>
   Object.fromEntries(CALLER_ENV.flatMap((name) => (typeof env[name] === 'string' ? [[name, env[name]]] : [])));

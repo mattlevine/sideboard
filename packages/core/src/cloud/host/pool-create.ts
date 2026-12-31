@@ -3,7 +3,7 @@ import { toB64url } from '../encoding.js';
 import { LABELS, WORKSPACE_SIZES, type WorkspaceSize } from '../fly/fly-workspaces.js';
 import type { FlyMachine } from '../fly/fly-api.js';
 import { cloudHarnessRefusal } from '../harnesses.js';
-import { isWorkspaceId, STACK_PROTOCOL, WORKSPACE_PATHS, type WorkspaceBoot } from '../workspace/wire.js';
+import { isWorkspaceId, SEALED_MODEL_HOSTS, STACK_PROTOCOL, WORKSPACE_PATHS, type WorkspaceBoot } from '../workspace/wire.js';
 import { newMachineToken } from './launch-bearers.js';
 import type { WorkspaceRow } from './machine-registry.js';
 import type { CreateSpec, WorkspacePoolManager } from './host-pool.js';
@@ -25,6 +25,9 @@ import { heldProjectPath } from './project-ids.js';
  *   After a restart a create that Fly never made gets a new token, and the
  *   row's hash moves with it (no machine holds the old one).
  */
+
+/** A sealed run's names outside its VM: its sites, its agent's model, and the platform's own link to the cloud host. */
+const sealedDomains = (hosts: readonly string[], harness: string): string[] => [...hosts, ...(SEALED_MODEL_HOSTS[harness] ?? []), 'sprite.internal', '*.sprite.internal'];
 
 export type CreateResult = { state: 'applied' | 'refused' | 'unknown'; outcome: Record<string, unknown> };
 
@@ -190,6 +193,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       // Non-secret labels `deploy --recover` re-adopts from (§18.5).
       metadata: { [LABELS.stack]: pool.config.stack, [LABELS.role]: 'workspace', [LABELS.workspace]: row.workspaceId, [LABELS.op]: opId, [LABELS.project]: row.project, [LABELS.repo]: row.repo, [LABELS.branch]: row.branch, ...(row.autonomy ? { [LABELS.autonomy]: row.autonomy } : {}), ...(row.harness ? { [LABELS.harness]: row.harness } : {}), ...(row.kind ? { [LABELS.kind]: row.kind } : {}), ...(row.promptAutomation ? { [LABELS.promptAutomation]: row.promptAutomation.id } : {}), ...(row.promptAutomation?.sealed === false ? { [LABELS.openRun]: '1' } : {}) },
       env: { SIDEBOARD_PREVIEW: pool.config.preview ? '1' : '0' },
+      ...(row.promptAutomation?.sealed ? { egressDomains: sealedDomains(row.promptAutomation.hosts ?? [], spec.harness) } : {}),
     });
     pool.noteState(machine.id, machine.state);
     pool.releaseReservation(key);

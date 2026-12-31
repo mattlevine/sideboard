@@ -148,8 +148,7 @@ describe('a connection’s token', () => {
 
   it('is kept for the connection the spec has, and given only while nothing is paused', async () => {
     const { r, row, store } = await held();
-    // Held, though this host cannot run it until its proxy is there.
-    expect(row).toMatchObject({ ready: false, missing: ['its keys and limits do not work in your cloud yet'] });
+    expect(row).toMatchObject({ ready: true, missing: [] });
     expect(store.keyValue(ID, NAME)).toBe('made-up-1');
     expect(store.keyValue(ID, 'VERCEL_TOKEN')).toBeNull();
     await r.send({ cmd: 'prompt-keys', id: ID, keys: { [NAME]: 'made-up-2' } });

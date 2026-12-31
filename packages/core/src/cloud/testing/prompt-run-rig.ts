@@ -61,6 +61,8 @@ export const finishes: Behave = (stand, op) => {
 
 /** One machine's workspace host, as far as the cloud host can tell. */
 export class Stand {
+  /** The names the machine's outer network was limited to; unset for the public web. */
+  egressDomains?: string[] | undefined;
   private channel: ControlChannel | null = null;
   private seq = 0;
   private stopped = false;
@@ -72,8 +74,8 @@ export class Stand {
 
   constructor(
     readonly boot: WorkspaceBoot,
-    private readonly target: { host: string; port: number; pin: string },
-    private readonly token: string,
+    readonly target: { host: string; port: number; pin: string },
+    readonly token: string,
     private readonly rig: RigState,
   ) {}
 
@@ -187,13 +189,15 @@ export type RigOptions = {
   limitMs?: number;
   /** Unset: the host lists both features. */
   lists?: string[];
+  /** Fake Vercel and Supabase, for what a run asks them through the host. */
+  upstream?: { vercel: string; supabase: string };
 };
 
 export async function promptRig(opts: RigOptions = {}) {
   const clock = { skew: 0 };
   const now = () => Date.now() + clock.skew;
   const stack = await startCloudStack();
-  const start = () => stack.startHost({ now, lists: opts.lists ?? [AUTOMATIONS_FEATURE, PROMPT_AUTOMATIONS_FEATURE], lead: { leadTickMs: 1_000_000_000 } });
+  const start = () => stack.startHost({ now, lists: opts.lists ?? [AUTOMATIONS_FEATURE, PROMPT_AUTOMATIONS_FEATURE], lead: { leadTickMs: 1_000_000_000 }, ...(opts.upstream ? { connections: { upstream: opts.upstream } } : {}) });
   await start();
   await until(() => stack.host.relayMerged, 5000, 'host merged');
   const { mac } = await approveAsOwner(stack);
@@ -230,6 +234,7 @@ export async function promptRig(opts: RigOptions = {}) {
           const file = (path: string) => spec.files.find((f) => f.guestPath === path)!.rawValue;
           const boot = JSON.parse(file(WORKSPACE_PATHS.workspace)) as WorkspaceBoot;
           const stand = new Stand(boot, { host: '127.0.0.1', port: listening, pin: file(WORKSPACE_PATHS.hostKey).trim() }, file(WORKSPACE_PATHS.machineToken).trim(), rig);
+          stand.egressDomains = spec.egressDomains;
           stands.set(machine.id, stand);
           void stand.connect();
         },

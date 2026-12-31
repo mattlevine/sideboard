@@ -19,6 +19,8 @@ export type WorkspaceHostOptions = {
   writeLease?: (lease: SignedLease) => void;
   /** §28: whether the cloud host lists `connections`, said at each connect, for the egress proxy. */
   onConnections?: (listed: boolean) => void;
+  /** Where a sealed run's sign-in hashes are kept for the egress proxy (model-gate.ts). */
+  signInsFile?: string;
   harness?: HarnessCommand;
   /** Tests: the harnesses that may run here; the shipped ones when unset (harnesses.ts). */
   enabledHarnesses?: ReadonlySet<CloudHarnessId>;

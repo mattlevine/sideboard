@@ -13,10 +13,11 @@ import { setupCard } from './setup-card.js';
 import { normalizeParseResult } from '../../agents/message-parts.js';
 import type { AgentProcess, AgentSpawner } from './agent-spawner.js';
 import { continuedProcess, laterToolIds } from './continued-process.js';
-import { cloudHarnessRefusal, type CloudHarnessId } from '../harnesses.js';
+import { cloudHarnessRefusal, SEALABLE_HARNESSES, type CloudHarnessId } from '../harnesses.js';
 import { claudeSignInRejected, codexSignInRejected, harnessEnv, ORCHESTRATION_BUILTIN_TOOLS, ORCHESTRATION_ENV, type HarnessCommand } from './harness-launch.js';
 import { CLAUDE_TOKEN_ENV, CODEX_AUTH_ENV, isSignInService, signInRefusal } from '../sign-in.js';
 import { harnessMcp } from './harness-mcp.js';
+import { signInHashes } from './model-gate.js';
 import { RunFolders } from './run-folder.js';
 import type { RunPlace } from './run-folder-root.js';
 import { cloudRepoRules } from './repo-rules.js';
@@ -61,6 +62,8 @@ export type CloudSpawnDeps = {
   launchEnded(launchId: string): void;
   /** SL2: the vendor refused the sign-in this launch carried. */
   signInRejected(launchId: string): void;
+  /** A sealed run: the sign-ins this launch carries, for the egress proxy to hold its model calls to (model-gate.ts). */
+  noteSignIns?: ((hashes: string[]) => void) | undefined;
   /** SL3: put Codex's `auth.json` where the agent reads it. */
   /** `home`: the run's, while a run's files are laid out. */
   writeSignInFile(auth: string, home?: string): Promise<void>;
@@ -111,17 +114,27 @@ export async function spawnCloudTurn(
     if (deps.dead()) return settled(NEVER);
     if (stopped()) return nothing(null);
     if (failed) card = setupCard(failed, onEvent);
-    const laid = await deps.lay?.(thread.id, await deps.githubTrust(), stopped);
+    // A sealed run is one only where its agent's web tools can be turned off.
+    if (boot.promptAutomation?.sealed && !deps.harness && !SEALABLE_HARNESSES.has(boot.harness)) throw new Error('this agent cannot be kept off the web, so it does not run a sealed automation');
+    const launch = await deps.launchEnv(thread.id);
+    launchId = launch.launchId;
+    deps.launched(thread.id, launch.launchId);
+    // A run gets no Vercel or Supabase token, only the host's stand-ins for the ones its approval names. A run sent
+    // into one of the person's workspaces gets that workspace's keys, so those are taken out here.
+    if (deps.unattended?.(thread.id)) {
+      for (const name of Object.values(CLOUD_KEY_FOR)) if (!boot.promptAutomation || !launch.connections?.includes(name)) delete launch.env[name];
+    }
+    if (boot.promptAutomation?.sealed) deps.noteSignIns?.(signInHashes(launch.env));
+    // The run's command gets its stand-ins the way the agent does.
+    const standIns = Object.fromEntries((boot.promptAutomation ? (launch.connections ?? []) : []).flatMap((name) => (launch.env[name] ? [[name, launch.env[name]!]] : [])));
+    const laid = await deps.lay?.(thread.id, { ...(await deps.githubTrust()), ...standIns }, stopped);
     if (laid) input = { ...input, prompt: `${laid}\n\n${input.prompt}` };
     const place = (await deps.runPlace?.()) ?? null;
     if (deps.dead()) return settled(NEVER);
-    if (stopped()) return nothing(null);
-    const launch = await deps.launchEnv(thread.id);
-    // A run gets no Vercel or Supabase token. The host holds them back from an automation's own workspace; a run
-    // sent into one of the person's gets that workspace's keys, so they are taken out here.
-    if (deps.unattended?.(thread.id)) for (const name of Object.values(CLOUD_KEY_FOR)) delete launch.env[name];
-    launchId = launch.launchId;
-    deps.launched(thread.id, launch.launchId);
+    if (stopped()) {
+      ended();
+      return nothing(null);
+    }
     const trust = await deps.githubTrust();
     try {
       const note = await deps.placeEnvFiles?.(thread.id, launch.envFiles);

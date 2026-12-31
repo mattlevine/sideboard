@@ -1,6 +1,9 @@
 import { Resolver } from 'node:dns/promises';
 import net from 'node:net';
 import tls from 'node:tls';
+import https from 'node:https';
+import { constrainedTls } from './workspace/github-ca.js';
+import { signInHashes } from './workspace/model-gate.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { isForbiddenAddress, publicName } from './workspace/egress-policy.js';
 import { EgressAudit } from './workspace/egress-audit.js';
@@ -286,6 +289,86 @@ describe('the transparent proxy', () => {
     expect(r.head).not.toContain('evil');
     expect(r.head).toContain('connection: close');
     expect(r.head).not.toMatch(/keep-alive/i);
+  });
+});
+
+describe('a sealed run’s proxy', () => {
+  async function sealedProxy() {
+    const decisions: EgressDecision[] = [];
+    const asked: string[] = [];
+    const received: { url: string; body: string }[] = [];
+    const vendor = constrainedTls('stand-in model', ['api.anthropic.com']);
+    const model = https.createServer({ key: vendor.key, cert: vendor.issue('api.anthropic.com') }, (req, res) => {
+      let body = '';
+      req.on('data', (c: Buffer) => (body += c.toString()));
+      req.on('end', () => {
+        received.push({ url: req.url!, body });
+        res.end('the model’s answer');
+      });
+    });
+    await new Promise<void>((r) => model.listen(0, '127.0.0.1', r));
+    cleanup.push(() => new Promise<void>((r) => (model.closeAllConnections(), model.close(() => r()))));
+    const own = constrainedTls('this machine', ['api.anthropic.com']);
+    const p = await startSniProxy({
+      listenHost: '127.0.0.1',
+      tlsPort: 0,
+      httpPort: 0,
+      resolve: async (name) => (asked.push(name), []),
+      router: null,
+      machineToken: null,
+      sealed: {
+        hosts: ['status.example.com'],
+        models: ['api.anthropic.com'],
+        tls: own,
+        signIns: () => new Set(signInHashes({ ANTHROPIC_API_KEY: 'made-up-key' })),
+        dial: async () => ({ address: '127.0.0.1', port: (model.address() as net.AddressInfo).port, ca: vendor.ca }),
+      },
+      onDecision: (d) => decisions.push(d),
+    });
+    cleanup.push(() => p.close());
+    const turn = (body: unknown) =>
+      new Promise<{ status: number; text: string }>((resolve, reject) => {
+        const text = JSON.stringify(body);
+        const out = https.request(
+          { host: '127.0.0.1', port: p.tlsPort, servername: 'api.anthropic.com', ca: own.ca, method: 'POST', path: '/v1/messages', agent: false, headers: { host: 'api.anthropic.com', 'x-api-key': 'made-up-key', 'content-length': String(Buffer.byteLength(text)) } },
+          (res) => {
+            let all = '';
+            res.on('data', (c: Buffer) => (all += c.toString()));
+            res.on('end', () => resolve({ status: res.statusCode ?? 0, text: all }));
+          },
+        );
+        out.on('error', reject);
+        out.end(text);
+      });
+    const closed = (port: number, open: (s: net.Socket) => void, servername?: string) =>
+      new Promise<string>((resolve) => {
+        let out = '';
+        const s = servername ? tls.connect({ host: '127.0.0.1', port, servername, rejectUnauthorized: false }) : net.connect(port, '127.0.0.1', () => open(s));
+        s.on('data', (d: Buffer) => (out += d.toString()));
+        s.on('error', () => resolve(out));
+        s.on('close', () => resolve(out));
+      });
+    return { p, decisions, asked, received, turn, closed };
+  }
+
+  it('takes a turn to the model through the gate, and no web tool with it', async () => {
+    const { turn, received } = await sealedProxy();
+    const messages = [{ role: 'user', content: 'go' }];
+    expect(await turn({ model: 'm', messages })).toEqual({ status: 200, text: 'the model’s answer' });
+    const refused = await turn({ model: 'm', messages, tools: [{ type: 'web_search_20250305', name: 'web_search' }] });
+    expect(refused.status).toBe(403);
+    expect(received).toEqual([{ url: '/v1/messages', body: JSON.stringify({ model: 'm', messages }) }]);
+  });
+
+  it('refuses a site off the list before looking it up, and plain HTTP to one on it', async () => {
+    const { p, decisions, asked, closed } = await sealedProxy();
+    await closed(p.tlsPort, () => {}, 'data-in-a-name.attacker.example');
+    expect(asked).toEqual([]);
+    expect(await closed(p.httpPort, (s) => s.write('GET / HTTP/1.1\r\nHost: status.example.com\r\n\r\n'))).toMatch(/^HTTP\/1\.1 403/);
+    expect(await closed(p.httpPort, (s) => s.write('GET / HTTP/1.1\r\nHost: attacker.example\r\n\r\n'))).toMatch(/^HTTP\/1\.1 403/);
+    await closed(p.tlsPort, () => {}, 'status.example.com');
+    expect(asked).toEqual(['status.example.com']);
+    expect(decisions.map((d) => d.reason)).toEqual(expect.arrayContaining(['not one of this sealed run’s sites', 'a sealed run reaches its sites by HTTPS only']));
   });
 });
 

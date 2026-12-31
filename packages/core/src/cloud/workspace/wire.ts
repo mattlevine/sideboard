@@ -112,7 +112,18 @@ export type PromptAutomationRef = {
   macPath: string | null;
   /** A sealed run's (`isSealedRun`). One machine is one or the other for good, so nothing one kind left is read by the other. */
   sealed: boolean;
+  /** A sealed run's approved sites: the only ones it reaches, besides its vendors and the agent's. */
+  hosts?: string[];
 };
+/**
+ * The names a sealed run's agent reaches its own model by
+ * (model-gate.ts). An agent not listed cannot run sealed.
+ */
+export const SEALED_MODEL_HOSTS: Partial<Record<string, readonly string[]>> = {
+  claude: ['api.anthropic.com'],
+  codex: ['api.openai.com', 'chatgpt.com'],
+};
+
 /** What this image says it speaks, in its `hello`. */
 export const WORKSPACE_SPEAKS: { stackProtocol: number; features: WorkspaceKind[] } = { stackProtocol: STACK_PROTOCOL, features: ['orchestration', 'automation'] };
 /** The two names a launch's placeholder does something on: git, and the API (§2.5). */
@@ -192,6 +203,8 @@ export const WORKSPACE_PATHS = {
   lease: '/run/sideboard/lease/lease.json',
   /** §28: there while the cloud host lists `connections`. Written by uid `sideboard`, read by `egress`. */
   connections: '/run/sideboard/lease/connections',
+  /** A sealed run's machine: hashes of the sign-ins its launches were given. Written by uid `sideboard`, read by `egress`. */
+  signIns: '/run/sideboard/lease/sign-ins',
   /** Written by uid `egress` at each start: the proxy's CA bundle and a git config. Nothing secret. */
   github: '/run/sideboard/github',
   /** An automation machine's CA bundle and extra certificate, in the same directory of uid `egress`. */
@@ -318,7 +331,7 @@ export const LEASE_RENEW_MS = 60_000;
 
 // ── Launch env (POST /v1/launch-env) ────────────────────────────────────────
 
-export type LaunchEnvRequest = { workspaceId: string; chatId: string; harness: string; /** The `setup` launch that clones: the only one handed `gitIdentity`. */ clone?: true; /** §28: this image can carry the vendors' names to the host. A host that lists `connections` releases nothing to one that cannot. */ connections?: true };
+export type LaunchEnvRequest = { workspaceId: string; chatId: string; harness: string; /** The `setup` launch that clones: the only one handed `gitIdentity`. */ clone?: true; /** §28: this image can carry the vendors' names to the host. A host that lists `connections` releases nothing to one that cannot. */ connections?: true; /** This image holds a sealed run to its sites. One that does not is released nothing for a sealed run. */ sealing?: true };
 export type LaunchEnvResponse = {
   launchId: string;
   env: Record<string, string>;

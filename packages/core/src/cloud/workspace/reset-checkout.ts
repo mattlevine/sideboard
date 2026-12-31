@@ -166,7 +166,9 @@ if (had) {
     if (tree.status !== 0 || links(tree.stdout).length) continue;
     if (see(['update-ref', '--no-deref', 'HEAD', sha]).status !== 0 || see(['read-tree', sha]).status !== 0) continue;
     const r = see(['status', '--porcelain', '--untracked-files=all']);
-    if (r.status === 0 && !r.stdout.trim() && see(['diff-index', '--cached', '--quiet', sha], { GIT_INDEX_FILE: path.join(own, 'index') }).status === 0) unchanged.add(rel);
+    // What is staged there is only in the old .git, which is then kept: the files need not hold it.
+    if (see(['diff-index', '--cached', '--quiet', sha], { GIT_INDEX_FILE: path.join(own, 'index') }).status !== 0) lost = true;
+    else if (r.status === 0 && !r.stdout.trim()) unchanged.add(rel);
   }
   rm(look);
 }

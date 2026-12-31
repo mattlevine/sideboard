@@ -44,6 +44,9 @@ export const CLOUD_HARNESSES: Record<CloudHarnessId, CloudHarness> = {
   brightsy: { id: 'brightsy', label: 'Brightsy', agent: 'brightsy', slice: 'H5', waits: 'It waits for its sign-in to run without the refresh token.', credential: ['BRIGHTSY_ACCESS_TOKEN', 'BRIGHTSY_ACCOUNT_ID'], shared: ['BRIGHTSY_ACCOUNT_ID'] },
 };
 
+/** The agents whose web tools a launch can turn off, so the only ones a sealed automation run may use. */
+export const SEALABLE_HARNESSES: ReadonlySet<CloudHarnessId | 'command'> = new Set<CloudHarnessId | 'command'>(['claude', 'codex']);
+
 /** The harnesses that run in the cloud now. A slice adds its harness here, with its own checks. */
 export const SHIPPED_HARNESSES: ReadonlySet<CloudHarnessId> = new Set<CloudHarnessId>(['claude', 'codex']);
 

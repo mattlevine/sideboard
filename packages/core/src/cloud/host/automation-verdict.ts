@@ -24,7 +24,8 @@ export type Verdict =
       cut?: (answer: unknown) => unknown | null;
     };
 
-export type RuleContext = { grant: AutomationGrant; now: number };
+/** A command automation's grant, or what a prompt run was approved to use: the rules read its limits only. */
+export type RuleContext = { grant: Pick<AutomationGrant, 'limits'>; now: number };
 
 export const refuse = (reason: string): Verdict => ({ ok: false, reason });
 

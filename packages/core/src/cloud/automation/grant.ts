@@ -74,8 +74,9 @@ export function checkLimits(raw: AutomationLimits, keyNames: readonly string[]):
     const teamId = String(raw.vercel.teamId ?? '').trim();
     if (!NAME.test(teamId)) throw new Error('Name the Vercel team id');
     const projects = names(raw.vercel.projects ?? [], VERCEL_PROJECT, 50, 'Vercel project ids');
-    if (!projects.length) throw new Error('Name the Vercel project ids (prj_…)');
-    out.vercel = { teamId, projects, maxWindowMinutes: count(raw.vercel.maxWindowMinutes, WINDOW_MINUTES_MAX, 'The Vercel time window') };
+    const all = raw.vercel.allProjects === true;
+    if (!projects.length && !all) throw new Error('Name the Vercel project ids (prj_…)');
+    out.vercel = { teamId, projects, ...(all ? { allProjects: true as const } : {}), maxWindowMinutes: count(raw.vercel.maxWindowMinutes, WINDOW_MINUTES_MAX, 'The Vercel time window') };
   }
   for (const [vendor, key] of Object.entries(CLOUD_KEY_FOR) as Array<['supabase' | 'vercel', string]>) {
     const listed = keyNames.includes(key);
@@ -111,6 +112,8 @@ export function parseGrant(raw: unknown): AutomationGrant | null {
   if (keyAsVariable(variables)) return null;
   try {
     const limits = checkLimits(g.limits, keyNames);
+    // A command automation's approval names each project; only a prompt automation's may name them all.
+    if (limits.vercel?.allProjects) return null;
     const clean: AutomationGrant = {
       id: g.id,
       name: g.name,

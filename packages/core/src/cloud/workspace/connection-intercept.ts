@@ -15,10 +15,16 @@ import { CONNECTION_CERT_DOMAINS, connectionServiceOf, type WorkspaceBoot } from
 
 export type ConnectionsCarry = { tls: ProxyTls; listed: () => boolean };
 
-/** What a machine's proxy needs; none for an automation's, which has its own rules (automation-intercept.ts). */
-export function connectionsCarry(boot: Pick<WorkspaceBoot, 'automation'>, flag: string): ConnectionsCarry | undefined {
-  if (boot.automation) return undefined;
-  return { tls: constrainedTls('Sideboard connections proxy (this machine only)', CONNECTION_CERT_DOMAINS), listed: () => existsSync(flag) };
+/**
+ * What a machine's proxy needs. None for an automation's, which has its own
+ * rules (automation-intercept.ts), or for an open prompt run's, which holds no
+ * token. A sealed prompt run's carries the names whatever the host lists: its
+ * tokens are the host's (host-prompt-automation-keys.ts).
+ */
+export function connectionsCarry(boot: Pick<WorkspaceBoot, 'automation' | 'promptAutomation'>, flag: string): ConnectionsCarry | undefined {
+  const run = boot.promptAutomation;
+  if (boot.automation || (run && !run.sealed)) return undefined;
+  return { tls: constrainedTls('Sideboard connections proxy (this machine only)', CONNECTION_CERT_DOMAINS), listed: run ? () => true : () => existsSync(flag) };
 }
 
 /** The workspace host records what the cloud host said at connect, for the proxy to read. */
