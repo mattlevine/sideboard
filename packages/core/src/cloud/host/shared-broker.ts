@@ -45,7 +45,8 @@ import { takeoverLimits } from './machine-registry.js';
 export const MCP_INTERNAL_ORIGIN = `http://${MCP_HOSTNAME}`;
 
 /** What S2's launch path passes for one agent launch. */
-export type CloudMcpLaunchInput = { workspace: string; launch: string; project: string };
+/** `only`: the server ids this launch may have (a prompt automation's run); unset, every one of the project's. */
+export type CloudMcpLaunchInput = { workspace: string; launch: string; project: string; only?: readonly string[] };
 
 /** What the workspace gets for that launch: the servers as the harness's MCP config takes them, and `end`. */
 export type CloudMcpLaunch = { servers: ResolvedMcpServer[]; end: () => void };
@@ -126,12 +127,12 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
   /**
    * One agent launch's MCP servers (S2 calls this per launch, and `end` when
    * the agent process exits). Only servers enabled and allowed for the
-   * project; each points at the broker with this launch's bearer.
+   * project, and in `only` where that is said; each points at the broker with this launch's bearer.
    */
   beginLaunch(input: CloudMcpLaunchInput): CloudMcpLaunch & BrokerLaunch {
     if (!MCP_ID.test(input.workspace) || !MCP_ID.test(input.launch)) throw new Error('workspace and launch ids must be ids');
     if (!this.host.admission('mcp').allow) return { servers: [], end: () => {} };
-    const servers = this.backend.list().filter((s) => s.enabled && this.backend.allowedFor(s, input.project));
+    const servers = this.backend.list().filter((s) => s.enabled && this.backend.allowedFor(s, input.project) && (input.only?.includes(s.id) ?? true));
     if (servers.length === 0) return { servers: [], end: () => {} };
     const { bearer, end } = this.proxy.beginLaunch({
       project: input.project,

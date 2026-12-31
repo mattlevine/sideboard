@@ -15,6 +15,7 @@ import type { ControlConnection, LaunchRelease, MachineRecord } from './router.j
 import { signLease } from './launch-bearers.js';
 import { addGithubPlaceholder } from '../github/credentials.js';
 import { releasableItems, slotOwnerOf } from './launch-release.js';
+import { runAllowance } from './host-prompt-automation-release.js';
 import { signInRejected, withSignIn } from './host-sign-in.js';
 import { codexSignIns } from './codex-sign-in.js';
 import type { WorkspaceHooks } from './workspace-hooks.js';
@@ -132,11 +133,10 @@ export class HostWorkspaces {
   }
 
   private releasable(row: WorkspaceRow, owner: string | null, asked: string): { env: Record<string, string>; withheld: string[] } {
-    return releasableItems(this.host.store.vault().items as VaultItem[], row, owner, new Set(this.host.state.revoked), Boolean(this.deps.preview), asked);
+    return releasableItems(this.host.store.vault().items as VaultItem[], row, owner, new Set(this.host.state.revoked), Boolean(this.deps.preview), asked, runAllowance(this.host, row)?.projectKeys);
   }
 
   private readonly kinds = new MachineKinds();
-
   /** Bumped by every revoke: a launch that began before it is cancelled, whatever it awaited meanwhile. */
   private revokeEpoch = 0;
 
@@ -176,7 +176,7 @@ export class HostWorkspaces {
     }
     let mcpServers: ResolvedMcpServer[] = [];
     try {
-      const mcp = await host.mcp.beginLaunch({ workspace: row.workspaceId, launch: launchId, project: row.project });
+      const mcp = await host.mcp.beginLaunch({ workspace: row.workspaceId, launch: launchId, project: row.project, only: runAllowance(host, row)?.mcp });
       mcpServers = mcp.servers;
       this.mcpEnds.set(launchId, mcp.end);
     } catch (err) {

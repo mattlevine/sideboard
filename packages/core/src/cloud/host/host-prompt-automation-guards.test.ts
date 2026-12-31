@@ -4,8 +4,9 @@ import { signGrant, signSet, sourceHashes, versionOf } from '../automation/grant
 import type { AutomationFile, AutomationGrant } from '../automation/types.js';
 import { until } from '../testing/cloud-stack.js';
 import { HOUR, MIN, promptRig, type Behave, type PromptRig, type RigOptions } from '../testing/prompt-run-rig.js';
+import { onPromptRunEnded } from './host-automation-alerts.js';
 import { automationStore } from './host-automation-store.js';
-import { STILL_WAITING } from './host-prompt-automation-run.js';
+import { promptRunsOf, STILL_WAITING } from './host-prompt-automation-run.js';
 
 /** What a prompt automation's cloud runs never do (docs/system/cloud-automations-prompts.md). */
 
@@ -148,6 +149,74 @@ describe('one that keeps failing', () => {
     expect(said()).toHaveLength(1);
     expect(r.alerts().filter((a) => a.kind === 'stopped')).toEqual([]);
     expect(r.runsOf()[0]!.alertId).toBe(said()[0]!.id);
+  });
+});
+
+describe('one that fails once a day', () => {
+  /** A run's end as the claims tell it, a failure for the same reason each time. */
+  async function daily() {
+    const r = await rig();
+    const spec = r.spec({ when: { kind: 'every', every: '24h' } });
+    let n = 0;
+    const failed = (after: number, reason = 'the turn ended failed') => {
+      r.clock.skew += after;
+      onPromptRunEnded(r.stack.host, spec, { id: spec.id, run: `cloud-${++n}`, due: r.now(), by: 'cloud', outcome: 'failed', alert: false, missedByMac: false, reason });
+    };
+    return { failed, pushes: (kind: string) => r.pushed.filter((k) => k === kind).length };
+  }
+
+  it('is said again each day, also when it fails a little earlier than the day before', async () => {
+    const { failed, pushes } = await daily();
+    failed(0);
+    failed(HOUR);
+    expect(pushes('alert')).toBe(1);
+    // Twenty-four hours after the first, less a few seconds.
+    failed(23 * HOUR - 5000);
+    expect(pushes('alert')).toBe(2);
+    // The day the clocks go forward is an hour short.
+    failed(23 * HOUR - 5000);
+    expect(pushes('alert')).toBe(3);
+  });
+
+  it('says a spend limit again each day in the same way', async () => {
+    const { failed, pushes } = await daily();
+    failed(0, 'automations reached their $40.00 monthly budget');
+    failed(24 * HOUR - 5000, 'automations reached their $40.00 monthly budget');
+    expect(pushes('stopped')).toBe(2);
+  });
+});
+
+describe('one run at a time', () => {
+  it('refuses a second firing while one is going, and leaves the first alone', async () => {
+    const r = await rig();
+    r.behave = running;
+    await r.put();
+    r.pass(2 * HOUR);
+    await sent(r, 1);
+    await settle();
+    await expect(promptRunsOf(r.stack.host)!.run({ id: 'morning-notes', due: r.now() }, 'cloud-other')).rejects.toThrow('a run of this automation is going');
+    await settle();
+    expect(r.ops()).toHaveLength(1);
+    expect(state(r)).toBe('started');
+    [...r.stands.values()][0]!.turn(r.ops()[0]!, 'done');
+    await recorded(r, 1);
+    expect(r.runsOf()[0]).toMatchObject({ ok: true });
+  });
+
+  it('gives a run of a schedule shorter than an hour a quarter of one', async () => {
+    const r = await rig();
+    r.behave = running;
+    await r.put(r.spec({ when: { kind: 'every', every: '30m' } }));
+    r.pass(31 * MIN);
+    await sent(r, 1);
+    await settle();
+    r.pass(13 * MIN);
+    await settle();
+    expect(r.runsOf()).toEqual([]);
+    // Stopped a minute short of the quarter hour, so the machine is stopped inside it.
+    r.pass(1.5 * MIN);
+    await recorded(r, 1);
+    expect(errors(r)).toEqual(['it ran past the time a run may take']);
   });
 });
 

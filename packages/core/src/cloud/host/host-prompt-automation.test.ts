@@ -114,22 +114,16 @@ describe('with the Mac off', () => {
   it('never runs one with less than was approved', async () => {
     const r = await rig();
     const home = '/Users/alex';
-    const reads = await r.put(r.spec({ id: 'reads-files', uses: { ...USES_NOTHING, source: [`${home}/code/notes.txt`] } }));
-    expect(reads.result).toMatchObject({ ready: false, missing: ['its files cannot go to your cloud yet'] });
-    const sealed = await r.put(r.spec({ id: 'sealed-one', uses: { ...USES_NOTHING, network: { mode: 'sealed', hosts: [] } } }));
-    expect(sealed.result).toMatchObject({ ready: false, missing: ['its keys and limits do not work in your cloud yet'] });
-    const one = async (id: string, uses: Partial<typeof USES_NOTHING>, why: string) => {
-      const reply = await r.put(r.spec({ id, uses: { ...USES_NOTHING, ...uses } }));
-      expect(reply.result, id).toMatchObject({ ready: false, missing: [why] });
-    };
-    const files = 'its files cannot go to your cloud yet';
     const limits = 'its keys and limits do not work in your cloud yet';
-    await one('writes-state', { state: [`${home}/code/last.json`] }, files);
-    await one('has-instructions', { instructions: [`${home}/code/CLAUDE.md`] }, files);
-    await one('has-a-folder', { folder: `${home}/code` }, files);
-    await one('runs-a-command', { command: { command: 'date', cwd: home, timeoutMinutes: 1 } }, limits);
-    await one('posts-back', { postsTo: { chatId: 'chat-1', title: 'Stock room', agent: 'claude', model: null } }, limits);
-    await expect(r.send({ cmd: 'prompt-keys', id: 'sealed-one', keys: {} })).rejects.toThrow('cannot keep an automation’s files or keys yet');
+    const one = async (id: string, uses: Partial<typeof USES_NOTHING>) => {
+      const reply = await r.put(r.spec({ id, uses: { ...USES_NOTHING, ...uses } }));
+      expect(reply.result, id).toMatchObject({ ready: false, missing: [limits] });
+    };
+    const sealed = { mode: 'sealed' as const, hosts: [] };
+    await one('sealed-one', { network: sealed });
+    await one('names-a-project-key', { network: sealed, projectKeys: ['WIDGET_TOKEN'] });
+    await one('runs-a-command', { command: { command: 'date', cwd: home, timeoutMinutes: 1 } });
+    await one('posts-back', { postsTo: { chatId: 'chat-1', title: 'Stock room', agent: 'claude', model: null } });
     r.pass(5 * HOUR);
     await settle();
     expect(r.ops()).toEqual([]);

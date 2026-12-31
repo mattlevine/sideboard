@@ -7,6 +7,7 @@ import { newOpId } from './client/client-outbox.js';
 import { opFingerprint } from './op-envelope.js';
 import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { approveAsOwner } from './testing/flows.js';
+import { holdApproval } from './testing/run-approval.js';
 import { standInSpawner } from './testing/stand-in-claude.js';
 import { startWorkspaces } from './testing/workspace-stack.js';
 import { PROMPT_RUN_OP, PROMPT_RUN_PRINCIPAL, promptRunEndOf, type PromptRunPayload } from './workspace/prompt-run-wire.js';
@@ -52,6 +53,8 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     const { mac } = await approveAsOwner(stack);
     const secret = (project: string, name: string, confirmed: boolean) => ({ id: `env:${project || 'all'}:${name}`, project, name, kind: 'env' as const, version: 1, value: `made-up-${name}`, cloudOnly: confirmed, cloudOnlyConfirmed: confirmed });
     await pushSecrets(mac, [secret('/a', 'WIDGET_TOKEN', true), secret('/a', 'UNCONFIRMED_TOKEN', false), secret('/b', 'OTHER_PROJECT_TOKEN', true), secret('', 'SHARED_TOKEN', true), secret('/a', 'VERCEL_TOKEN', true), secret('', 'SUPABASE_ACCESS_TOKEN', true)]);
+    // The approval the host holds for this run names every key here, so what keeps one out is one of the other rules.
+    holdApproval(stack, mac, { id: 'p1', projectId: '/a', projectKeys: ['WIDGET_TOKEN', 'UNCONFIRMED_TOKEN', 'OTHER_PROJECT_TOKEN', 'SHARED_TOKEN'] });
     ws = await startWorkspaces(stack);
     // How each turn ended, as the workspace sends it: what the host then journals of it is the host's business.
     const ends = new Map<string, Record<string, unknown>>();

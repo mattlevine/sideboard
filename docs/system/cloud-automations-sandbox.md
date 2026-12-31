@@ -94,9 +94,10 @@ attempt, 20 notifications, 64 files, 5 MB of sources.
 
 ## Its own budget
 
-`cloud/host/pool-automation.ts`. $20 a month (`[limits]
+`cloud/host/pool-automation.ts`. $40 a month (`[limits]
 max_automation_monthly_cents` in `stack.toml`), from the usage of automation
-Sprites and their template, deleted ones included.
+Sprites and their template, deleted ones included. Command and prompt
+automations share it. A host takes a new default at its next `deploy`.
 
 - A Needs you card, which pushes once, at 80% and at 100%. At 100% running
   automations stop and none starts until the month turns or the limit is raised.
