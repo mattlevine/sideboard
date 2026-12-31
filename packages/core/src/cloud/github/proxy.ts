@@ -349,7 +349,9 @@ export class GithubProxy {
     ctx.write = typeof text === 'string' && /^\s*mutation\b/.test(text);
     const verdict = graphqlVerdict(body);
     if (!verdict.ok) throw new Refused(403, verdict.reason);
-    if (this.sealed(ctx) && /^\s*mutation\b/.test(verdict.body.query)) throw new Refused(403, SEALED_READS_ONLY);
+    // As parsed, never by how the text begins.
+    ctx.write = verdict.operation === 'mutation';
+    if (this.sealed(ctx) && ctx.write) throw new Refused(403, SEALED_READS_ONLY);
     const held = this.takenOver(ctx) ? takeoverGraphqlRefusal(verdict) : null;
     if (held) throw new Refused(403, held);
     const reason = await this.judge(ctx, verdict);
@@ -357,7 +359,7 @@ export class GithubProxy {
     const token = (await this.token(ctx, true))!;
     const out = { origin: this.upstream.api, authorization: `Bearer ${token}`, body: Buffer.from(JSON.stringify(verdict.body)), query: '' };
     if (verdict.merge) return this.merge(ctx, verdict.merge, out);
-    if (/^\s*mutation\b/.test(verdict.body.query)) this.cloud.audit('github-write', { machine: ctx.machine.machineId, workspace: ctx.machine.workspaceId, repo: ctx.repo, method: 'POST', path: `/graphql ${verdict.fields.join(',')}`.slice(0, 200) });
+    if (ctx.write) this.cloud.audit('github-write', { machine: ctx.machine.machineId, workspace: ctx.machine.workspaceId, repo: ctx.repo, method: 'POST', path: `/graphql ${verdict.fields.join(',')}`.slice(0, 200) });
     return this.forward(ctx, out);
   }
 

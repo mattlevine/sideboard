@@ -74,6 +74,22 @@ describe('a sealed run’s model calls', () => {
     expect(reason(codex(over))).not.toBeNull();
   });
 
+  it('refuses a tool declared inside a message, and any kind of content not listed', () => {
+    const fetchTool = { type: 'tool_definition', definition: { type: 'web_fetch_20260318', name: 'web_fetch' } };
+    const sent = (content: unknown, extra: Record<string, unknown> = {}) => reason(judge('api.anthropic.com', '/v1/messages', { model: 'm', messages: [{ role: 'system', content, ...extra }] }));
+    expect(sent([{ type: 'tool_addition', tool: fetchTool }])).toContain('up front');
+    expect(sent([{ type: 'tool_result', tool_use_id: 't', content: [{ type: 'tool_addition', tool: fetchTool }] }])).toContain('up front');
+    expect(sent([{ type: 'server_tool_use', id: 't', name: 'web_fetch', input: {} }])).toContain('not listed');
+    expect(sent([{ type: 'mcp_toolset' }])).toContain('not listed');
+    expect(sent('go', { tools: [fetchTool] })).toContain('may not set tools');
+    expect(sent('go', { output_config: { effort: 'high' } })).toBeNull();
+    expect(sent('go', { output_config: { tools: [fetchTool] } })).toContain('may not set tools');
+    expect(sent([{ type: 'tool_addition', tool: { type: 'tool_reference', name: 'Bash' } }])).toBeNull();
+    const codex = (input: unknown) => reason(judge('api.openai.com', '/v1/responses', { model: 'm', input }));
+    for (const type of ['mcp_call', 'mcp_approval_response', 'item_reference', 'web_search_call']) expect(codex([{ type, id: 'x' }]), type).toContain('not listed');
+    expect(codex([{ role: 'user', content: 'go' }, { type: 'function_call_output', call_id: 'c', output: 'ok' }])).toBeNull();
+  });
+
   it('takes the reads a ChatGPT sign-in starts with, and nothing beside them', () => {
     const get = (url: string) => judgeModelRequest({ method: 'GET', host: 'chatgpt.com', url, headers: { authorization: 'Bearer made-up-token' }, body: Buffer.alloc(0) }, new Set([createHash('sha256').update('made-up-token').digest('hex')]));
     expect('body' in get('/backend-api/wham/accounts/check')).toBe(true);

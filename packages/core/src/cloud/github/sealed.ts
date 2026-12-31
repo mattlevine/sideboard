@@ -6,6 +6,9 @@
  */
 import { sameRepo, type GitRequest } from './policy.js';
 
+/** Raw files and archives. GitHub's other names do more: `camo` fetches an address of the caller's choosing. */
+const FILE_HOSTS = new Set(['codeload.github.com', 'raw.githubusercontent.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com']);
+
 export const SEALED_READS_ONLY = 'a sealed automation run only reads GitHub';
 
 /**
@@ -25,10 +28,9 @@ export function sealedRefusal(input: { method: string; host: string; segments: s
   if (host === 'api.github.com') {
     if (method === 'POST' && segments.length === 1 && segments[0] === 'graphql') return null;
     if (!read) return no;
-    // Another repository's release asset: its download count would go up.
-    const asset = segments[0] === 'repos' && segments[3] === 'releases' && segments[4] === 'assets';
-    return asset && !own(`${segments[1]}/${segments[2]}`) ? no : null;
+    // A release asset of another repository (named, or by number): its download count would go up.
+    const asset = segments.some((s) => s.toLowerCase() === 'assets');
+    return asset && !(segments[0] === 'repos' && own(`${segments[1]}/${segments[2]}`)) ? no : null;
   }
-  // Raw files and archives. GitHub's other names serve more than a repository's files.
-  return read && (host === 'codeload.github.com' || host.endsWith('.githubusercontent.com')) ? null : no;
+  return read && FILE_HOSTS.has(host) ? null : no;
 }

@@ -67,6 +67,11 @@ describe('what a run may ask Vercel', () => {
     expect(vercel('POST', url, metrics).ok).toBe(false);
     expect(sent(vercel('POST', url, metrics, limits({ allProjects: true })))).toBe(`POST ${url}`);
     expect(vercel('POST', url, { ...metrics, scope: { ownerId: 'team_other' } }, limits({ allProjects: true })).ok).toBe(false);
+    // An owner scope is the team, whatever projects it lists.
+    const listed = { ...metrics, scope: { type: 'owner', ownerId: TEAM, projectIds: [PROJECT] } };
+    expect(vercel('POST', url, listed).ok).toBe(false);
+    expect(vercel('POST', url, listed, limits({ allProjects: true })).ok).toBe(true);
+    expect(vercel('POST', url, { ...metrics, scope: { type: 'project', ownerId: TEAM, projectIds: [PROJECT] } }).ok).toBe(true);
   });
 
   it('looks a team up by its slug, and hears of the approved one only', () => {

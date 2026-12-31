@@ -60,11 +60,23 @@ const extra = (value: Record<string, unknown>, allowed: readonly string[]): stri
 
 const MESSAGE_KEYS = ['model', 'messages', 'system', 'tools', 'tool_choice', 'metadata', 'max_tokens', 'thinking', 'context_management', 'output_config', 'stream', 'temperature', 'top_p', 'top_k', 'stop_sequences', 'service_tier', 'speed'];
 
+/**
+ * The blocks a turn sends. A block can also declare a tool, one the API runs
+ * included, so a type not listed here is refused.
+ */
+const BLOCKS = new Set(['text', 'image', 'document', 'search_result', 'tool_use', 'tool_result', 'tool_reference', 'thinking', 'redacted_thinking', 'compaction']);
+
 /** Content that is all in the request: a `url` or a `file` source is fetched by the API. */
 function contentProblem(content: unknown): string | null {
   if (!Array.isArray(content)) return content === undefined || typeof content === 'string' ? null : 'content is not text or blocks';
   for (const block of content) {
     if (!isObject(block)) return 'a content block is not an object';
+    // Adding or dropping a tool already declared in `tools`, which was checked there.
+    if (block.type === 'tool_addition' || block.type === 'tool_removal') {
+      if (!isObject(block.tool) || block.tool.type !== 'tool_reference') return 'a sealed run declares its tools up front';
+      continue;
+    }
+    if (typeof block.type !== 'string' || !BLOCKS.has(block.type)) return 'a sealed run’s request holds a kind of content that is not listed';
     const source = block.source;
     if (isObject(source)) {
       if (source.type !== 'base64' && source.type !== 'text' && source.type !== 'content') return 'a sealed run sends what it shows the model, not where to fetch it';
@@ -86,6 +98,9 @@ function messagesProblem(body: Record<string, unknown>): string | null {
   if (!Array.isArray(messages)) return 'there are no messages';
   for (const m of messages) {
     if (!isObject(m)) return 'a message is not an object';
+    // `output_config` on a message changes the effort from there on.
+    const other = extra(m, ['role', 'content', 'output_config']) ?? (m.output_config === undefined ? null : isObject(m.output_config) ? extra(m.output_config, ['effort']) : 'output_config');
+    if (other) return `a sealed run’s message may not set ${other}`;
     const problem = contentProblem(m.content);
     if (problem) return problem;
   }
@@ -111,6 +126,15 @@ function toolsProblem(tools: unknown): string | null {
   return null;
 }
 
+/** What Codex puts in `input`. An item with no type is a message. */
+const ITEMS = new Set(['message', 'reasoning', 'function_call', 'function_call_output', 'custom_tool_call', 'custom_tool_call_output', 'local_shell_call', 'local_shell_call_output', 'tool_search_call', 'tool_search_output', 'additional_tools', 'configuration_update', 'agent_message', 'compaction', 'compaction_summary', 'compaction_trigger', 'context_compaction']);
+
+function itemsProblem(input: unknown): string | null {
+  if (input === undefined || typeof input === 'string') return null;
+  const listed = Array.isArray(input) && input.every((i) => isObject(i) && (i.type === undefined ? typeof i.role === 'string' : typeof i.type === 'string' && ITEMS.has(i.type)));
+  return listed ? null : 'a sealed run’s request holds a kind of input that is not listed';
+}
+
 /** Every object in the input: further tools it declares, and nothing the API would fetch. */
 function inputProblem(value: unknown, depth = 0): string | null {
   if (depth > 40) return 'the input is nested too deeply';
@@ -128,7 +152,7 @@ function responsesProblem(body: Record<string, unknown>): string | null {
   const key = extra(body, RESPONSE_KEYS);
   if (key) return `a sealed run’s request may not set ${key}`;
   if (body.store === true) return 'a sealed run’s request is not kept by the API';
-  return (body.tools === undefined ? null : toolsProblem(body.tools)) ?? inputProblem(body.input);
+  return (body.tools === undefined ? null : toolsProblem(body.tools)) ?? itemsProblem(body.input) ?? inputProblem(body.input);
 }
 
 // ── What is taken ───────────────────────────────────────────────────────────

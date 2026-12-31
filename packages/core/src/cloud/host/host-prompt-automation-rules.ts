@@ -85,9 +85,10 @@ function vercel(req: VendorRequest, limits: VercelLimits, ctx: RunRuleContext): 
   if (req.method === 'GET' && plainId(slug) && slug !== limits.teamId && !slug.startsWith('team_')) return teamBySlug(req, limits, slug);
 
   const verdict = judgeVercel(req, { grant: { limits: ctx.uses.limits! }, now: ctx.now });
-  // No projects in the scope is the whole team: only where every project was approved.
-  if (verdict.ok && 'query' in verdict && verdict.query?.kind === 'metrics' && verdict.query.project === '' && limits.allProjects !== true) {
-    return refuse('name the approved projects: a query over the whole team was not approved');
+  // No projects in the scope, or a scope of the owner whatever it lists, is the whole team: only where every project was approved.
+  if (verdict.ok && 'query' in verdict && verdict.query?.kind === 'metrics' && limits.allProjects !== true) {
+    const scope = jsonBody(req.body)?.scope as { type?: unknown } | undefined;
+    if (verdict.query.project === '' || scope?.type === 'owner') return refuse('name the approved projects: a query over the whole team was not approved');
   }
   return verdict;
 }
