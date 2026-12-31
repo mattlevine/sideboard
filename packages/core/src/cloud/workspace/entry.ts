@@ -10,6 +10,7 @@ import { startStubDns, type DnsDecision } from './stub-dns.js';
 import { SENTINEL_V4, STUB_V4 } from './egress-policy.js';
 import { DirectSpawner, inputOf, type AgentProcess, type AgentSpawner, type AgentSpawnSpec } from './agent-spawner.js';
 import { WorkspaceHost } from './workspace-host.js';
+import { SudoRunFolder } from './run-folder.js';
 import { AGENT_COMMAND, WORKSPACE_PATHS, type WorkspaceBoot } from './wire.js';
 import { githubTls, writeGithubTrust } from './github-ca.js';
 import { vendorTls, writeVendorTrust } from './automation-intercept.js';
@@ -113,6 +114,8 @@ export function startWorkspaceHostFromEnv(): WorkspaceHost {
     taintMarker: taint,
     release: process.env.SIDEBOARD_RELEASE ?? 'dev',
     githubTrustDir: WORKSPACE_PATHS.github,
+    // A prompt automation's run brings files, which root's one helper lays out.
+    ...(boot.promptAutomation ? { runFolder: new SudoRunFolder((line) => console.log(line), platformCaEnv(process.env)) } : {}),
     ...(command ? { harness: (prompt: string) => ['/bin/sh', '-c', command, 'harness', prompt] } : {}),
     baseEnv: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/work/home', LANG: 'C.UTF-8' },
     writeLease: (lease) => {

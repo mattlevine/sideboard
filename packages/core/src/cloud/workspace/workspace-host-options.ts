@@ -2,6 +2,7 @@ import type { CloudHarnessId } from '../harnesses.js';
 import type { AgentSpawner } from './agent-spawner.js';
 import type { HarnessCommand } from './harness-launch.js';
 import type { HostTarget } from './host-link.js';
+import type { RunFolderOps } from './run-folder.js';
 import type { SignedLease, WorkspaceBoot } from './wire.js';
 
 export type WorkspaceHostOptions = {
@@ -33,6 +34,8 @@ export type WorkspaceHostOptions = {
   /** Tests: the programs that write a takeover's files and read them back (handover.ts). */
   handoffArgv?: string[];
   handbackArgv?: string[];
+  /** Root's helper for a prompt run's files (run-folder.ts); unset: a run that brings files is refused. */
+  runFolder?: RunFolderOps;
   now?: () => number;
   log?: (line: string) => void;
   /** Tests: how long a turn holds for an answer (ask-desk.ts `ASK_HOLD_MS`). */

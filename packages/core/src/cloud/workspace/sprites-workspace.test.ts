@@ -173,6 +173,14 @@ describe('the firewall inside a Sprite (§21.5, T3f)', () => {
     expect(() => spritesRuleset({ uids: SPRITES_UIDS, platformLoopback: [], dialPort: null, link: { addr: '10.0.0.1', port: 8791 } })).toThrow(/not a service-grant address/);
   });
 
+  it('gives a run’s command the proxy and the stub resolver, and nothing else on loopback or outside', () => {
+    const { runner } = SPRITES_UIDS;
+    expect(out(runner, '127.10.0.1', 443)).toBe('accept');
+    expect(out(runner, '127.0.0.53', 53)).toBe('accept');
+    expect(out(runner, '127.0.0.1', 8791)).toBe('drop');
+    expect(out(runner, '93.184.216.34', 443)).toBe('drop');
+  });
+
   it('accepts nothing from outside the VM: the URL’s default http service reaches no dev server (SP check S2-41, in-process half)', () => {
     expect(verdict(rules, { uid: -1, daddr: '172.16.11.150', proto: 'tcp', dport: 8080, iif: 'eth0' }, 'input')).toBe('drop');
     expect(verdict(rules, { uid: -1, daddr: '127.0.0.1', proto: 'tcp', dport: 8080, iif: 'lo' }, 'input')).toBe('accept');

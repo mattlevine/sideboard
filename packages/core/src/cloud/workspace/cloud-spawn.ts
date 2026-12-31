@@ -17,6 +17,8 @@ import { cloudHarnessRefusal, type CloudHarnessId } from '../harnesses.js';
 import { claudeSignInRejected, codexSignInRejected, harnessEnv, ORCHESTRATION_BUILTIN_TOOLS, ORCHESTRATION_ENV, type HarnessCommand } from './harness-launch.js';
 import { CLAUDE_TOKEN_ENV, CODEX_AUTH_ENV, isSignInService, signInRefusal } from '../sign-in.js';
 import { harnessMcp } from './harness-mcp.js';
+import { RunFolders } from './run-folder.js';
+import type { RunPlace } from './run-folder-root.js';
 import { cloudRepoRules } from './repo-rules.js';
 import type { LaunchTools, TurnTools } from './turn-tools.js';
 import type { LaunchEnvResponse, WorkspaceBoot } from './wire.js';
@@ -48,6 +50,10 @@ export type CloudSpawnDeps = {
   placeEnvFiles?: PlaceEnvFiles | undefined;
   /** A prompt run's reset, before setup: resolves with what to tell the agent; throws when the run cannot start. */
   prepare?: ((chatId: string) => Promise<string | null>) | undefined;
+  /** A run's files and command, after setup (run-folder.ts); as `prepare`. `env`: for the command. */
+  lay?: ((chatId: string, env: Record<string, string>, stopped: () => boolean) => Promise<string | null>) | undefined;
+  /** Where turns start while a run's files are laid out; null otherwise. */
+  runPlace?: (() => Promise<RunPlace | null>) | undefined;
   /** This turn is a prompt run's (or the host's follow-up to one): nobody is watching it. */
   unattended?: ((chatId: string) => boolean) | undefined;
   /** C5: waits for the repo's setup; resolves with a failure this chat has not been shown (setup.ts). */
@@ -56,7 +62,8 @@ export type CloudSpawnDeps = {
   /** SL2: the vendor refused the sign-in this launch carried. */
   signInRejected(launchId: string): void;
   /** SL3: put Codex's `auth.json` where the agent reads it. */
-  writeSignInFile(auth: string): Promise<void>;
+  /** `home`: the run's, while a run's files are laid out. */
+  writeSignInFile(auth: string, home?: string): Promise<void>;
   /** The workspace host is stopping: nothing this turn does is written any more. */
   dead(): boolean;
 };
@@ -104,6 +111,11 @@ export async function spawnCloudTurn(
     if (deps.dead()) return settled(NEVER);
     if (stopped()) return nothing(null);
     if (failed) card = setupCard(failed, onEvent);
+    const laid = await deps.lay?.(thread.id, await deps.githubTrust(), stopped);
+    if (laid) input = { ...input, prompt: `${laid}\n\n${input.prompt}` };
+    const place = (await deps.runPlace?.()) ?? null;
+    if (deps.dead()) return settled(NEVER);
+    if (stopped()) return nothing(null);
     const launch = await deps.launchEnv(thread.id);
     // A run gets no Vercel or Supabase token. The host holds them back from an automation's own workspace; a run
     // sent into one of the person's gets that workspace's keys, so they are taken out here.
@@ -126,11 +138,17 @@ export async function spawnCloudTurn(
     }
     const mcp = harnessMcp(boot.harness, launch.mcpServers ?? []);
     // The router's launch bearer stays with this host (S4's tunnel); the agent gets only its MCP servers.
-    const env = harnessEnv(boot.harness, { ...deps.baseEnv, ...launch.env, ...mcp.env, ...trust });
+    // A run's files are at the Mac's paths: the turn starts there, with the run's home.
+    const env = harnessEnv(boot.harness, { ...deps.baseEnv, ...launch.env, ...mcp.env, ...trust, ...(place ? { HOME: place.home } : {}) });
+    const cwd = place?.cwd ?? (existsSync(checkoutDir) ? checkoutDir : dirname(checkoutDir));
+    // Nobody watches: what its programs ask for and do not find is written down.
+    const tracer = place && deps.unattended?.(thread.id) ? place.tracer : [];
+    // A tracer does not see files opened through io_uring.
+    if (tracer.length) env.UV_USE_IO_URING = '0';
     const codexAuth = boot.harness === 'codex' ? launch.env[CODEX_AUTH_ENV] : undefined;
     if (codexAuth) {
       // A revoke's kill can take the write with it; the turn is over then, so nothing is said.
-      await deps.writeSignInFile(codexAuth).catch((err: Error) => {
+      await deps.writeSignInFile(codexAuth, place?.home).catch((err: Error) => {
         if (!stopped()) throw err;
       });
       if (deps.dead()) return settled(NEVER);
@@ -141,7 +159,7 @@ export async function spawnCloudTurn(
     }
     const gitDir = join(checkoutDir, '.git');
     const start = (command: { argv: string[]; env: Record<string, string>; stdin?: string; duplex?: boolean }) =>
-      deps.spawner.spawn({ ...command, cwd: existsSync(checkoutDir) ? checkoutDir : dirname(checkoutDir) });
+      deps.spawner.spawn({ ...command, argv: [...tracer, ...command.argv], cwd });
     if (deps.harness) {
       proc = start({ argv: deps.harness(input.prompt, { boot, env, checkoutDir, mcpArgs: mcp.args, mcpNames: mcp.names ?? [] }), env });
       parseLine = textLine;
@@ -164,7 +182,8 @@ export async function spawnCloudTurn(
             mcpArgs: [...mcp.args, ...(tools?.mcpArgs ?? [])],
             mcpNames: [...(mcp.names ?? []), ...(tools?.mcpNames ?? [])],
             env,
-            writableRoots: existsSync(gitDir) ? [gitDir] : [],
+            writableRoots: [...(existsSync(gitDir) ? [gitDir] : []), ...(place ? RunFolders.writable(place) : [])],
+            ...(boot.promptAutomation?.sealed ? { noWeb: true } : {}),
             servers: launch.mcpServers ?? [],
             directive: tools?.directive,
             settings,
@@ -195,7 +214,8 @@ export async function spawnCloudTurn(
         for (const event of events) if (event.type === 'session_id') session = event.data;
         return continued ? events.map(laterToolIds) : events;
       };
-      proc = await run(thread, input);
+      const record = place ? { ...thread, worktreePath: place.cwd } : thread;
+      proc = await run(record, input);
       // F2: a plan approved in a read-only Codex process is carried out in this same turn.
       const followUp = tools?.followUp;
       if (followUp) {
@@ -205,7 +225,7 @@ export async function spawnCloudTurn(
             const prompt = followUp();
             if (!prompt || !session || stopped() || deps.dead()) return null;
             continued = true;
-            return run({ ...thread, planMode: false, sessionId: session }, { ...input, prompt });
+            return run({ ...record, planMode: false, sessionId: session }, { ...input, prompt });
           },
           DRAIN_MS,
         );

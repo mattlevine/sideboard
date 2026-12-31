@@ -42,6 +42,8 @@ export type HandbackDeps = {
   working(): boolean;
   /** Stop the turns, keeping the queues. */
   stopTurns(): void;
+  /** Where turns ran while a run's files were laid out (run-folder.ts): their sessions are there. */
+  sessionsAt?(): Promise<{ home: string; cwd: string } | null>;
   busy(on: boolean): void;
   reply(id: string, body: Record<string, unknown>): void;
 };
@@ -110,7 +112,9 @@ export class Handback {
     if (!taken && !born) return { v: 1, files: null, chats: [], from: null };
     const chats = this.deps.store.allChats().flatMap((c) => this.deps.chats.exportChat(c.chatId) ?? []);
     const { checkoutDir } = this.deps;
+    const at = await this.deps.sessionsAt?.().catch(() => null);
     const job: ExportJob = {
+      ...(at ? { sessionsAt: { home: at.home, cwd: at.cwd } } : {}),
       // Without a checkout, where its turns ran (cloud-spawn.ts), which names their sessions.
       checkoutDir: born === 'no-checkout' && !existsSync(checkoutDir) ? dirname(checkoutDir) : checkoutDir,
       ...(born === 'no-checkout' ? { noCheckout: true as const } : {}),

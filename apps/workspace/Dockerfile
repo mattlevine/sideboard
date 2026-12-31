@@ -4,7 +4,7 @@
 #
 # Three uids: sideboard (the single-workspace host), agent (harnesses,
 # terminals, run scripts), egress (the stub resolver and the transparent
-# proxy). PID 1 is the supervisor, as root: it installs nftables before any
+# proxy); a fourth, sideboard-run, runs a prompt automation's approved command. PID 1 is the supervisor, as root: it installs nftables before any
 # other process starts, hides /.fly/api, writes the taint marker, and stops
 # the machine when the cloud host's signed lease runs out. No Fly credential
 # and no flyctl config are in the image (§2.4). The base is pinned by digest
@@ -41,18 +41,21 @@ ARG NPM_VERSION=11.21.3
 ARG NPM_TAR_VERSION=7.5.24
 ENV NODE_ENV=production
 RUN apt-get update \
- && apt-get install -y --no-install-recommends nftables sudo git ca-certificates python3 build-essential curl util-linux procps iputils-ping tini \
+ && apt-get install -y --no-install-recommends nftables sudo git ca-certificates python3 build-essential curl util-linux procps iputils-ping tini strace \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --system --gid 10010 sbsvc \
  && groupadd --system --gid 10001 sideboard && useradd --system --uid 10001 --gid sideboard --home-dir /nonexistent --shell /usr/sbin/nologin sideboard \
  && groupadd --system --gid 10002 agent && useradd --system --uid 10002 --gid agent --home-dir /work/home --shell /bin/bash agent \
  && groupadd --system --gid 10003 egress && useradd --system --uid 10003 --gid egress --home-dir /nonexistent --shell /usr/sbin/nologin egress \
+ && groupadd --system --gid 10020 sideboard-run && useradd --system --uid 10020 --gid sideboard-run --home-dir /nonexistent --shell /usr/sbin/nologin sideboard-run \
  && usermod -aG sbsvc sideboard && usermod -aG sbsvc egress \
  && mkdir -p /work /run/sideboard/boot && chmod 0755 /work
-# The one sudo rule: the workspace host starts the agent helper as uid agent, with no new privileges.
+# The two sudo rules: the workspace host starts the agent helper as uid agent, with no new privileges, and
+# root's fixed helper that lays out a prompt run's files (docs/system/cloud-automations-prompts.md).
 RUN printf '%s\n' \
     'Defaults:sideboard !use_pty, !syslog, !lecture, env_reset' \
     'sideboard ALL=(agent) NOPASSWD: /usr/bin/setpriv --no-new-privs -- /usr/local/bin/node /app/dist/agent-exec.js' \
+    'sideboard ALL=(root) NOPASSWD: /usr/local/bin/node /app/dist/run-folder.js' \
     > /etc/sudoers.d/sideboard && chmod 0440 /etc/sudoers.d/sideboard && visudo -cf /etc/sudoers.d/sideboard
 RUN npm install -g "npm@${NPM_VERSION}" \
  && cd /tmp && npm pack --silent "tar@${NPM_TAR_VERSION}" >/dev/null \

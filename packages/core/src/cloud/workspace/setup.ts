@@ -133,6 +133,12 @@ export class CloudSetup {
     return this.chain as Promise<void>;
   }
 
+  /** What setup installed is gone (a reset that moved ignored files aside): it runs again. */
+  forget(): void {
+    const marker = this.load();
+    if (marker) this.save({ ...marker, lockHash: '' });
+  }
+
   /** Run `work` with no setup running under it, and hold later ones until it ends. */
   exclusive<T>(work: () => Promise<T>): Promise<T> {
     const next = this.chain.then(work);

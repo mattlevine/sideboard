@@ -20,6 +20,8 @@ export type ExportJob = {
   noCheckout?: true;
   /** The agent's home: where the CLIs keep sessions, and the mirror store. */
   home: string;
+  /** A run's home and start folder, tried first for a session (run-folder.ts). */
+  sessionsAt?: { home: string; cwd: string };
   /** The Mac's commit the takeover started from: it has everything up to there. */
   have: string | null;
   sessions: { harness: 'claude' | 'codex'; sessionId: string }[];
@@ -45,11 +47,14 @@ async function exportFiles(job: ExportJob, tmp: string): Promise<MirrorFilesSet>
 }
 
 async function exportSession(job: ExportJob, { harness, sessionId }: ExportJob['sessions'][number]): Promise<HandoffSession | null> {
-  const home = join(job.home, harness === 'claude' ? '.claude' : '.codex');
-  const root = await sessionRoot(harness, home, job.checkoutDir);
-  const files = await listSessionFiles(harness, home, job.checkoutDir, sessionId);
-  if (files.length === 0) return null;
-  return { harness, sessionId, files: files.map((f) => ({ path: f.path, data: readFileSync(join(root, f.path)).toString('base64') })) };
+  for (const at of [job.sessionsAt, { home: job.home, cwd: job.checkoutDir }]) {
+    if (!at) continue;
+    const home = join(at.home, harness === 'claude' ? '.claude' : '.codex');
+    const root = await sessionRoot(harness, home, at.cwd);
+    const files = await listSessionFiles(harness, home, at.cwd, sessionId);
+    if (files.length > 0) return { harness, sessionId, files: files.map((f) => ({ path: f.path, data: readFileSync(join(root, f.path)).toString('base64') })) };
+  }
+  return null;
 }
 
 export async function exportHandback(job: ExportJob): Promise<ExportAnswer> {

@@ -47,6 +47,7 @@ export { rekey } from './cloud/workspace/rekey.js';
 export { automationMain } from './cloud/workspace/automation-run.js';
 export { runHandoffApply } from './cloud/workspace/handoff-apply.js';
 export { runHandbackExport } from './cloud/workspace/handback-export.js';
+export { runFolderMain } from './cloud/workspace/run-folder-job.js';
 export { runSupervisor, supervisorOptionsFromEnv } from './cloud/workspace/supervisor.js';
 export { createCloudFromDraft, createWorkspaceInCloud, setCloudWorkspaceCreator } from './cloud/cloud-create.js';
 export { setCloudLeadSend } from './cloud/lead-wake.js';

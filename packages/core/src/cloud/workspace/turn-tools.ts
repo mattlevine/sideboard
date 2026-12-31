@@ -152,6 +152,7 @@ export class CloudTurnTools implements TurnTools {
     // Kept in an automation's workspace on every turn; it answers that a person's turn is no run.
     if (automation || own) ctx.cannotRun = (reason) => this.deps.runs.cannot(chatId, reason);
     ctx.automationWorkspace = Boolean(automation);
+    ctx.sealed = automation?.sealed === true;
     this.launches.set(bearer, ctx);
     const base = orchestration ? ORCHESTRATION_DIRECTIVE : [cloudDirective(thread.agent), await this.deps.briefing({ notes: !automation })].filter(Boolean).join('\n');
     const checkout = Boolean(automation && this.deps.checkout);

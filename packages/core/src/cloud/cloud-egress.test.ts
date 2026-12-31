@@ -290,6 +290,16 @@ describe('the transparent proxy', () => {
 });
 
 describe('the firewall', () => {
+  it('gives a run’s command user the stub and the proxy only, and drops the rest', () => {
+    const rules = workspaceRuleset({ hostAddresses: ['fdaa:0:1:a7b:1::2'], uids: { sideboard: 10001, agent: 10002, egress: 10003, runner: 10020 } });
+    expect(rules.split('\n').filter((line) => line.includes('10020')).map((line) => line.trim())).toEqual([
+      'meta skuid 10020 ip daddr 127.0.0.53 udp dport 53 accept',
+      'meta skuid 10020 ip daddr 127.0.0.53 tcp dport 53 accept',
+      'meta skuid 10020 ip daddr 127.10.0.1 tcp dport { 80, 443 } accept',
+      'meta skuid 10020 drop',
+    ]);
+  });
+
   it('the ruleset lets the agent reach only the stub, the proxy and its own loopback, and accepts nothing inbound', () => {
     const rules = workspaceRuleset({ hostAddresses: ['fdaa:0:1:a7b:1::2'], uids: { sideboard: 10001, agent: 10002, egress: 10003 } });
     expect(rules).toContain('type filter hook input priority 0; policy drop;');
