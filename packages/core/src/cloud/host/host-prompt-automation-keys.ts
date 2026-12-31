@@ -32,34 +32,43 @@ import type { MachineRecord, RouterHost } from './router.js';
 const CALL_BURST = 300;
 const CALLS_PER_MINUTE = 120;
 
-/** `counter`: what a run's requests are counted under. */
-type Run = { spec: PromptAutomationSpec; counter: string };
-
 const serviceOf = (hostname: string): RunConnection | null => (Object.keys(VENDORS) as RunConnection[]).find((v) => VENDORS[v].host === hostname) ?? null;
 
 class RunKeys {
   private readonly budget = new TokenBuckets(CALLS_PER_MINUTE, CALL_BURST);
   /** Requests each run has made. A restart forgets them, and ends every launch with them. */
   private readonly counts = new Map<string, number>();
+  /** Which of those each launch counts under, fixed when it was given its stand-ins. */
+  private readonly counters = new Map<string, string>();
   private readonly live = new Map<AbortController, string>();
 
   constructor(private readonly host: CloudHost) {
     host.router.bearers.onEnd((ended) => {
       const gone = new Set(ended.map((b) => b.launchId));
+      for (const launchId of gone) this.counters.delete(launchId);
       for (const [abort, launchId] of this.live) if (gone.has(launchId)) abort.abort();
     });
   }
 
   /** The approval this workspace's run goes under, or null: paused, changed, or not this workspace's. */
-  private current(row: WorkspaceRow, launchId: string): Run | null {
+  private current(row: WorkspaceRow): PromptAutomationSpec | null {
     const store = promptStore(this.host);
     const id = row.promptAutomation?.id;
     const spec = id ? store.ready(id) : null;
     if (!spec || !isRunOf(row, spec)) return null;
     const note = store.runNote(spec.id);
     if (note?.sentAs !== undefined && note.sentAs !== promptSpecHash(spec)) return null;
-    // A turn with no firing behind it (the person writing in the run's chat) is counted by itself.
-    return { spec, counter: `${spec.id} ${note?.workspaceId === row.workspaceId ? note.run : launchId}` };
+    return spec;
+  }
+
+  /**
+   * What a launch's requests are counted under: the firing it starts under, or
+   * itself where there is none (the person writing in the run's chat). Asked
+   * once: the host drops a firing's record while its launch may still go on.
+   */
+  private counterOf(row: WorkspaceRow, spec: PromptAutomationSpec, launchId: string): string {
+    const note = promptStore(this.host).runNote(spec.id);
+    return `${spec.id} ${note?.workspaceId === row.workspaceId ? note.run : launchId}`;
   }
 
   /** A run's launch gets placeholders for the tokens its approval names, and no token of any other kind. */
@@ -76,19 +85,20 @@ class RunKeys {
       for (const name of Object.values(CLOUD_KEY_FOR)) delete out.env[name];
       out.released = out.released.filter((name) => !(Object.values(CLOUD_KEY_FOR) as string[]).includes(name));
       // The repository's setup is not the approved run, and nor is a clone.
-      const run = req.clone || req.harness === 'setup' ? null : this.current(row, launchId);
-      if (!run) return out;
+      const spec = req.clone || req.harness === 'setup' ? null : this.current(row);
+      if (!spec) return out;
+      this.counters.set(launchId, this.counterOf(row, spec, launchId));
       const names: string[] = [];
-      for (const service of connectionsOf(run.spec.uses)) {
+      for (const service of connectionsOf(spec.uses)) {
         const name = CLOUD_KEY_FOR[service];
-        const value = promptStore(this.host).keyValue(run.spec.id, name) ? this.host.router.bearers.issueConnection(launchId, service) : null;
+        const value = promptStore(this.host).keyValue(spec.id, name) ? this.host.router.bearers.issueConnection(launchId, service) : null;
         if (!value) continue;
         out.env[name] = value;
         out.released.push(name);
         names.push(name);
       }
       if (names.length === 0) return out;
-      this.host.audit('run-key-placeholders', { machine: machine.machineId, workspace: machine.workspaceId, automation: run.spec.id, launch: launchId, names });
+      this.host.audit('run-key-placeholders', { machine: machine.machineId, workspace: machine.workspaceId, automation: spec.id, launch: launchId, names });
       return { ...out, connections: names };
     };
   }
@@ -130,13 +140,14 @@ class RunKeys {
       };
       const launch = binding();
       if (!launch) return deny(401, 'that is not a token this run was given');
-      const run = this.current(row, launch.launchId);
-      if (!run) return deny(403, 'this automation is paused, changed or not ready, so its tokens are not used');
-      const limits = run.spec.uses.limits;
+      const spec = this.current(row);
+      const counter = this.counters.get(launch.launchId);
+      if (!spec || !counter) return deny(403, 'this automation is paused, changed or not ready, so its tokens are not used');
+      const limits = spec.uses.limits;
       if (!limits?.[service]) return deny(403, `this automation was not approved to use ${VENDORS[service].keyName}`);
       // Counted before anything is awaited, so requests sent together cannot pass the cap together.
-      const used = (this.counts.get(run.counter) ?? 0) + 1;
-      this.counts.set(run.counter, used);
+      const used = (this.counts.get(counter) ?? 0) + 1;
+      this.counts.set(counter, used);
       if (used > limits.maxRequestsPerRun) return deny(403, `over the ${limits.maxRequestsPerRun} requests approved for one run`);
 
       this.live.set(abort, launch.launchId);
@@ -148,15 +159,15 @@ class RunKeys {
       if (req.url?.includes('#') || url.pathname !== `${ROUTES.inject}${input.path}`) return deny(404, 'the path is not in its plain form');
       if (req.headers['content-encoding']) return deny(415, 'a compressed request cannot be checked');
       const body = await readBody(req, MAX_REQUEST_BODY);
-      const verdict = judgeRunRequest(service, { method, path, query: url.searchParams, body }, { uses: run.spec.uses, now: this.host.now() });
+      const verdict = judgeRunRequest(service, { method, path, query: url.searchParams, body }, { uses: spec.uses, now: this.host.now() });
       if (!verdict.ok) return deny(403, verdict.reason);
       if ('answer' in verdict) return reply(res, 200, verdict.answer);
 
       // Read at the moment of use: a pause, a new approval or a removed token stops it here.
-      const now = this.current(row, launch.launchId);
-      if (!now || promptSpecHash(now.spec) !== promptSpecHash(run.spec)) return deny(403, 'this automation is paused, changed or not ready, so its tokens are not used');
+      const now = this.current(row);
+      if (!now || promptSpecHash(now) !== promptSpecHash(spec)) return deny(403, 'this automation is paused, changed or not ready, so its tokens are not used');
       const keyName = CLOUD_KEY_FOR[service];
-      const key = promptStore(this.host).keyValue(run.spec.id, keyName);
+      const key = promptStore(this.host).keyValue(spec.id, keyName);
       if (!key) return deny(403, `no ${keyName} is stored for this automation`);
       if (!SENDABLE_KEY.test(key)) return deny(403, `the stored ${keyName} holds a space, a line break or another character that cannot be sent`);
       if (!binding() || this.host.locked || abort.signal.aborted) return deny(401, 'the run ended');

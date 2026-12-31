@@ -7,9 +7,9 @@
 import type { PromptAutomationSpec } from '../automation/prompt-types.js';
 import { PROMPT_AUTOMATIONS_FEATURE } from '../automation/prompt-types.js';
 import { automationReplyType } from '../automation/wire.js';
-import { signSet } from '../automation/grant.js';
+import { signGrant, signSet, sourceHashes, versionOf } from '../automation/grant.js';
 import { promptVersionOf, signPromptSpec } from '../automation/prompt-spec.js';
-import { AUTOMATIONS_FEATURE, type AutomationFile } from '../automation/types.js';
+import { AUTOMATIONS_FEATURE, type AutomationFile, type AutomationGrant } from '../automation/types.js';
 import { resumeSession } from '../client/client-flows.js';
 import type { WorkspaceMachineSpec } from '../fly/fly-workspaces.js';
 import { alertsOf } from '../host/host-automation-alerts.js';
@@ -181,6 +181,37 @@ export class Stand {
 }
 
 export const madeFile = (path: string, role: AutomationFile['role'], text: string): AutomationFile => ({ path, role, mtimeMs: 1, bytes: Buffer.from(text).toString('base64url') });
+
+/** The Mac puts a command automation under `id`, as it does when the schedule is one now. */
+export async function takeOverByCommand(r: PromptRig, id: string): Promise<void> {
+  const script = '/Users/alex/code/widgets/check.py';
+  const files = [madeFile(script, 'source', 'print("OK")\n')];
+  const grant: AutomationGrant = {
+    id,
+    name: 'Morning notes',
+    when: { kind: 'every', every: '2h' },
+    chatId: 'chat-1',
+    command: `python3 ${script}`,
+    cwd: '/Users/alex/code/widgets',
+    home: '/Users/alex',
+    variables: {},
+    keyNames: [],
+    timeoutMinutes: 5,
+    sourceFiles: [script],
+    stateFiles: [],
+    limits: { maxRequestsPerRun: 10 },
+    safeToRunTwice: false,
+  };
+  const host = r.stack.host.identity.publicKey;
+  await r.send({
+    cmd: 'put',
+    approval: signGrant(r.mac.device, { grant, host, at: r.now() }),
+    set: signSet(r.mac.device, { id, version: versionOf(grant, sourceHashes(files)), host, at: r.now() }),
+    files,
+    keys: {},
+    paused: false,
+  });
+}
 
 export type RigOptions = {
   limits?: Partial<PoolLimits>;

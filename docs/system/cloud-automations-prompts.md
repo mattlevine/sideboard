@@ -186,7 +186,11 @@ Built, and like the rest reached only where the host lists `prompt-automations`.
 
 The path is the connections' ([§28.2](self-hosted-cloud.md#282-s2-as-built-the-path-through-the-host)): the launch's env has a stand-in under `VERCEL_TOKEN` or `SUPABASE_ACCESS_TOKEN` for each connection the approval names, the egress proxy ends TLS for the vendors' names, and the request comes to the host, which adds the token. The approved command and the agent get the same stand-in; a setup or clone launch gets none. A workspace whose image cannot seal is released nothing for a sealed run.
 
+**No project key carries a run token.** A key whose value holds a token the host keeps for any automation's runs is withheld from every launch in a run's workspace, setup included, whatever the key is called. A token since replaced or removed stays withheld: the host keeps its hash.
+
 The host (`host-prompt-automation-keys.ts`) checks that the stand-in is this launch's and machine's, that the launch is the run going on, and that the approval is still ready; counts the request against the run's limit; and sends it only if `judgeRunRequest` (`host-prompt-automation-rules.ts`) expressly allows it. **Everything else is refused**, whatever the vendor's own token could do, and so is any request with another credential. Nothing is followed, a compressed request or answer is refused, and an answer that repeats the token is refused or cut. Calls are audited as `run-key-call`: method and path, never a query or a body.
+
+The limit is for one firing, and a launch counts against the firing it started under for as long as it lasts, also after the host drops the firing's record (a run past its time with a question unanswered). A turn started with no firing behind it, the person writing in the run's chat, has an allowance of its own.
 
 | Vendor | Allowed |
 |---|---|

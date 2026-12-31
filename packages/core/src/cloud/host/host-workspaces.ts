@@ -133,7 +133,7 @@ export class HostWorkspaces {
   }
 
   private releasable(row: WorkspaceRow, owner: string | null, asked: string): { env: Record<string, string>; withheld: string[] } {
-    const { items, retiredConnections } = this.host.store.vault(); return releasableItems(items, row, owner, new Set(this.host.state.revoked), Boolean(this.deps.preview), asked, retiredConnections, runAllowance(this.host, row)?.projectKeys);
+    const { items, retiredConnections } = this.host.store.vault(); const run = runAllowance(this.host, row); return releasableItems(items, row, owner, new Set(this.host.state.revoked), Boolean(this.deps.preview), asked, retiredConnections, run?.projectKeys, run?.holdsToken);
   }
 
   private readonly kinds = new MachineKinds();

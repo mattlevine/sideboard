@@ -8,6 +8,9 @@ describe('a query the cloud sends', () => {
   it.each([
     'select 1',
     'select 1;',
+    // Space after the line that ends a string: each character is read past.
+    "select 'ok'\n  from orders",
+    "select 'ok'\r\n  from orders",
     'select 1;  ;\n-- the end\n/* and ; this */',
     '  -- what; this is\n  select count(*) from orders',
     "select ';' as a, 'it''s; fine' as b",

@@ -10,12 +10,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { AUTOMATIONS_FEATURE } from '../automation/types.js';
 import { PROMPT_AUTOMATIONS_FEATURE, type PromptAutomationSpec } from '../automation/prompt-types.js';
 import type { RunUses } from '../automation/run-uses.js';
+import { pushSecrets } from '../client/client-flows.js';
 import { CONNECTIONS_FEATURE } from '../connection-item.js';
 import { canary, until } from '../testing/cloud-stack.js';
 import { startFakeVendors } from '../testing/connection-env.js';
-import { HOUR, promptRig, type RigOptions, type Stand } from '../testing/prompt-run-rig.js';
+import { HOUR, promptRig, takeOverByCommand, type RigOptions, type Stand } from '../testing/prompt-run-rig.js';
 import { USES_NOTHING } from '../testing/run-uses-fixture.js';
 import { connectionsCarry } from '../workspace/connection-intercept.js';
+import { promptStore } from './host-prompt-automation-store.js';
 import { startSniProxy, type SniProxy } from '../workspace/sni-proxy.js';
 import { constrainedTls } from '../workspace/github-ca.js';
 
@@ -211,13 +213,58 @@ describe('a prompt run’s tokens', () => {
     expect((await t.request('api.supabase.com', 'POST', SQL_PATH, { token: again.env[SUPABASE]!, body: { query: QUERY } })).status).toBe(403);
   });
 
-  it('stops with a pause, and with a command automation taking the id over', async () => {
+  it('stops with a pause', async () => {
     const t = await ready();
     const ask = () => t.request('api.supabase.com', 'POST', SQL_PATH, { token: t.supabase, body: { query: QUERY } });
     expect((await ask()).status).toBe(200);
     await t.r.send({ cmd: 'prompt-pause', id: t.spec.id, paused: true });
     expect((await ask()).status).not.toBe(200);
+    expect(promptStore(t.r.stack.host).keyValue(t.spec.id, SUPABASE)).toBeNull();
     expect(t.fake.requests).toHaveLength(1);
+  });
+
+  it('stops with a command automation taking the id over', async () => {
+    const t = await ready();
+    const ask = () => t.request('api.supabase.com', 'POST', SQL_PATH, { token: t.supabase, body: { query: QUERY } });
+    const held = () => promptStore(t.r.stack.host).keyValue(t.spec.id, SUPABASE);
+    expect((await ask()).status).toBe(200);
+    expect(held()).toBe(t.keys[SUPABASE]);
+    // Nothing is paused: the command grant alone stops it.
+    await takeOverByCommand(t.r, t.spec.id);
+    expect((await ask()).status).not.toBe(200);
+    expect(held()).toBeNull();
+    expect(t.fake.requests).toHaveLength(1);
+  });
+
+  it('counts a launch against the firing it was given for, for as long as the launch lasts', async () => {
+    const t = await ready({ uses: uses({ limits: { ...uses().limits!, maxRequestsPerRun: 1 } }) });
+    const ask = () => t.request('api.supabase.com', 'POST', SQL_PATH, { token: t.supabase, body: { query: QUERY } });
+    expect((await ask()).status).toBe(200);
+    expect((await ask()).status).toBe(403);
+    // The claim ends with a question unanswered: the host drops the firing's record, the launch goes on.
+    promptStore(t.r.stack.host).clearRunNote(t.spec.id);
+    expect((await ask()).status).toBe(403);
+    expect(t.fake.requests).toHaveLength(1);
+  });
+
+  it('gives no launch a key that holds a run token, whatever the key is called', async () => {
+    const t = await running({ uses: uses({ projectKeys: ['WIDGET_KEY', 'OTHER_KEY'] }) });
+    const project = t.spec.project!.projectId;
+    const values = { WIDGET_KEY: `Bearer ${t.keys[VERCEL]}`, OTHER_KEY: `made-up-${canary()}` };
+    await pushSecrets(
+      t.r.mac,
+      Object.entries(values).map(([name, value]) => ({ id: `env:${project}:${name}`, project, name, kind: 'env' as const, version: 1, value, cloudOnly: true, cloudOnlyConfirmed: true })),
+    );
+    for (const harness of ['setup', 'claude']) {
+      const out = await t.stand.launchEnv(harness);
+      expect(out.env.OTHER_KEY).toBeDefined();
+      expect(out.env.WIDGET_KEY).toBeUndefined();
+      expect(out.released).not.toContain('WIDGET_KEY');
+      for (const key of Object.values(t.keys)) expect(JSON.stringify(out)).not.toContain(key);
+    }
+    // Replaced, the old token is still a live one at the vendor until it is revoked there.
+    await t.r.send({ cmd: 'prompt-keys', id: t.spec.id, keys: { [VERCEL]: `vercel-${canary()}` } });
+    expect((await t.stand.launchEnv()).env.WIDGET_KEY).toBeUndefined();
   });
 
   it('gives no token to setup, to an image that cannot seal, or through a connected account’s route', async () => {

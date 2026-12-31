@@ -42,8 +42,10 @@ function pastBlock(sql: string, at: number): number {
 function goesOn(sql: string, at: number): number | null {
   let broke = false;
   while (at < sql.length) {
-    if (SPACE.includes(sql[at]!)) broke ||= NEWLINE.includes(sql[at++]!);
-    else if (sql.startsWith('--', at)) at = pastLine(sql, at);
+    if (SPACE.includes(sql[at]!)) {
+      if (NEWLINE.includes(sql[at]!)) broke = true;
+      at++;
+    } else if (sql.startsWith('--', at)) at = pastLine(sql, at);
     else break;
   }
   return broke && sql[at] === "'" ? at + 1 : null;
