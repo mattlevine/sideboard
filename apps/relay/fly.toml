@@ -1,7 +1,8 @@
 # fly.toml for the Sideboard relay (phone remote, marketing site, legacy Slack).
 #
 # Deploy from the monorepo root (build context = repo root):
-#   fly deploy --config apps/relay/fly.toml --dockerfile apps/relay/Dockerfile .
+#   fly deploy --config apps/relay/fly.toml --dockerfile apps/relay/Dockerfile \
+#     --env SIDEBOARD_RELAY_BUILD="$(git rev-parse HEAD)" .
 #
 # The app id is sideboard-relay. It replaced sideboard-slack-relay on 2026-12-15
 # (Fly cannot rename an app, so that was a migration; docs/system/deploy.md).

@@ -27,8 +27,11 @@ After changing `site/`, `apps/relay/`, or the relay’s own code in `packages/co
 From the **monorepo root** (Docker build context is `.`):
 
 ```bash
-fly deploy --config apps/relay/fly.toml --dockerfile apps/relay/Dockerfile .
+fly deploy --config apps/relay/fly.toml --dockerfile apps/relay/Dockerfile \
+  --env SIDEBOARD_RELAY_BUILD="$(git rev-parse HEAD)" .
 ```
+
+`--env` passes the commit, which `/health` then reports as `build`. Without it the field is absent. The image is built from the working tree, so the id names the code only when the tree is clean.
 
 Needs `flyctl` logged in (`fly auth whoami`). The image is built from the working tree — uncommitted `site/` edits go live. Commit them only if the human asked.
 

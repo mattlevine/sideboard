@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import type { AccountEventSink } from './account-events.js';
 
 /**
  * GitHub’s issuer. The subject is the numeric user id, not the login.
@@ -99,7 +100,10 @@ export { assertRelayAccountsDurable, longestMountPoint } from './accounts-durabl
 export class RelayAccountStore {
   private readonly db: DatabaseSync;
 
-  constructor(filePath: string) {
+  constructor(
+    filePath: string,
+    private readonly opts: { onEvent?: AccountEventSink } = {},
+  ) {
     mkdirSync(dirname(filePath), { recursive: true });
     this.db = openDatabase(filePath);
     this.db.exec(`
@@ -172,6 +176,8 @@ export class RelayAccountStore {
         .prepare('SELECT account_id, email FROM identities WHERE issuer = ? AND subject = ?')
         .get(issuer, subject) as Pick<IdentityRow, 'account_id' | 'email'> | undefined;
       let accountId: string;
+      // A provider this account had not signed in with before.
+      let attached = false;
       if (existing) {
         if (link && link !== existing.account_id) {
           throw new Error('That sign-in already belongs to another Sideboard account.');
@@ -186,10 +192,12 @@ export class RelayAccountStore {
       } else if (link) {
         this.requireAccount(link);
         accountId = link;
+        attached = !this.hasProvider(accountId, issuer);
         this.insertIdentity(issuer, subject, accountId, email, verified);
       } else {
         const byEmail = verified ? this.accountIdForVerifiedEmail(email!) : undefined;
         accountId = byEmail ?? randomUUID();
+        attached = Boolean(byEmail) && !this.hasProvider(accountId, issuer);
         if (!byEmail) {
           this.db
             .prepare('INSERT INTO accounts (id, created_at, device_cap) VALUES (?, ?, ?)')
@@ -202,6 +210,9 @@ export class RelayAccountStore {
         .prepare('SELECT email FROM identities WHERE account_id = ? AND email IS NOT NULL ORDER BY email_verified DESC LIMIT 1')
         .get(accountId) as { email: string | null } | undefined;
       this.db.exec('COMMIT');
+      this.opts.onEvent?.('sign_in', { accountId, provider: issuer });
+      this.opts.onEvent?.('credential_created', { accountId });
+      if (attached) this.opts.onEvent?.('provider_attached', { accountId, provider: issuer });
       return { accountId, credential, email: stored?.email ?? email };
     } catch (err) {
       this.db.exec('ROLLBACK');
@@ -248,6 +259,7 @@ export class RelayAccountStore {
       // Cloud pushes (relay/cloud-push.ts) are keyed by a cloud device, so they go with it.
       for (const t of ['cloud_push_tokens', 'cloud_push_sent', 'cloud_deadlines']) if (has(t) && has('cloud_devices')) this.db.prepare(`DELETE FROM ${t} WHERE device_id NOT IN (SELECT device_id FROM cloud_devices)`).run();
       if (has('cloud_tombstones')) this.db.prepare('DELETE FROM cloud_tombstones WHERE account_id = ?').run(id);
+      for (const t of ['account_events', 'cloud_notices']) if (has(t)) this.db.prepare(`DELETE FROM ${t} WHERE account_id = ?`).run(id);
       this.db.exec('COMMIT');
     } catch (err) {
       this.db.exec('ROLLBACK');
@@ -300,6 +312,7 @@ export class RelayAccountStore {
           )
           .run(deviceId, accountId, secretHash, deviceLabel, Date.now());
         this.db.exec('COMMIT');
+        this.opts.onEvent?.('mac_registered', { accountId, deviceId });
         return { ok: true, accountId };
       }
       if (device.account_id !== accountId) {
@@ -399,6 +412,8 @@ export class RelayAccountStore {
     const token = sessionToken.trim();
     if (!id || !token) return;
     this.db.prepare('UPDATE devices SET session_token_hash = ? WHERE device_id = ?').run(sha256(token), id);
+    const device = this.db.prepare('SELECT account_id FROM devices WHERE device_id = ?').get(id) as { account_id: string } | undefined;
+    if (device) this.opts.onEvent?.('phone_paired', { accountId: device.account_id, deviceId: id });
   }
 
   /** Replace every Mac this Expo token should reach. An empty list forgets it. */
@@ -438,6 +453,12 @@ export class RelayAccountStore {
       .get(sha256(token)) as { device_id: string; device_label: string } | undefined;
     if (!row) return null;
     return { deviceId: row.device_id, deviceLabel: row.device_label };
+  }
+
+  private hasProvider(accountId: string, issuer: string): boolean {
+    const provider = (value: string) => (value.endsWith('.auth.entire.io') ? 'entire' : value); // one per region
+    const rows = this.db.prepare('SELECT issuer FROM identities WHERE account_id = ?').all(accountId) as { issuer: string }[];
+    return rows.some((row) => provider(row.issuer) === provider(issuer));
   }
 
   private requireAccount(accountId: string): void {
