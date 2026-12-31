@@ -5596,17 +5596,71 @@ No host lists `connections` yet (`CONNECTIONS_FEATURE`, `cloud/connection-item.t
 - **Only to a host that lists `connections`** in `welcome.features`. The Mac keeps what the last `welcome` said (`connectionsListed`). Push, the notice, the rows, and leaving raw copies out all start there.
 - **Choices.** This Mac only and removed-by-the-person are in `connector-cloud-choices.json`, apart from settings so an older build cannot drop them. A file that cannot be read shares nothing. It does not block taking back: Disconnect still revokes, and a Remove is still signed and is counted from the log once the file reads again.
 - **Push and revoke** (`cloud/mac-connectors.ts`). Sent at approval and at each Connect. A new token is a newer version. Disconnect, This Mac only, and Settings → Cloud or the phone removing it sign a `revoke-secret`; one the person removed stays out until **Share**. The local revision is a random id stamped at Connect and Disconnect (`env-revisions.json`, key `connector:<id>`), never a value or a hash of one (T12k).
-- **The notice.** On a host approved before it listed `connections`, what was connected then is not sent until **Got it**. An approval whose sheet listed a connection needs no notice; one with nothing connected said nothing about them, so the first connection waits for Got it too.
-- **No other copy** (`cloud/connection-tokens.ts`). Once the host lists `connections`, **every** connected token is withheld, whatever its row says (shared, This Mac only, held, removed, disconnected or replaced): This Mac only means it stays on the Mac. Its value is left out of env files (why `connection`) and of Settings → Environment keys, whatever the key is called, and starred in copied chats; a session the host took unstarred is started over there (`reset-session`). On a Mac with a cloud host, a replaced or disconnected token is kept in the secret vault (`retiredConnectionTokens`) so it stays withheld after a restart; `cloud destroy`, and any settings save with no host, drop the list, and a Mac with no cloud host keeps none. While settings or the vault cannot be read, nothing that would need the check is sent: no chats, env files or environment keys. A key with the value that was already on the host before is **not** revoked by the Mac: see 28.2.
+- **The notice.** On a host approved before it listed `connections`, no connection is sent until **Got it**, one connected while the notice is showing included. An approval whose sheet listed a connection needs no notice; one with nothing connected said nothing about them, so the first connection waits for Got it too. Share, or switching This Mac only off, is the person's own choice for that token and does not wait; another token connected in its place waits like the first. The release is kept by the token's revision, never its value.
+- **No other copy** (`cloud/connection-tokens.ts`). Once the host lists `connections`, **every** connected token is withheld, whatever its row says (shared, This Mac only, held, removed, disconnected or replaced): This Mac only means it stays on the Mac. Its value is left out of env files (why `connection`) and of Settings → Environment keys, whatever the key is called, and starred in copied chats; a session the host took unstarred is started over there (`reset-session`). On a Mac with a cloud host, a replaced or disconnected token is kept in the secret vault (`retiredConnectionTokens`) so it stays withheld after a restart; `cloud destroy`, and any settings save with no host, drop the list, and a Mac with no cloud host keeps none. While settings or the vault cannot be read, nothing that would need the check is sent: no chats, env files or environment keys. A key with the value that was already on the host before is taken back by the Mac (28.3).
 - **Coming back** (F11). What stays the Mac's in a returned env file is only what was left out **when that file went**, by key name (`mirror-env-connections.json`, names only). A token that went up as part of a file, before the host took connections, comes back like any other line: changed or deleted there, it is changed or deleted here on the person's yes. While a checkout is held (the cloud leads it, or it is paused or unconfirmed), a send only adds names to that record; the first send after the hold replaces it.
 - **Copy.** Lines in the app are short. The consent says what leaves the Mac and the main risk, and links to the website for the rest (`/docs/remote/#connected-accounts-in-your-cloud`). Settings → Cloud → Your chats adds one line for connected tokens under its existing notice. The **Your cloud can't take over yet** card does not say it yet.
 - **Not covered.**
   - A copy of the token in any other file of the checkout, and in the workspace's copied files (F11), is not looked for.
   - A registered MCP server whose headers or address hold the token takes it to the cloud host with that server (§23), whatever the connection's row says. Marking that server This Mac only keeps it here.
-  - A token replaced before this shipped, before this Mac had a cloud host, or dropped from the vault by an older build saving it, is no longer known.
+  - A token replaced or disconnected before this shipped, before this Mac had a cloud host, or before `cloud destroy` of an earlier one, or dropped from the vault by an older build saving it, is no longer known: old chats holding it are copied unmasked.
 
-### 28.2 What the host side must do
+### 28.2 S2, as built: the path through the host
 
-- Add `connections` to what `welcome` lists (`welcomeFeatures`, which today says nothing unless automations are listed) only once it can use the item and has the guards.
-- **Release no raw copy.** Drop any `env`, `cli` or `harness` item whose value contains a `connector` item's value, or that is named `VERCEL_TOKEN` or `SUPABASE_ACCESS_TOKEN` while that connection is held: the Mac may have pushed one before the connection was shared.
-- A revoked `connector` item must end its placeholders at once, and Lock must remove it.
+No host that ships lists `connections` (`shippedHostLists()`), so no machine gets a placeholder, no request is carried and the two vendors' traffic is what it was. It is listed once S3's rules and the end-to-end slice are in. Everything below is about a host that lists it.
+
+- **The machine.** The host says `connections` in a workspace's `welcome`. The workspace host records it (`/run/sideboard/lease/connections`) before anything of that connection runs, and the egress proxy reads it at each new connection (`connection-intercept.ts`). While it is there, every name of the two APIs (`connectionServiceOf`: `api.vercel.com`, `vercel.com`, `api-*.vercel.com`, `api.zeit.co`, `api.supabase.com`, `api.supabase.io`) ends TLS at the proxy, with a per-boot CA constrained to those domains, and goes to `/inject/<host><path>` on 8791; port 80 to them is refused. This holds whether or not a connection is shared, and after a revoke, on every workspace machine: orchestration chats and prompt automations too. An automation machine keeps its own (`cloud-automations-keys.md`). A program with its own certificate store (a headless browser, a JVM) cannot open `vercel.com` meanwhile. Without the record the names are spliced as before and the host is not asked anything.
+- **An older image** cannot do this, so the host releases nothing to it (`OLD_IMAGE`, told by `LaunchEnvRequest.connections`): a workspace made before has to be made again once the host lists `connections`. Images are not upgraded in place (§24.5).
+- **The launch.** Its env has, under `VERCEL_TOKEN` and `SUPABASE_ACCESS_TOKEN`, a placeholder for each connection held, bound to that launch and machine (`launch-bearers.ts`). The Supabase one is `sbp_` and 40 hex, the only shape that CLI takes. The setup script gets them too. A launch that only clones, an orchestration chat (§26.6), a prompt automation and an automation machine get none.
+- **The host** (`connection-inject.ts`) swaps the placeholder for the token, streams both ways and follows nothing: a redirect goes back to the client. On `vercel.com` the token goes only under `/api/`. A request with any other credential goes on unchanged, to the name it was for, under §28.4's rules about deleting. A placeholder that is not this launch's, machine's and vendor's is answered 401 and sent nowhere. An answer that repeats the token is refused or cut, and a compressed one is refused. A locked or held host carries nothing, a workspace's own credential included.
+- **It ends** with the launch (so a dev server left running loses access when the turn ends), a revoke or a Lock; open requests are cut.
+- **Guards.** Admission, a budget per machine (5,000 at once, then 6,000 a minute), and each call that leaves is audited as `connection-call`: method and path, never a query or a body. Refusals are audited as `connection-refused`.
+- **The CLIs** are pinned on workspace machines only (`harness-pins.ts`, `apps/workspace/Dockerfile`, the Sprites template): Vercel 69.11.1 and Supabase 3.8.0. `cloud/e2e/connection-e2e.test.ts` runs both, unchanged, in a container against fake vendors.
+
+### 28.3 No raw copy
+
+The Mac may have pushed a key or an env file holding a connected token before the connection was shared.
+
+- **The Mac** takes back, with a signed revoke, any pushed key whose value holds a connected token, whatever the connection's row says, and sends env files again without it. Under This Mac only, removed or waiting for Got it, the host never had the token and cannot tell.
+- **The host** (`connection-release.ts`): while a connection is held, no `env`, `cli` or `harness` item under its variable's name, or holding its token, is released. A token that was revoked or replaced is remembered as a SHA-256 in the vault (`retiredConnections`), and an item holding it stays out. An env file holding a held or retired token withholds all of the launch's env files (`launch-withheld`): a list with one missing would remove that file.
+- **Not covered:** a copy of a token the host never had, between the host starting to list `connections` and the Mac next connecting; and a pushed key that no longer has a local copy to check.
+
+A revoke does not stop the launches that held the placeholder: the next request is refused.
+
+### 28.4 What the host refuses
+
+`connection-rules.ts`, pure, tried both ways a server might read the path (an encoded slash), and before anything is sent. A path with `..`, a `;`, a `#`, a backslash or a doubly encoded character is refused, as are `?_method=` and unknown methods; method-override headers are dropped.
+
+**Whatever credential the request carries, nothing deletes or moves a project.** The person does that from their Mac or the vendor's site. A `DELETE` goes through only on a route listed in `VERCEL_DELETES` or `SUPABASE_DELETES`, so one a vendor adds later is refused. That leaves out deleting a Vercel project, team, organization's team or user; a Vercel integration's installation, configuration or resource and a store it made (a Supabase project bought through Vercel is one of these); and a Supabase project or organization. Also refused:
+
+- Vercel: uninstalling an integration (the route, or `status: uninstalled` on an installation or a resource), a project transfer (request and accept), linking a team into a Marketplace organization (`mode: link`), and giving a project an `expiration` (the route, or the field in a create or update body).
+- Supabase: a project transfer (its preview is allowed), a claim token and an organization's project claim, and every route outside `/v1` and `/v2` (the dashboard's `/platform`).
+- Supabase `DELETE /v1/branches/{ref}`: the default branch's ref is the project's own, so the host first looks the branch up and refuses if it is one of the account's projects, or cannot tell.
+
+**With the shared token, nothing hands the sandbox a token or a database password:**
+
+- Vercel: creating a token (and `vercel logout`, which would revoke the person's own), login and OAuth, API keys, a project's token, a trace session, Vercel Connect, KMS signing, Edge Config read tokens (reads too), integration and installation credentials.
+- Vercel's `env pull` answer has `VERCEL_OIDC_TOKEN` taken out; `pull`, `link`, `env pull`, `build` and `dev` otherwise work, with no `.env.local` token from `link`.
+- Supabase: OAuth tokens, the CLI's login role, setting the database password, and a branch's details (`branches get`: its database password and JWT secret).
+
+**Not refused yet (S3):** asking first, reads only for unattended runs, development-only values, and taking other secrets out of answers (Supabase API keys and JWT secrets, the `pgsodium` root key, auth and log-drain settings; Vercel protection-bypass secrets). S3 adds these as further outcomes and hooks on the same verdict, and has to hold to three things:
+
+- Development-only values cover the project env routes and pulls by deployment id, not only `env pull`.
+- Ask-first goes by route, not method: a registrar's auth-code read hands out a domain transfer code.
+- Supabase `database/jit/invite` is a member change.
+
+**Where the delete rule does not reach.** It holds for what goes to the two APIs through the host. A shared connection's token never enters the sandbox, so nothing there can use it another way. A credential that is in the sandbox (a project's own key, or one someone typed there) can still delete:
+
+- Over TLS opened for another name that the vendor's servers route by the request inside (domain fronting). The proxy reads only the name it was opened for.
+- Through any other public server that passes requests on: egress is open (§2.5).
+- From code that runs elsewhere with the key: a deployed function, a database, CI.
+- From a process still running on a machine whose image predates this, until the machine stops.
+- From an automation machine, for the names other than `api.vercel.com` and `api.supabase.com`, with a key written into its script.
+- Through a vendor's own MCP endpoint reached directly (`mcp.vercel.com`, `mcp.supabase.com`), if it offers such a tool.
+
+And these do not use a sandbox credential at all, so no rule here sees them:
+
+- A shared MCP server with a destroying tool: the broker runs it under the project's `mcp-write` mode (`allow` runs it, `ask` runs it on a person's yes; a tool not marked destructive runs unasked).
+- A harness account's own connectors (claude.ai, ChatGPT apps), which run on that company's servers. Orchestration chats and prompt automations turn claude.ai's off; ordinary chats do not.
+
+**Also not covered.** Vercel env values and checkout files may hold a token Sideboard has never seen. SQL sent through `database/query` can create database roles. Database commands over Postgres (`db push`, `db dump`) do not work. That `GET /v1/projects` leaves out preview branches, which the branch check relies on, is from the vendor's documentation and has not been tried against it.

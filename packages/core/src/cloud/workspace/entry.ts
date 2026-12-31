@@ -14,6 +14,7 @@ import { SudoRunFolder } from './run-folder.js';
 import { AGENT_COMMAND, WORKSPACE_PATHS, type WorkspaceBoot } from './wire.js';
 import { githubTls, writeGithubTrust } from './github-ca.js';
 import { vendorTls, writeVendorTrust } from './automation-intercept.js';
+import { connectionsCarry, noteConnections } from './connection-intercept.js';
 import { SPRITE_CA_ENV } from './sprites-supervisor.js';
 import { BOOT_KEY_PATH, BOOT_TOKEN_PATH, SPRITE_BOOT_DIR } from '../sprites/boot-key.js';
 import { cachedResolve, SPRITE_INTERNAL, startGatewayRoute } from './gateway-route.js';
@@ -123,6 +124,7 @@ export function startWorkspaceHostFromEnv(): WorkspaceHost {
       writeFileSync(tmp, JSON.stringify(lease), { mode: 0o644 });
       renameSync(tmp, WORKSPACE_PATHS.lease);
     },
+    onConnections: (listed) => noteConnections(WORKSPACE_PATHS.connections, listed),
     log: (line) => console.log(line),
   });
   host.start();
@@ -148,7 +150,9 @@ export async function startEgressFromEnv(): Promise<{ close(): Promise<void> }> 
   // An automation machine has no GitHub: it gets a CA for its vendor hosts only, and no GitHub one.
   const github = boot.automation ? undefined : githubTls();
   const vendor = boot.automation ? vendorTls() : undefined;
-  if (github) writeGithubTrust(WORKSPACE_PATHS.github, github.ca, platform);
+  // §28: the connected vendors' names, carried once the host says it lists them. Its CA joins the bundle every launch trusts.
+  const connections = connectionsCarry(boot, WORKSPACE_PATHS.connections);
+  if (github) writeGithubTrust(WORKSPACE_PATHS.github, `${github.ca}${connections?.tls.ca ?? ''}`, platform);
   if (vendor) writeVendorTrust({ bundle: WORKSPACE_PATHS.vendorCaBundle, extra: WORKSPACE_PATHS.vendorCaExtra }, vendor.ca, platform);
   const dns = await startStubDns({ host: STUB_V4, port: 53, onQuery: onDns });
   const proxy = await startSniProxy({
@@ -160,6 +164,7 @@ export async function startEgressFromEnv(): Promise<{ close(): Promise<void> }> 
     machineToken: token,
     ...(github ? { github } : {}),
     ...(vendor ? { vendor } : {}),
+    ...(connections ? { connections } : {}),
     onDecision: onEgress,
   });
   const timer = setInterval(() => void audit.flush(), 2000).unref();

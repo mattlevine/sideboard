@@ -50,3 +50,22 @@ pinned() { [ "$2" = "$3" ] || { echo "$1 is not $3" >&2; exit 1; }; }
 ${HARNESS_CLIS.map((c) => `pinned ${c.tool} "$(${c.report})" ${c.version}`).join('\n')}
 pinned @cursor/sdk "$(${SDK_REPORT})" ${CURSOR_SDK_VERSION}
 `;
+
+/**
+ * The CLIs a connected account is used through (§28). Only workspace machines
+ * carry them, and they are apart from {@link HARNESS_CLIS}: none runs a model.
+ * A bump can change which routes a command calls: check connection-rules.ts
+ * against the new versions first.
+ */
+export const VERCEL_CLI_VERSION = '69.11.1';
+export const SUPABASE_CLI_VERSION = '3.8.0';
+export const CONNECTION_CLI_PREFIX = '/usr/local/lib/sideboard-connections';
+
+/** As {@link HARNESS_INSTALL_STEP}, for those two. */
+export const CONNECTION_CLI_INSTALL_STEP = `NPM="$(dirname "$(readlink -f /usr/local/bin/node)")/npm"
+"$NPM" install -g --prefix ${CONNECTION_CLI_PREFIX} --registry=${HARNESS_REGISTRY} --omit=dev "vercel@${VERCEL_CLI_VERSION}" "supabase@${SUPABASE_CLI_VERSION}" >/tmp/connection-install.log 2>&1 || { tail -5 /tmp/connection-install.log >&2; echo "installing the Vercel and Supabase CLIs failed" >&2; exit 1; }
+chmod -R go-w ${CONNECTION_CLI_PREFIX} && chmod -R a+rX ${CONNECTION_CLI_PREFIX}
+for tool in vercel supabase; do ln -sfn ${CONNECTION_CLI_PREFIX}/bin/$tool /usr/local/bin/$tool; done
+for spec in vercel:${VERCEL_CLI_VERSION} supabase:${SUPABASE_CLI_VERSION}; do [ "$(HOME=/tmp/connection-home /usr/local/bin/\${spec%:*} --version 2>/dev/null | tail -1)" = "\${spec#*:}" ] || { echo "\${spec%:*} is not \${spec#*:}" >&2; exit 1; }; done
+rm -rf /tmp/connection-home
+`;

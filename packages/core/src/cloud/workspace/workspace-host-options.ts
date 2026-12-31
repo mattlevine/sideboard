@@ -17,6 +17,8 @@ export type WorkspaceHostOptions = {
   release: string;
   /** The lease goes where the root watchdog reads it; this process cannot forge one (it is signed). */
   writeLease?: (lease: SignedLease) => void;
+  /** §28: whether the cloud host lists `connections`, said at each connect, for the egress proxy. */
+  onConnections?: (listed: boolean) => void;
   harness?: HarnessCommand;
   /** Tests: the harnesses that may run here; the shipped ones when unset (harnesses.ts). */
   enabledHarnesses?: ReadonlySet<CloudHarnessId>;

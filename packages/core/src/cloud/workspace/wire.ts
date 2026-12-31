@@ -137,6 +137,17 @@ export function isGithubHost(name: string): boolean {
  */
 export const VENDOR_HOSTS = ['api.supabase.com', 'api.vercel.com'] as const;
 export const isVendorHost = (name: string): boolean => (VENDOR_HOSTS as readonly string[]).includes(hostName(name));
+/**
+ * §28.4: every name that answers a connected vendor's API. A host that lists `connections` is sent
+ * all of them, or its rules are one URL away from being skipped. Vercel answers any `api-*` name.
+ */
+export function connectionServiceOf(name: string): 'vercel' | 'supabase' | null {
+  const host = hostName(name);
+  if (host === 'vercel.com' || host === 'api.vercel.com' || host === 'api.zeit.co' || /^api-[a-z0-9-]+\.vercel\.com$/.test(host)) return 'vercel';
+  return host === 'api.supabase.com' || host === 'api.supabase.io' ? 'supabase' : null;
+}
+/** The domains the proxy's certificate for those names may vouch for, each and below it. */
+export const CONNECTION_CERT_DOMAINS = ['vercel.com', 'api.zeit.co', 'api.supabase.com', 'api.supabase.io'] as const;
 /** What a workspace holds instead of a GitHub token: good for one launch, at the host's proxy only. */
 export const PLACEHOLDER_PREFIX = 'sbx_secret_';
 
@@ -149,6 +160,7 @@ export const ROUTES = {
   control: '/v1/control',
   launchEnv: '/v1/launch-env',
   audit: '/v1/audit',
+  /** §28: the vendor hosts this machine's proxy is to carry to `inject`, for the connected accounts. */
   mcp: '/mcp/',
   inject: '/inject/',
 } as const;
@@ -178,6 +190,8 @@ export const WORKSPACE_PATHS = {
   creds: '/run/sideboard/creds',
   /** The signed lease the root watchdog enforces (§2.4). Written by uid `sideboard`; verified by root. */
   lease: '/run/sideboard/lease/lease.json',
+  /** §28: there while the cloud host lists `connections`. Written by uid `sideboard`, read by `egress`. */
+  connections: '/run/sideboard/lease/connections',
   /** Written by uid `egress` at each start: the proxy's CA bundle and a git config. Nothing secret. */
   github: '/run/sideboard/github',
   /** An automation machine's CA bundle and extra certificate, in the same directory of uid `egress`. */
@@ -261,7 +275,7 @@ export type WorkspaceToHost =
 
 /** Cloud host → workspace. */
 export type HostToWorkspace =
-  | { type: 'welcome'; workspaceId: string; project: string; machineId: string; boot: string; journaled: { wgen: string; lastSeq: number }[]; /** F2: the largest ask event this host journals; an older host sends none. */ maxAskBytes?: number }
+  | { type: 'welcome'; workspaceId: string; project: string; machineId: string; boot: string; journaled: { wgen: string; lastSeq: number }[]; /** F2: the largest ask event this host journals; an older host sends none. */ maxAskBytes?: number; /** §28: the host lists `connections`: the proxy carries the vendors' names to it. */ connections?: true }
   | { type: 'lease'; lease: SignedLease }
   | { type: 'op'; op: Record<string, unknown> }
   /** F11: one part of a takeover's files and chats (handoff-wire.ts). The last is answered with a `reply` to `id`. */
@@ -304,7 +318,7 @@ export const LEASE_RENEW_MS = 60_000;
 
 // ── Launch env (POST /v1/launch-env) ────────────────────────────────────────
 
-export type LaunchEnvRequest = { workspaceId: string; chatId: string; harness: string; /** The `setup` launch that clones: the only one handed `gitIdentity`. */ clone?: true };
+export type LaunchEnvRequest = { workspaceId: string; chatId: string; harness: string; /** The `setup` launch that clones: the only one handed `gitIdentity`. */ clone?: true; /** §28: this image can carry the vendors' names to the host. A host that lists `connections` releases nothing to one that cannot. */ connections?: true };
 export type LaunchEnvResponse = {
   launchId: string;
   env: Record<string, string>;
@@ -329,6 +343,8 @@ export type LaunchEnvResponse = {
   envFiles?: EnvDelivery;
   /** A `clone` request: what the Mac commits with in this project (git-identity.ts), written by the clone. */
   gitIdentity?: GitIdentity;
+  /** §28: the names in `env` that hold a connected account's placeholder, good at the host's route only. */
+  connections?: string[];
 };
 
 /** What a launch bearer resolves to. S3's broker reads this; it never reads the token itself. */
