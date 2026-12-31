@@ -127,7 +127,9 @@ export function readPastRuns(input: PastRunsInput, where: Where): PastRuns {
   };
   const { task } = input;
   const mark = `[Scheduled: ${task.name}]`;
-  const chatIds = [...new Set([task.threadId, task.lastThreadId, ...task.runs.map((r) => r.threadId)].filter((id): id is string => Boolean(id)))];
+  // What this Mac did: a chat brought home from a cloud run holds its words only, not what it ran.
+  const runs = task.runs.filter((r) => !r.cloud);
+  const chatIds = [...new Set([task.threadId, task.lastThreadId, ...runs.map((r) => r.threadId)].filter((id): id is string => Boolean(id)))];
 
   const read = (turns: ThreadMessage[][], cwd: string, from: string | null) => {
     for (const turn of turns) {
@@ -185,7 +187,7 @@ export function readPastRuns(input: PastRunsInput, where: Where): PastRuns {
   }
 
   past.runTurns = past.runs;
-  past.gone = task.runs.filter((r) => (r.threadId ? !input.chat(r.threadId) : !r.error)).length;
+  past.gone = runs.filter((r) => (r.threadId ? !input.chat(r.threadId) : !r.error)).length;
 
   for (const [to, sends] of past.posts) {
     const chat = input.chat(to);

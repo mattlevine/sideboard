@@ -97,6 +97,8 @@ export function macAutomations(client: () => CloudClient | null, dir: () => stri
     start: () => {
       setScheduleGate(beat());
       beat().start();
+      // One armed before the gate was here got no timer (schedule-gated.ts `heldForCloud`).
+      armSchedules();
     },
     sleep: () => beat().sleep(),
     wake: () => beat().wake(),

@@ -55,6 +55,10 @@ export interface QueryRead {
   needCalls: Array<{ project: string | null; text: string; calls: string[] }>;
   /** Left out because their project is not in the code. */
   needProject: boolean;
+  /** The projects the code itself names; `projects` may also hold the one the person said. */
+  named: string[];
+  /** A query was listed for the project the person said, its code not naming one. */
+  usedTold: boolean;
 }
 
 /** What the person has said that the code does not. */
@@ -372,5 +376,5 @@ export function readQueries(files: readonly SourceFile[], runs: ReadonlySet<stri
     }
   }
   const all = usedTold && told && !projects.includes(told) ? [...projects, told] : projects;
-  return { queries, projects: all, notCovered: [...lost.keys(), ...noted], unchecked: [...lost.values()], sends: sends || found.length > 0, needCalls, needProject };
+  return { queries, projects: all, notCovered: [...lost.keys(), ...noted], unchecked: [...lost.values()], sends: sends || found.length > 0, needCalls, needProject, named: projects, usedTold };
 }

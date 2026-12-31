@@ -5,6 +5,7 @@ import type { ComposerDraftOptions } from './ComposerOptionsToolbar';
 import { AutomationProject } from './AutomationProject';
 import { AutomationPrompt } from './AutomationPrompt';
 import { CadenceFields } from './CadenceFields';
+import { ContinueInCloud } from './ContinueInCloud';
 import { DictationPermissionDialog } from './DictationPermissionDialog';
 import { GLOBAL_WORKSPACE_ID } from '../lib/global-workspace';
 import { useSpeechDictation } from '../lib/use-speech-dictation';
@@ -41,6 +42,8 @@ export function AutomationEditor({
   /** Change this prompt automation into a command automation. */
   onMakeCommand?: () => void;
 }) {
+  /** The form as opened: an approval reads the saved automation, not what is typed here. */
+  const opened = useRef(JSON.stringify(form));
   const promptRef = useRef(form.prompt);
   promptRef.current = form.prompt;
   const dictation = useSpeechDictation({
@@ -220,6 +223,7 @@ export function AutomationEditor({
           </button>
         )}
       </div>
+      {editingId && <ContinueInCloud id={editingId} unsaved={JSON.stringify(form) !== opened.current} />}
       <DictationPermissionDialog error={dictation.error} onDismiss={dictation.clearError} />
     </div>
   );

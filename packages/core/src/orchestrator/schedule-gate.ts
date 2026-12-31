@@ -41,6 +41,9 @@ export function setScheduleGate(next: ScheduleGate | null): void {
   gate = next;
 }
 
+/** Whether this process can ask the cloud at all: the desktop app, once its cloud side has started. */
+export const gateInstalled = (): boolean => gate !== null;
+
 /** The gate this automation fires through, or null: it runs as any other. */
 export function scheduleGate(id: string): ScheduleGate | null {
   return gate?.gates(id) ? gate : null;

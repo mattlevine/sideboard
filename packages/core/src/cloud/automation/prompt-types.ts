@@ -9,6 +9,7 @@ import type { Autonomy, ThreadAttachment } from '../../types/thread.js';
 import type { ThinkingEffort } from '../../types/thinking-effort.js';
 import type { CloudHarnessId } from '../harnesses.js';
 import type { SignedSet } from './grant.js';
+import type { InventoryAnswers } from './inventory/asks.js';
 import type { RunUses } from './run-uses.js';
 import type { AutomationFile } from './types.js';
 
@@ -129,7 +130,36 @@ export interface HostPromptRow {
   version: string | null;
   macVersion: string | null;
   cloudState?: number | null;
+  /**
+   * The newest trial run it made (null: none). Missing altogether: this host
+   * makes no trial runs, so the Mac leaves the automation paused.
+   */
+  trial?: PromptTrial | null;
 }
+
+// ── The trial run an approval needs before it arms ──
+
+/**
+ * One run of the approved prompt that posts nothing and keeps no state, to show
+ * the cloud can do the job before a schedule depends on it.
+ */
+export interface PromptTrial {
+  /** The approval it tried: a result for another one says nothing of this one. */
+  specHash: string;
+  approvedAt: number;
+  state: 'running' | 'passed' | 'failed';
+  at: number;
+  /** Whether it went through what happens when the job finds something, on made-up data. */
+  found: 'exercised' | 'not-exercised';
+  /** Why it failed, or why the found path was not tried, in words for the person. */
+  why: string | null;
+}
+
+/**
+ * Asks for that run. Not one of `PromptAutomationCommand` yet: the Mac sends it
+ * only to a host whose rows carry `trial`.
+ */
+export type PromptTrialCommand = { cmd: 'prompt-trial'; id: string; specHash: string; approvedAt: number };
 
 // ── Records ──
 
@@ -140,6 +170,21 @@ export interface HostPromptRecord {
   paused: boolean;
   /** A phone's stop, which only the Mac's own pause takes over. */
   phonePaused?: true;
+}
+
+/** What an inventory was taken from (inventory/take-inventory.ts). */
+export interface InventorySeen {
+  /** Path → what was there, for every file looked at. */
+  stamps: Record<string, string | null>;
+  /** What the job's words and code reach, whether or not it was listed. */
+  reach: string[];
+  /** The prompt, schedule and project it was taken for. */
+  basis: string;
+  /**
+   * What `reach` was worked out from. Past runs age out, so a later check reads
+   * these again whether or not one still names them.
+   */
+  analyzed: { cwd: string; read: string[]; runs: string[]; instructions: string[] };
 }
 
 /**
@@ -159,4 +204,11 @@ export interface PromptCloudRecord {
   removed: boolean;
   /** The spec the host last said it can run: what this Mac asks the host for before firing. */
   hostSpec?: PromptAutomationSpec | null;
+  /**
+   * What the inventory saw when this was approved, so an edit that only changes
+   * a file's contents is told from one that reaches further.
+   */
+  seen?: InventorySeen;
+  /** What the person answered, to take the inventory again the same way. */
+  answers?: InventoryAnswers;
 }

@@ -17,6 +17,8 @@ import { claimScheduleRun, noteScheduleRunChat, releaseScheduleClaim } from '../
 import { findThreadByRef } from '../store/thread-store.js';
 import { persistPendingFileAttachments } from '../composer/stage-files.js';
 import { armCommandAutomations } from './command-runner.js';
+import { beforeCloudRun } from './command-state.js';
+import { promptCloudRecord } from '../store/schedule-prompt-cloud.js';
 import {
   armScheduleRunSweep,
   clearScheduleRunWatch,
@@ -26,7 +28,7 @@ import {
   watchScheduleTurns,
 } from './schedule-outcome.js';
 import type { GateRun } from './schedule-gate.js';
-import { claimFromGate, gateFor, timerAt } from './schedule-gated.js';
+import { claimFromGate, gateFor, heldForCloud, PROMPT_HELD_ERROR, timerAt } from './schedule-gated.js';
 import { scheduleOptionsAfterRefusedAgentSwitch, scheduleSendOptions } from './schedule-send-options.js';
 import type { AgentKind, Thread, ThreadOptionsPatch } from '../types/thread.js';
 import { fireTicketAssigned, resetTicketAssignWatch } from './ticket-assign-watch.js';
@@ -287,6 +289,7 @@ export async function fireSchedule(
   if (firingHere(found.id)) return found;
   const fresh = getSchedule(found.id) ?? found; // Expiring a stale fire here rewrites the row.
   if (fresh.pendingRun && claimIsLive(fresh.id, fresh.pendingRun)) return fresh;
+  if (heldForCloud(fresh.id)) throw new Error(PROMPT_HELD_ERROR);
   const fire: LocalFire = {
     startedAt: Date.now(),
     watchdog: setTimeout(() => expireLocalFire(fresh.id, fire), SCHEDULE_FIRE_STALE_MS),
@@ -310,12 +313,15 @@ export async function fireSchedule(
     const dueAt = opts.dueAt != null ? new Date(opts.dueAt) : null;
     const gate = gateFor(fresh);
     gated = gate != null;
-    if (gate) {
-      claim = await claimFromGate(gate, fresh.id, opts.dueAt);
+    if (gate) claim = await claimFromGate(gate, fresh.id, opts.dueAt);
+    // What a cloud run of it saw is written here first, before this run claims it: a claimed one's files are left alone.
+    const cloudFirst = (!gate || claim) && promptCloudRecord(fresh.id) != null;
+    if (cloudFirst) await beforeCloudRun(fresh.id);
+    if (gate || cloudFirst) {
       const live = getSchedule(fresh.id);
       // Deleted, turned off, or taken by another process while it asked: nothing runs here.
       const taken = live?.pendingRun && live.pendingRun.pid !== process.pid && claimIsLive(live.id, live.pendingRun);
-      if (!claim || !current() || !live || taken || (dueAt && !live.enabled)) {
+      if ((gate && !claim) || !current() || !live || taken || (dueAt && !live.enabled)) {
         claim?.done(false);
         drop();
         scheduleRearm();

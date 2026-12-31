@@ -13,10 +13,12 @@ import type { ClaimedAutomation } from './types.js';
 
 /**
  * Writes down which spec the host can run for each, from every row it listed
- * just now. A host that lists no prompt automations gives none.
+ * just now. A host that lists no prompt automations gives none. One in `keep`
+ * may be running there though its row does not say so yet, and is left as it is.
  */
-export function rememberPromptRows(rows: readonly HostPromptRow[]): void {
+export function rememberPromptRows(rows: readonly HostPromptRow[], keep: ReadonlySet<string> = new Set()): void {
   for (const record of readPromptCloudRecords()) {
+    if (keep.has(record.id)) continue;
     const held = rows.find((row) => row.id === record.id);
     const can = held?.ready && !held.paused ? held.specHash : null;
     const spec = [record.approval?.spec, record.hostSpec].find((s) => s && can && promptSpecHash(s) === can) ?? null;

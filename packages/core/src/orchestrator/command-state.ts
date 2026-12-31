@@ -145,7 +145,11 @@ export async function beforeCloudRun(id: string): Promise<void> {
 /** The run's output is with the person: its copy goes, and a counted run's state may go to the cloud. */
 export function dropReportedState(id: string, counted: boolean): void {
   dropState(id);
-  if (!counted) return;
+  if (counted) countedCloudRun(id);
+}
+
+/** A run on this Mac counted: its state may go to the cloud. A prompt automation's runs call this too. */
+export function countedCloudRun(id: string): void {
   try {
     cloud?.counted(id);
   } catch (err) {

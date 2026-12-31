@@ -13,6 +13,7 @@ export const SITE_DOCS = {
   relay: `${SITE}/docs/relay/`,
   mcpServers: `${SITE}/docs/agents/#connectors-mcp-servers`,
   automations: `${SITE}/docs/agents/#automations`,
+  continueInCloud: `${SITE}/docs/agents/#continue-in-cloud`,
   assignedTickets: `${SITE}/docs/agents/#assigned-tickets`,
   repoListeners: `${SITE}/docs/agents/#repo-listeners`,
 } as const;

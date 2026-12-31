@@ -32,7 +32,7 @@ describe('cloud runs are approved only in the app', () => {
   it('gives no agent tool, agent RPC method or CLI command a way in', () => {
     const src = fileURLToPath(new URL('../../', import.meta.url));
     const roots = [join(src, 'mcp'), join(src, 'agent-rpc'), join(src, '../../cli/src')];
-    const approval = /approveCloudRuns|prepareCloudRuns|commitCloudRuns|putCloudRunsRecord|automations\.approve|setCommandSealKey\(/;
+    const approval = /approveCloudRuns|prepareCloudRuns|commitCloudRuns|putCloudRunsRecord|automations\.approve|setCommandSealKey\(|preparePromptRun|commitPromptRun|putPromptCloudRecord|prompts\.approve/;
     let looked = 0;
     for (const root of roots) {
       for (const name of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
