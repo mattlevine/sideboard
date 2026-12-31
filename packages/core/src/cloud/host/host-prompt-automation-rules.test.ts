@@ -48,7 +48,7 @@ describe('what a run may ask Vercel', () => {
     expect(sent(vercel('POST', LOGS, logs()))).toBe(`POST ${LOGS}`);
     for (const over of [
       { event: 'vercel.audit' },
-      { scope: { ownerId: TEAM } },
+      { scope: { ownerId: TEAM, projectIds: [] } },
       { scope: { ownerId: TEAM, projectIds: ['prj_other'] } },
       { scope: { ownerId: 'team_other', projectIds: [PROJECT] } },
       { timeRange: { start: '2027-01-02T12:00:00.000Z', end: '2027-01-04T12:00:00.000Z' } },
@@ -62,16 +62,43 @@ describe('what a run may ask Vercel', () => {
     expect(vercel('GET', LOGS).ok).toBe(false);
   });
 
-  it('asks the whole team only where every project was approved', () => {
+  it('narrows a query over the whole team to the approved projects, unless every project was approved', () => {
     const url = `/metrics/v1?teamId=${TEAM}`;
-    expect(vercel('POST', url, metrics).ok).toBe(false);
-    expect(sent(vercel('POST', url, metrics, limits({ allProjects: true })))).toBe(`POST ${url}`);
+    const scopeSent = (v: Verdict) => (v.ok && 'send' in v ? JSON.parse(v.send.body!).scope : sent(v));
+    for (const [path, body] of [[url, metrics], [LOGS, logs({ scope: { ownerId: TEAM } })]] as const) {
+      expect(scopeSent(vercel('POST', path, body))).toEqual({ ownerId: TEAM, projectIds: [PROJECT] });
+      expect(scopeSent(vercel('POST', path, body, limits({ allProjects: true })))).toEqual({ ownerId: TEAM });
+    }
+    expect(vercel('POST', url, { ...metrics, scope: { ownerId: 'team_other' } }).ok).toBe(false);
     expect(vercel('POST', url, { ...metrics, scope: { ownerId: 'team_other' } }, limits({ allProjects: true })).ok).toBe(false);
     // An owner scope is the team, whatever projects it lists.
-    const listed = { ...metrics, scope: { type: 'owner', ownerId: TEAM, projectIds: [PROJECT] } };
-    expect(vercel('POST', url, listed).ok).toBe(false);
-    expect(vercel('POST', url, listed, limits({ allProjects: true })).ok).toBe(true);
+    for (const scope of [{ type: 'owner', ownerId: TEAM }, { type: 'owner', ownerId: TEAM, projectIds: [PROJECT] }]) {
+      expect(vercel('POST', url, { ...metrics, scope }).ok).toBe(false);
+      expect(vercel('POST', url, { ...metrics, scope }, limits({ allProjects: true })).ok).toBe(true);
+    }
     expect(vercel('POST', url, { ...metrics, scope: { type: 'project', ownerId: TEAM, projectIds: [PROJECT] } }).ok).toBe(true);
+  });
+
+  /** A day of reads as CLI 69.11.1 sent them for `--since 24h`, captured against a stand-in API. */
+  it('takes a day of metrics and logs, up to 1000 rows', () => {
+    const day = { ...limits(), vercel: { teamId: TEAM, projects: [PROJECT], maxWindowMinutes: 24 * 60 } };
+    const ask = (url: string, body?: unknown) => judgeRunRequest('vercel', request(body ? 'POST' : 'GET', url, body), { uses: { limits: day, queries: [] }, now: NOW });
+    // The CLI rounds both ends out to a whole bucket, so a day of hourly buckets is 25 hours wide.
+    const hourly = {
+      scope: { ownerId: TEAM },
+      timeRange: { start: '2027-01-03T12:00:00.000Z', end: '2027-01-04T13:00:00.000Z' },
+      bucketSeconds: 3600,
+      groupBy: ['http_status'],
+      metrics: { value: { metric: 'vercel.request.count', aggregation: 'sum' } },
+      outputs: ['value'],
+      seriesSelection: { limit: 1000, mode: 'exact', rankBy: [{ metric: 'value', direction: 'desc' }] },
+    };
+    expect(ask(`/metrics/v1?limit=250&kind=system&search=vercel.request.count&activeSince=2027-01-04T12%3A00%3A00.000Z&teamId=${TEAM}`).ok).toBe(true);
+    expect(ask(`/metrics/v1?teamId=${TEAM}`, hourly).ok).toBe(true);
+    const select = ['projectId', 'requestId', 'branch', 'deploymentId', 'domain', 'environment', 'requestPath', 'requestMethod', 'source', 'service', 'isSystemLog', 'region', 'runtime', 'level', 'message', 'stream', 'traceId', 'spanId', 'attributes', 'truncated'];
+    for (const scope of [{ ownerId: TEAM }, { ownerId: TEAM, projectIds: [PROJECT] }]) {
+      expect(ask(LOGS, logs({ scope, select, limit: 1000, filter: undefined, timeRange: { start: '2027-01-03T12:00:00.000Z', end: '2027-01-04T12:00:00.000Z' } })).ok).toBe(true);
+    }
   });
 
   it('looks a team up by its slug, and hears of the approved one only', () => {

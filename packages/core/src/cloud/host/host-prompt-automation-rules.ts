@@ -25,7 +25,21 @@ const approved = (limits: VercelLimits, projectId: unknown): boolean => plainId(
 /** The team once, and nothing else. */
 const inTeam = (req: VendorRequest, teamId: string): boolean => [...req.query].length === 1 && req.query.get('teamId') === teamId;
 
-/** `vercel logs`: one kind of event, of named approved projects, over an approved window. */
+/**
+ * A metrics or log query over the whole team, which `--all` sends as a scope
+ * with no projects, reads every project however few were confirmed. It is sent
+ * over the confirmed ones, named as `--project` names one, unless every project
+ * was approved.
+ */
+function narrowed(req: VendorRequest, limits: VercelLimits): VendorRequest {
+  if (limits.allProjects === true || req.method !== 'POST' || (req.path !== '/metrics/v1' && req.path !== '/v1/observability/events')) return req;
+  const body = jsonBody(req.body);
+  const scope = body?.scope;
+  if (!body || !isObject(scope) || scope.type !== undefined || scope.projectIds !== undefined || limits.projects.length === 0) return req;
+  return { ...req, body: Buffer.from(JSON.stringify({ ...body, scope: { ...scope, projectIds: limits.projects } })) };
+}
+
+/** `vercel logs`: one kind of event, of approved projects, over an approved window. */
 function vercelLogs(req: VendorRequest, limits: VercelLimits, now: number): Verdict {
   const { teamId } = limits;
   if (req.method !== 'POST') return refuse('a log query is a POST');
@@ -38,8 +52,11 @@ function vercelLogs(req: VendorRequest, limits: VercelLimits, now: number): Verd
   const { scope, timeRange, select, order, limit, filter } = body;
   if (!isObject(scope) || extraKey(scope, ['ownerId', 'projectIds']) || scope.ownerId !== teamId) return refuse('that is not the approved team');
   const ids = scope.projectIds;
-  if (!Array.isArray(ids) || ids.length === 0 || ids.length > 50) return refuse('a log query names its projects');
-  if (!ids.every((id) => approved(limits, id))) return refuse('that is not an approved project');
+  // None is the whole team, and only where every project was approved.
+  if (ids !== undefined || limits.allProjects !== true) {
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 50) return refuse('a log query names its projects');
+    if (!ids.every((id) => approved(limits, id))) return refuse('that is not an approved project');
+  }
   if (!isObject(timeRange) || extraKey(timeRange, ['start', 'end'])) return refuse('the time range is a start and an end');
   const bad = windowRefusal(timeRange.start, timeRange.end, limits.maxWindowMinutes, now);
   if (bad) return refuse(bad);
@@ -77,7 +94,8 @@ function teamBySlug(req: VendorRequest, limits: VercelLimits, slug: string): Ver
   };
 }
 
-function vercel(req: VendorRequest, limits: VercelLimits, ctx: RunRuleContext): Verdict {
+function vercel(asked: VendorRequest, limits: VercelLimits, ctx: RunRuleContext): Verdict {
+  const req = narrowed(asked, limits);
   if (!plainId(limits.teamId)) return refuse('the approved team is not a team id');
   if (req.path === '/v1/observability/events') return vercelLogs(req, limits, ctx.now);
   if (/^\/v13\/deployments\/[^/]+$/.test(req.path)) return plainId(req.path.split('/')[3]) ? vercelDeployment(req, limits) : refuse('that is not a deployment');
@@ -85,7 +103,7 @@ function vercel(req: VendorRequest, limits: VercelLimits, ctx: RunRuleContext): 
   if (req.method === 'GET' && plainId(slug) && slug !== limits.teamId && !slug.startsWith('team_')) return teamBySlug(req, limits, slug);
 
   const verdict = judgeVercel(req, { grant: { limits: ctx.uses.limits! }, now: ctx.now });
-  // No projects in the scope, or a scope of the owner whatever it lists, is the whole team: only where every project was approved.
+  // What was not narrowed: a scope of the owner is the whole team whatever it lists.
   if (verdict.ok && 'query' in verdict && verdict.query?.kind === 'metrics' && limits.allProjects !== true) {
     const scope = jsonBody(req.body)?.scope as { type?: unknown } | undefined;
     if (verdict.query.project === '' || scope?.type === 'owner') return refuse('name the approved projects: a query over the whole team was not approved');

@@ -11,6 +11,8 @@ import { namedPathProblem, stateNameProblem } from './named-files.js';
 import type { AutomationFile, AutomationGrant, AutomationLimits } from './types.js';
 
 export const CLOUD_FILES_MAX = 50;
+/** The most Vercel projects one team's limits name. */
+export const VERCEL_PROJECTS_MAX = 50;
 /** All source files together. */
 export const SOURCE_BYTES_MAX = 5 * 1024 * 1024;
 /** The state set (the design's cap). */
@@ -73,7 +75,7 @@ export function checkLimits(raw: AutomationLimits, keyNames: readonly string[]):
   if (raw.vercel) {
     const teamId = String(raw.vercel.teamId ?? '').trim();
     if (!NAME.test(teamId)) throw new Error('Name the Vercel team id');
-    const projects = names(raw.vercel.projects ?? [], VERCEL_PROJECT, 50, 'Vercel project ids');
+    const projects = names(raw.vercel.projects ?? [], VERCEL_PROJECT, VERCEL_PROJECTS_MAX, 'Vercel project ids');
     const all = raw.vercel.allProjects === true;
     if (!projects.length && !all) throw new Error('Name the Vercel project ids (prj_…)');
     out.vercel = { teamId, projects, ...(all ? { allProjects: true as const } : {}), maxWindowMinutes: count(raw.vercel.maxWindowMinutes, WINDOW_MINUTES_MAX, 'The Vercel time window') };

@@ -208,6 +208,21 @@ describe('Vercel as the CLI is told it', () => {
     const after = await places[0]!.take({ vercel: { teamId: 'team_madeUpNursery01', projects: ['prj_madeUpPots0001'] } });
     expect(after.uses.limits?.vercel).toMatchObject({ teamId: 'team_madeUpNursery01' });
     expect(after.blockers).toEqual([]);
+    // The approval is not to read as the whole team.
+    expect(after.cannotFollow).toContain('It asks Vercel for all projects: the run reads only the 1 chosen');
+  });
+
+  it('says how many projects a run leaves out past the most it takes', async () => {
+    const ids = Array.from({ length: 53 }, (_, i) => `prj_madeUpPots${String(i).padStart(4, '0')}`);
+    const job = madeUpJob({ 'a/notes.txt': 'x' }, () => 'vercel -S made-up-nursery metrics vercel.request.count --all');
+    const note = 'It has 53 Vercel projects and a run takes 50: the run cannot read the other 3';
+    const picked = await job.take({ vercel: { teamId: 'team_madeUpNursery01', projects: ids } });
+    expect(picked.uses.limits?.vercel?.projects).toEqual(ids.slice(0, 50));
+    expect(picked.cannotFollow).toContain(note);
+    // The same when they are only offered to choose from.
+    const offered = await check({ 'a/check.py': `import os\nPROJECTS = ${JSON.stringify(ids)}\nos.system('vercel -S made-up-nursery logs')\n` }).take();
+    expect(offered.asks).toEqual([expect.objectContaining({ kind: 'vercel', projects: ids.slice(0, 50) })]);
+    expect(offered.cannotFollow).toContain(note);
   });
 
   it('is not read into a sentence that names Vercel', async () => {
