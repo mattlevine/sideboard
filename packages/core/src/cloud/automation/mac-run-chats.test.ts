@@ -1,5 +1,5 @@
 /** F17 P3: which chats of an automation's cloud runs come home, and as what. All made up. */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -239,5 +239,52 @@ describe('chats of cloud runs', () => {
     expect(readThread('auto_kept')!.messages.map((m) => m.text)).toContain('Bed 4 is dry.');
     await expect(bring.home(id)).resolves.toBe(true);
     expect(getSchedule(id)!.runs).toHaveLength(1);
+  });
+
+  /** The copy kept of a retired workspace, with one chat. */
+  const keep = (workspaceId: string, chatId: string, turnId: string, transcript: ThreadMessage[], automation = id) => {
+    mkdirSync(join(appData, 'archive'), { recursive: true });
+    const chat = { chatId, title: 'Morning check', turns: [{ turnId, state: 'done' }] };
+    const path = join(appData, 'archive', `${workspaceId}.json`);
+    writeFileSync(path, JSON.stringify({ workspaceId, promptAutomation: automation, records: [{ chat, transcript }] }));
+    // The same file time each write, so only its words differ.
+    utimesSync(path, new Date(ts(0)), new Date(ts(0)));
+    made.add(chatId);
+    return path;
+  };
+  const texts = (chatId: string) => readThread(chatId)!.messages.map((m) => m.text);
+
+  it('keeps each workspace’s part of a chat of posts, however often both are read', async () => {
+    ran('resp_made0002', 'The new finding.');
+    pages.set('resp_made0002', [{ role: 'agent', text: 'The new finding.', ts: ts(20) }]);
+    const bring = chats();
+    await bring.pass();
+    // The workspace before this one, retired: the same chat id, its own words, all older.
+    keep('ws_beforethat', 'resp_made0002', 'old', [{ role: 'agent', text: 'The old finding.', ts: ts(5) }]);
+    await bring.pass();
+    await bring.pass();
+    await bring.pass();
+    expect(texts('resp_made0002').filter((t) => t === 'The new finding.')).toHaveLength(1);
+    expect(texts('resp_made0002').filter((t) => t === 'The old finding.')).toHaveLength(1);
+    // In the order they were said, under one heading and one warning.
+    expect(texts('resp_made0002').slice(1, -1)).toEqual(['The old finding.', 'The new finding.']);
+    expect(texts('resp_made0002')).toHaveLength(4);
+  });
+
+  it('reads a kept copy until its chats are here, and not again', async () => {
+    keep('ws_retired', 'auto_done', 'd', [{ role: 'agent', text: 'Bed 4 is dry.', ts: ts(1) }]);
+    keep('ws_elsewhere', 'auto_other', 'o', [{ role: 'agent', text: 'Not ours.', ts: ts(1) }], 'another-automation');
+    const bring = chats();
+    await bring.pass();
+    expect(here()).toEqual(['auto_done']);
+    const known = JSON.parse(readFileSync(join(appData, 'automation-run-copies.json'), 'utf8')) as Record<string, { done?: true }>;
+    expect(known['ws_retired.json']!.done).toBe(true);
+    expect(known['ws_elsewhere.json']).toBeDefined();
+    // Other words under the same file time: a copy that is opened again would bring them.
+    keep('ws_retired', 'auto_again', 'x', [{ role: 'agent', text: 'Unread.', ts: ts(2) }]);
+    keep('ws_elsewhere', 'auto_later', 'x', [{ role: 'agent', text: 'Unread.', ts: ts(2) }], 'another-automation');
+    await bring.pass();
+    await expect(bring.home(id)).resolves.toBe(true);
+    expect(here()).toEqual(['auto_done']);
   });
 });

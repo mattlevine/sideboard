@@ -7,9 +7,11 @@
  * read the web and data, so it loads nothing and the next turn is told so. Of a
  * long run in a stopped workspace only the end can be read, and the chat says so.
  * The chat a cloud starts for a run's posts grows, and what is new of it comes
- * each time. One whose workspace was retired comes from the copy kept of it.
+ * each time: each workspace holds its own part of it, followed on its own. One
+ * whose workspace was retired comes from the copy kept of it, which is read
+ * until its chats are here and not again.
  */
-import { existsSync, readdirSync, readFileSync, renameSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { isOrchestratorCapableAgent } from '../../agents/orchestrator-capable.js';
 import { EPHEMERAL_AUTOMATION_KEEP, forgetOlderEphemeralRuns } from '../../orchestrator/ephemeral-automation.js';
@@ -63,26 +65,33 @@ export interface RunChatsDeps {
   changed?: () => void;
 }
 
-/** `turn`, `upto`: of a chat that grows, the last turn and message that came. */
+/** By chat, and by workspace too for one that grows: `turn`, `upto` are the last turn and message that came from it. */
 type Ledger = Record<string, { automation: string; kept: boolean; turn?: string; upto?: string }>;
 
-const ledgerPath = () => join(appDataDir(), 'automation-run-chats.json');
+/** What is known of each kept copy, by file, so one is read once. `done`: its chats are dealt with. */
+type Copies = Record<string, { at: number; automation: string; workspaceId?: string; done?: true }>;
 
-function readLedger(): Ledger {
-  if (!existsSync(ledgerPath())) return {};
+const ledgerPath = () => join(appDataDir(), 'automation-run-chats.json');
+const copiesPath = () => join(appDataDir(), 'automation-run-copies.json');
+
+function readRecord<T extends object>(path: string): T {
+  if (!existsSync(path)) return {} as T;
   try {
-    return (JSON.parse(readFileSync(ledgerPath(), 'utf8')) ?? {}) as Ledger;
+    return (JSON.parse(readFileSync(path, 'utf8')) ?? {}) as T;
   } catch {
-    return {};
+    return {} as T;
   }
 }
 
-function note(chatId: string, entry: Ledger[string]): void {
-  const next = { ...readLedger(), [chatId]: entry };
-  const tmp = `${ledgerPath()}.${process.pid}.tmp`;
-  writePrivateFile(tmp, `${JSON.stringify(next)}\n`);
-  renameSync(tmp, ledgerPath());
+function writeRecord(path: string, value: object): void {
+  const tmp = `${path}.${process.pid}.tmp`;
+  writePrivateFile(tmp, `${JSON.stringify(value)}\n`);
+  renameSync(tmp, path);
 }
+
+const readLedger = () => readRecord<Ledger>(ledgerPath());
+
+const note = (key: string, entry: Ledger[string]): void => writeRecord(ledgerPath(), { ...readLedger(), [key]: entry });
 
 /** The rows of the workspaces automations run in. */
 const runRows = (client: CloudClient): CloudRow[] =>
@@ -95,27 +104,15 @@ type RunRead = { messages: ThreadMessage[]; status: string; lastError: string | 
 /** The chat a run's posts go to: used again and again, and never a quiet run. */
 const isPosts = (chatId: string) => chatId.startsWith(RESPONSE_CHAT_PREFIX);
 
+/** A later workspace's chat of posts has the same id and none of the earlier one's words. */
+const keyOf = (chatId: string, workspaceId: string) => (isPosts(chatId) ? `${chatId}@${workspaceId}` : chatId);
+
 /** What a kept copy of a retired workspace holds (mac-rows.ts, workspace-store.ts `freeze`). */
 type KeptCopy = {
   workspaceId?: string;
   promptAutomation?: string;
   records?: Array<{ chat?: { chatId?: string; title?: string; turns?: Array<{ turnId: string; state: string }> }; transcript?: ThreadMessage[] }>;
 };
-
-/** The copies kept of these automations' retired workspaces. */
-function keptCopies(dir: string, mine: ReadonlySet<string>): KeptCopy[] {
-  const folder = join(dir, 'archive');
-  if (!existsSync(folder)) return [];
-  return readdirSync(folder).flatMap((name) => {
-    if (!name.endsWith('.json')) return [];
-    try {
-      const copy = JSON.parse(readFileSync(join(folder, name), 'utf8')) as KeptCopy;
-      return copy.promptAutomation && mine.has(copy.promptAutomation) && Array.isArray(copy.records) ? [copy] : [];
-    } catch {
-      return [];
-    }
-  });
-}
 
 /**
  * A run's whole chat. Null: not now. `cut`: only its end, which is all a
@@ -170,7 +167,13 @@ export function macRunChats(deps: RunChatsDeps) {
       });
     } else if (isPosts(chat.chatId)) {
       const fresh = said.filter((m) => since === undefined || m.ts > since);
-      if (fresh.length) updateThread(here.id, { messages: [...here.messages.filter((m) => m.text !== WARNING), ...fresh, warning], ...failure });
+      if (fresh.length) {
+        // What an earlier workspace held may come after what a later one did: by time, under the same heading.
+        const [heading, ...rest] = here.messages.filter((m) => m.text !== WARNING);
+        const all = [...rest, ...fresh].sort((x, y) => x.ts.localeCompare(y.ts));
+        const messages = [...(heading ? [heading] : []), ...all, { ...warning, ts: all.at(-1)!.ts }];
+        updateThread(here.id, { messages, ...failure });
+      }
     }
     // A chat of posts is no run of its own.
     if (isPosts(chat.chatId)) return last;
@@ -179,18 +182,22 @@ export function macRunChats(deps: RunChatsDeps) {
     return last;
   }
 
-  /** Whether this chat, as it stands, is here already. */
-  const have = (had: Ledger[string] | undefined, chat: CloudChatView) => Boolean(had) && (!isPosts(chat.chatId) || had!.turn === chat.turn?.turnId);
+  /** Whether this chat, as it stands in this workspace, is here already. */
+  const have = (ledger: Ledger, workspaceId: string, chat: CloudChatView) => {
+    const had = ledger[keyOf(chat.chatId, workspaceId)];
+    return Boolean(had) && (!isPosts(chat.chatId) || had!.turn === chat.turn?.turnId);
+  };
 
   /** One ended chat: brought home or left, and written down either way. */
-  function take(automationId: string, chat: CloudChatView, read: RunRead, lastFive: ReadonlySet<string>): void {
+  function take(automationId: string, workspaceId: string, chat: CloudChatView, read: RunRead, lastFive: ReadonlySet<string>): void {
     const { chatId } = chat;
     const posts = isPosts(chatId);
+    const key = keyOf(chatId, workspaceId);
     const reply = [...read.messages].reverse().find((m) => m.role === 'agent' && m.text.trim());
     const quiet = !posts && quietRun({ done: chat.turn?.state === 'done' && !read.lastError, shown: Boolean(chat.docs?.length || chat.notes?.length), reply: reply?.text });
     const keep = !quiet || lastFive.has(chatId);
-    const upto = keep ? bring(automationId, chat, read, quiet, readLedger()[chatId]?.upto) : undefined;
-    note(chatId, { automation: automationId, kept: keep, ...(posts ? { turn: chat.turn?.turnId, upto } : {}) });
+    const upto = keep ? bring(automationId, chat, read, quiet, readLedger()[key]?.upto) : undefined;
+    note(key, { automation: automationId, kept: keep, ...(posts ? { turn: chat.turn?.turnId, upto } : {}) });
     if (keep) deps.changed?.();
   }
 
@@ -205,7 +212,7 @@ export function macRunChats(deps: RunChatsDeps) {
     let all = true;
     for (const chat of chats) {
       const { chatId } = chat;
-      if (have(ledger[chatId], chat) || !CHAT_ID.test(chatId)) continue;
+      if (have(ledger, row.workspaceId, chat) || !CHAT_ID.test(chatId)) continue;
       // Still going, or waiting on an answer: it stays in the cloud until it ends.
       if (!chat.turn || !ENDED.has(chat.turn.state) || openAsk(row, chatId)) continue;
       const read = await readAll(client, row.workspaceId, chatId).catch(() => null);
@@ -215,7 +222,7 @@ export function macRunChats(deps: RunChatsDeps) {
         if (!chat.archived) all = false;
         continue;
       }
-      take(automationId, chat, read, lastFive);
+      take(automationId, row.workspaceId, chat, read, lastFive);
     }
     return all;
   }
@@ -228,10 +235,48 @@ export function macRunChats(deps: RunChatsDeps) {
       const turn = chat!.turns?.at(-1);
       if (!turn || !ENDED.has(turn.state)) continue;
       const view: CloudChatView = { chatId: chat!.chatId!, ...(chat!.title ? { title: chat!.title } : {}), turn: { turnId: turn.turnId, state: turn.state }, archived: false, owner: null, queued: 0 };
-      if (have(readLedger()[view.chatId], view)) continue;
+      if (have(readLedger(), copy.workspaceId ?? '', view)) continue;
       const lastError = turn.state === 'failed' ? 'The run failed.' : null;
-      take(copy.promptAutomation!, view, { messages: transcript!, status: 'idle', lastError, cut: false }, lastFive);
+      take(copy.promptAutomation!, copy.workspaceId ?? '', view, { messages: transcript!, status: 'idle', lastError, cut: false }, lastFive);
     }
+  }
+
+  /**
+   * Brings home what the kept copies of these automations hold, and says which
+   * workspaces have one. A copy is opened only while it may hold something new:
+   * one that is not theirs, or is dealt with, is known by its file.
+   */
+  function fromCopies(mine: ReadonlySet<string>): Set<string | undefined> {
+    const folder = join(deps.dir(), 'archive');
+    const found = new Set<string | undefined>();
+    if (!existsSync(folder)) return found;
+    const index = readRecord<Copies>(copiesPath());
+    let changed = false;
+    for (const name of readdirSync(folder)) {
+      if (!name.endsWith('.json')) continue;
+      try {
+        const path = join(folder, name);
+        const at = statSync(path).mtimeMs;
+        const known = index[name];
+        if (known?.at === at && (known.done || !mine.has(known.automation))) {
+          if (mine.has(known.automation)) found.add(known.workspaceId);
+          continue;
+        }
+        const copy = JSON.parse(readFileSync(path, 'utf8')) as KeptCopy;
+        const automation = copy.promptAutomation && Array.isArray(copy.records) ? copy.promptAutomation : '';
+        const theirs = mine.has(automation);
+        if (theirs) {
+          fromCopy(copy);
+          found.add(copy.workspaceId);
+        }
+        index[name] = { at, automation, ...(copy.workspaceId ? { workspaceId: copy.workspaceId } : {}), ...(theirs ? { done: true as const } : {}) };
+        changed = true;
+      } catch {
+        // Not readable yet: asked again at the next look.
+      }
+    }
+    if (changed) writeRecord(copiesPath(), index);
+    return found;
   }
 
   /** Of the automations this Mac approved, one look at each. */
@@ -243,10 +288,8 @@ export function macRunChats(deps: RunChatsDeps) {
     await client.catchUp();
     let all = true;
     for (const row of runRows(client)) if (mine.has(row.promptAutomation!)) all = (await collect(client, row)) && all;
-    const copies = keptCopies(deps.dir(), mine);
-    for (const copy of copies) fromCopy(copy);
+    const kept = fromCopies(mine);
     // Being retired and no copy kept yet: its chats are still to come.
-    const kept = new Set(copies.map((c) => c.workspaceId));
     const retiring = visibleRows(client.state.rows ?? {}).filter((r) => r.lifecycle === 'archiving' && r.promptAutomation && mine.has(r.promptAutomation));
     return all && retiring.every((r) => kept.has(r.workspaceId));
   }

@@ -59,7 +59,7 @@ A command's run ends with the host process, so its claim ends as not counted. A 
 
 While the host cannot tell yet (locked, not serving, or its workspaces not ready), `resume` **throws**: the claim stays pending and it is asked again. A returned promise that rejects ends the run as failed and frees the claim, so `resume` is not an `async` function. If the claim runs out before the host could follow the run, `ended` stops its machine, and the next firing waits for that, so `reset` does not stash under a turn still going.
 
-Before the claim layer counts the time limit against a run it is not following, it asks `finished(occurrence, run)` whether the journal already says how the turn ended. A host that restarted and waited past the limit for a device records the run as it went, not as timed out.
+Before the claim layer counts the time limit against a run it is not following, it asks `finished(occurrence, run)` whether the journal already says how the turn ended. A host that restarted and waited past the limit for a device records the run as it went, not as timed out. The end is not recorded from the journal alone: `finished` settles only once what the run left has been taken, so a run whose command failed does not count, and the claim gets a new limit to be told in. While the host cannot take it (locked, not serving, workspaces not ready) `finished` throws and the claim stays.
 
 ## What is where
 
@@ -206,7 +206,7 @@ Built, and reached where the host lists both features (`CloudHostOptions.lists`;
 
 The owner is told from what the machine recorded, so an agent that says nothing hides nothing. What the agent does say at the end is told too, unless the run is quiet or already pushed. The alerts are in [cloud-automations-alerts.md](cloud-automations-alerts.md#prompt-runs).
 
-- **The approved command's record.** Output that is not quiet (the rule a command automation has, `OK` being quiet) is an alert, is pushed and, where the run posts to a chat, is posted, whatever the agent said or did not. A command that did not succeed, or did not run, makes the run a failed one, also where the turn counted. A run cut off by its time limit, or by a machine gone quiet, is still asked for the record.
+- **The approved command's record.** Output that is not quiet (the rule a command automation has, `OK` being quiet) is an alert, is pushed and, where the run posts to a chat, is posted, whatever the agent said or did not. A command that did not succeed, or did not run, makes the run a failed one, also where the turn counted. A run cut off by its time limit, or by a machine gone quiet, is still asked for the record, and its post is sent once it is stopped (not waited for, as after a restart).
 - **`send_to_chat` in the run.** A spec with `postsTo` gives the run's turn `send_to_chat` and `send_to_peer` for that one chat, named in `prompt-run`. What they send is kept on the turn and returned by `run-return`. No other chat is reachable.
 - **The chat a post goes to.** The cloud does not have the Mac's chat, so the first post makes a chat of its own in the run's workspace, titled `<title> (cloud)`, whose first words say so. Every later post goes to the same chat (`resp_…`); one that was archived is replaced. It is a turn with the run's files and read-only access, the target chat's model where it is the run's agent, no reset and no new state. It runs inside the firing, within its time limit; one that fails, or does not end in time, is said (`its post was not answered`) and changes nothing of the run.
 

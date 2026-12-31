@@ -10,7 +10,6 @@
  * {@link addReport} and {@link responderHooks}.
  */
 import { createHash } from 'node:crypto';
-import { cutMiddle } from '../../orchestrator/command-outbox.js';
 import type { CloudHostPushKind } from '../../relay/cloud-protocol.js';
 import type { CloudAlertKind } from '../automation/alert-wire.js';
 import { grantHash } from '../automation/grant.js';
@@ -20,7 +19,8 @@ import type { PromptAutomationSpec } from '../automation/prompt-types.js';
 import type { AutomationGrant, AutomationOccurrence, AutomationRunResult } from '../automation/types.js';
 import { isBehind } from '../automation/upload-wire.js';
 import type { CloudHost } from './cloud-host.js';
-import { ALERT_TEXT_BYTES, HostAlertStore, newAlertId, type AlertIndex, type AlertRecord } from './host-alert-store.js';
+import { PromptRunNotes, runText } from './host-alert-runs.js';
+import { HostAlertStore, newAlertId, type AlertIndex, type AlertRecord } from './host-alert-store.js';
 import type { AutomationOutcome } from './host-automation-lead.js';
 import { automationStore, type WatchedAutomation } from './host-automation-store.js';
 import { testedVersions } from './host-automation-version.js';
@@ -50,16 +50,6 @@ export type RunEnded = {
   report?: ResponderReport | null;
 };
 
-/** What a run printed, as plain text. */
-function runText(result: AutomationRunResult): string {
-  const blocks = [
-    ...result.attempts.map((a, i) => `Attempt ${i + 1} (${a.status}):\n${a.output.replace(/\n$/, '')}`),
-    ...result.notifications.map((n) => `Notification:\n${n}`),
-    ...(result.refused.length ? [`Your cloud refused these requests:\n${result.refused.join('\n')}`] : []),
-  ];
-  return cutMiddle(blocks.join('\n\n'), ALERT_TEXT_BYTES, 'the rest was not kept');
-}
-
 const clock = (ms: number): string => `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 /** A refusal the person has to act on: said at once, not after three intervals. */
 const NEEDS_PERSON = /budget|spend limit/i;
@@ -80,9 +70,7 @@ export const COMMAND_FAILED = 'its command did not succeed';
 const EXPECTED = new Set([STILL_WAITING, 'paused', 'deleted', 'its approval changed']);
 
 class HostAlerts {
-  /** By run, in this process: whether its recorded end pushed, and the words that wait for that. */
-  private readonly over = new Map<string, boolean>();
-  private readonly replies = new Map<string, { spec: PromptAutomationSpec; text: string }>();
+  private readonly prompts = new PromptRunNotes();
   readonly store: HostAlertStore;
   private checked = Number.NEGATIVE_INFINITY;
   /** Started, or back from a hold, since the last look. */
@@ -235,19 +223,20 @@ class HostAlerts {
    * pushed. Told once its end is recorded, and not where that pushed.
    */
   replyOfRun(spec: PromptAutomationSpec, run: string, text: string): void {
-    const pushed = this.over.get(run);
-    if (pushed === undefined) this.replies.set(run, { spec, text });
+    const pushed = this.prompts.pushed(run);
+    if (pushed === undefined) this.prompts.hold(run, spec, text);
     else if (!pushed) this.update((index) => this.sayReply(index, spec, run, text));
   }
 
   private sayReply(index: AlertIndex, spec: PromptAutomationSpec, run: string, text: string): void {
-    this.raise(index, { key: `reply:${spec.id}:${run}`, kind: 'alert', grant: spec, title: `${spec.name} has an alert`, text });
+    this.prompts.link(index, run, this.raise(index, { key: `reply:${spec.id}:${run}`, kind: 'alert', grant: spec, title: `${spec.name} has an alert`, text }));
   }
 
-  /** Something a prompt run has to tell. True: it was pushed. */
-  sayOfRun(spec: PromptAutomationSpec, { key, title, text, daily }: { key: string; title: string; text: string; daily?: boolean }): boolean {
+  /** Something a prompt run has to tell. `run`: the one whose finding it is. True: it was pushed. */
+  sayOfRun(spec: PromptAutomationSpec, { key, title, text, daily, run }: { key: string; title: string; text: string; daily?: boolean; run?: string }): boolean {
     return this.update((index) => {
-      this.raise(index, { key, kind: 'alert', grant: spec, title, text, ...(daily ? { repeatMs: this.eachDay } : {}) });
+      const id = this.raise(index, { key, kind: 'alert', grant: spec, title, text, ...(daily ? { repeatMs: this.eachDay } : {}) });
+      if (run) this.prompts.link(index, run, id);
       return this.pushes.length > 0;
     });
   }
@@ -290,12 +279,12 @@ class HostAlerts {
           alertId ??= this.raise(index, { key: `failed:${spec.id}:${reason}`, kind: 'alert', grant: spec, title: `${spec.name} did not run`, text: why, repeatMs: this.eachDay });
         }
       }
-      index.runs.unshift({ run: key, automationId: spec.id, at: now, ok, quiet: ok, error: why, alertId, loud: 0, approved: promptSpecHash(spec) });
-      const reply = this.replies.get(outcome.run);
-      this.replies.delete(outcome.run);
+      const found = this.prompts.foundBy(outcome.run);
+      index.runs.unshift({ run: key, automationId: spec.id, at: now, ok, quiet: ok && !found, error: why, alertId: found ?? alertId, loud: 0, approved: promptSpecHash(spec) });
+      this.prompts.record(outcome.run, key);
+      const reply = this.prompts.held(outcome.run);
       if (reply && this.pushes.length === 0) this.sayReply(index, reply.spec, outcome.run, reply.text);
-      this.over.set(outcome.run, this.pushes.length > 0);
-      if (this.over.size > 200) this.over.delete(this.over.keys().next().value!);
+      this.prompts.pushedAtEnd(outcome.run, this.pushes.length > 0);
     });
   }
 
@@ -483,7 +472,7 @@ export const onPromptStateNotKept = (host: CloudHost, spec: PromptAutomationSpec
 
 export const replyOfRun = (host: CloudHost, spec: PromptAutomationSpec, run: string, text: string): void => alertsOf(host).replyOfRun(spec, run, text);
 
-export const sayOfRun = (host: CloudHost, spec: PromptAutomationSpec, said: { key: string; title: string; text: string; daily?: boolean }): boolean =>
+export const sayOfRun = (host: CloudHost, spec: PromptAutomationSpec, said: Parameters<HostAlerts['sayOfRun']>[1]): boolean =>
   alertsOf(host).sayOfRun(spec, said);
 
 /** Called each tick of a host that runs automations. */

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ALERT_MESSAGES, alertReplyType } from '../automation/alert-wire.js';
 import { UNAPPROVED_VERSION } from '../automation/upload-wire.js';
 import { until } from '../testing/cloud-stack.js';
-import { HOUR, MIN, promptRig, type Behave, type PromptRig } from '../testing/prompt-run-rig.js';
+import { HOUR, MIN, promptRig, type PromptRig } from '../testing/prompt-run-rig.js';
 import { USES_NOTHING } from '../testing/run-uses-fixture.js';
 import { RESPONSE_CHAT_PREFIX } from '../workspace/prompt-run-wire.js';
 import type { RunCommandRecord, RunReturn } from '../workspace/run-folder-wire.js';
@@ -282,6 +282,93 @@ describe('one push for a run that did not end', () => {
     await recorded(r, 1);
     await until(() => pushes(r, 'alert') === 1, 5000, 'the words pushed');
     expect(told(r).map((a) => a.text)).toEqual(['Two widgets are out of stock.']);
+  });
+});
+
+describe('a return that cannot be read', () => {
+  it('is an alert for a run that posts, whose post may be lost', async () => {
+    const r = await rig();
+    await r.put(r.spec({ uses: POSTS }));
+    r.returns = () => null;
+    await fire(r, 1);
+    expect(r.runsOf()[0]!.ok).toBe(true);
+    expect(told(r)).toEqual([{ kind: 'alert', title: 'Morning notes has an alert', text: expect.stringContaining('could not be read') }]);
+    expect(pushes(r, 'alert')).toBe(1);
+  });
+
+  it('is said once where it already makes the run a failed one', async () => {
+    const r = await rig();
+    await r.put(r.spec({ uses: { ...CHECKS, postsTo: POSTS.postsTo } }));
+    r.returns = () => null;
+    await fire(r, 1);
+    expect(told(r).map((a) => a.title)).toEqual(['Morning notes did not run']);
+    expect(pushes(r, 'alert')).toBe(1);
+  });
+});
+
+describe('run history', () => {
+  const rows = (r: PromptRig) => r.runsOf().map((x) => ({ ok: x.ok, quiet: x.quiet, alertId: x.alertId }));
+
+  it('leads from a run with a finding to its alert', async () => {
+    const r = await rig();
+    await r.put(r.spec({ uses: CHECKS }));
+    leaves(r, { command: printed('OK', { quiet: true }) });
+    await fire(r, 1);
+    expect(rows(r)).toEqual([{ ok: true, quiet: true, alertId: null }]);
+    leaves(r, { command: printed('LOW: 2 widgets left') });
+    await fire(r, 2);
+    expect(rows(r)[0]).toEqual({ ok: true, quiet: false, alertId: r.alerts()[0]!.id });
+    // Told only in its reply, which is raised after the row is made.
+    leaves(r, { command: printed('OK', { quiet: true }) });
+    r.says = 'The list it reads has not changed in a month.';
+    await fire(r, 3);
+    expect(rows(r)[0]).toEqual({ ok: true, quiet: false, alertId: r.alerts()[0]!.id });
+    expect(r.alerts()).toHaveLength(2);
+  });
+});
+
+/** A run the host sent and saw start, its turn left going. */
+async function going(r: PromptRig) {
+  r.behave = (stand, op) => stand.turn(op, op.payload.run.endsWith('-post') ? 'done' : 'running');
+  r.pass(2 * HOUR);
+  await sent(r, 1);
+  await settle();
+  return { stand: [...r.stands.values()][0]!, op: r.ops()[0]! };
+}
+
+describe('a run that finished while the host was down, by its command', () => {
+  it('does not count one whose command failed, however long it was down', async () => {
+    const r = await rig();
+    await r.put(r.spec({ uses: CHECKS }));
+    leaves(r, { command: printed('Traceback: no such list', { counted: false }) });
+    const { stand, op } = await going(r);
+    await r.restart(() => {
+      stand.turn(op, 'done');
+      r.clock.skew += 61 * MIN;
+    });
+    await settle();
+    r.tick();
+    await recorded(r, 1);
+    expect(r.runsOf()).toEqual([expect.objectContaining({ ok: false, quiet: false, error: COMMAND_FAILED })]);
+    expect(told(r).map((a) => a.title)).toEqual(['Morning notes: its command failed']);
+    expect(r.runsOf()[0]!.alertId).toBe(r.alerts()[0]!.id);
+    expect(pushes(r, 'alert')).toBe(1);
+  });
+});
+
+describe('the post of a run that was cut off', () => {
+  it('is sent once the run is stopped', async () => {
+    const r = await rig();
+    await r.put(r.spec({ uses: POSTS }));
+    leaves(r, { posted: 'Two widgets are out of stock.' });
+    await going(r);
+    r.pass(61 * MIN);
+    await recorded(r, 1);
+    await sent(r, 2);
+    const post = r.ops()[1]!.payload;
+    expect(post.run).toBe(`${r.ops()[0]!.payload.run}-post`);
+    expect(post.text).toContain('Two widgets are out of stock.');
+    expect(r.runsOf()[0]!.ok).toBe(false);
   });
 });
 
