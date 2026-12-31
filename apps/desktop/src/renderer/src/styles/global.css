@@ -2075,6 +2075,14 @@ body.resizing-panels webview {
   margin-left: auto;
 }
 
+/* A status glyph where a nav item's count goes (Lead), centered like a one-digit count. */
+.sidebar-nav-btn .sidebar-nav-mark {
+  display: flex;
+  justify-content: center;
+  min-width: 16px;
+  margin-left: auto;
+}
+
 .nav-glyph.board {
   box-sizing: border-box;
   display: flex;
