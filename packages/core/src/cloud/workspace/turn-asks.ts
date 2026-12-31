@@ -14,7 +14,7 @@ import type { CanUseTool, CanUseToolReply } from './claude-control.js';
  */
 
 export type TurnAskContext = {
-  desk: AskDesk;
+  desk: Pick<AskDesk, 'ask'>;
   chatId: string;
   /** The chat's mode now, and the mode it goes back to when a plan is approved. */
   mode(): string;

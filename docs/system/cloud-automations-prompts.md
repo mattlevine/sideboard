@@ -1,6 +1,6 @@
 # Prompt automations in the person's cloud
 
-**Nothing is switched on:** no shipped host lists `prompt-automations` (`PROMPT_AUTOMATIONS_FEATURE`), so no Mac sends anything about a prompt automation and no screen shows the switch; the feature stays off until its last slice. The cloud host's side, the workspace's and the Mac's are built ([The cloud host](#the-cloud-host), [In the workspace](#in-the-workspace), [cloud-automations-mac.md](cloud-automations-mac.md)). The host cannot post to a chat yet, and makes no [trial run](#the-trial-run), so none would arm.
+**Nothing is switched on:** no shipped host lists `prompt-automations` (`PROMPT_AUTOMATIONS_FEATURE`), so no Mac sends anything about a prompt automation and no screen shows the switch; the feature stays off until its last slice. The cloud host's side, the workspace's and the Mac's are built ([The cloud host](#the-cloud-host), [In the workspace](#in-the-workspace), [cloud-automations-mac.md](cloud-automations-mac.md)). The host cannot post to a chat yet, so one that posts never fires; every other approval arms after its [trial run](#the-trial-run).
 
 Command automations can already run in the person's cloud ([cloud-automations-sandbox.md](cloud-automations-sandbox.md)). This is the same choice for prompt automations: the switch **Continue in cloud when the Mac is closed** (`cloud/automation/cloud-switch.ts`), off by default, on both kinds. The cloud is the backup: the Mac runs an automation while it can.
 
@@ -81,6 +81,8 @@ Before the claim layer counts the time limit against a run it is not following, 
 | `cloud/host/host-prompt-automation-release.ts` | The project keys and MCP servers a run's workspace may have |
 | `cloud/host/host-prompt-automation-run.ts` | One firing: the workspace, the `prompt-run`, how it ends, what stops it |
 | `cloud/host/host-prompt-automation-workspace.ts` | The one workspace per automation: found, made, retired |
+| `cloud/host/host-prompt-automation-trial.ts` | The trial run: what it is sent, what it gathers, and how it is judged |
+| `cloud/host/host-prompt-automation-sign-in.ts` | A firing needs its agent's sign-in |
 | `cloud/host/pool-runs.ts` | What the workspace pool does differently for a run's machine |
 
 Ask `hasNoCheckout(kind)`, never whether there is a kind: an `automation` workspace has a repository, keys and GitHub.
@@ -152,7 +154,7 @@ A `prompt-run` may name the files of its run (`bundle`), sent before it as `run-
 
 ## The trial run
 
-An approval arms only after one run in the cloud showed it can do the job. The Mac's side is built; the host and the workspace make no trial runs yet.
+An approval arms only after one run in the cloud showed it can do the job.
 
 **The message** (`PromptTrialCommand`, sent in `automation-part` as the other prompt commands are):
 
@@ -160,18 +162,33 @@ An approval arms only after one run in the cloud showed it can do the job. The M
 { cmd: 'prompt-trial', id, specHash, approvedAt }
 ```
 
-The reply is the automation's `HostPromptRow`. **The result** is that row's `trial` (`PromptTrial`): `specHash`, `approvedAt`, `state` (`running`, `passed`, `failed`), `at`, `found` (`exercised`, `not-exercised`) and `why`.
+The reply is the automation's `HostPromptRow`. **The result** is that row's `trial` (`PromptTrial`): `specHash`, `approvedAt`, `state` (`running`, `passed`, `failed`), `at`, `found` (`exercised`, `not-exercised`), `why` and `report`. Every row carries `trial`, `null` before one; a row without the field means the host makes none, and the Mac leaves the automation paused. The Mac asks once for each approval, looks every 15 seconds while one is owed, and shows `why`. A failed trial waits for the person to approve again.
 
-What the host and the workspace have to do:
+**One trial for each approval.** The host takes `prompt-trial` only for the spec and approval it holds. Asked again, it answers with the one it has. A new approval or `prompt-remove` ends a trial going and drops its result; no `prompt-put` of the same approval, `prompt-pause` or other upload stops it. A phone's pause stops one going and holds back one not started. Lock and the automations' budget stop its machine as they stop a run's. A workspace whose create answers after its trial ended, or after the approval changed, is not taken for that trial's.
 
-- `parsePromptCommand` takes `prompt-trial`, for the spec and approval it holds and no other.
-- Every row carries `trial`, `null` before one. A row without the field means the host makes none, and the Mac leaves the automation paused.
-- The trial runs while the automation is paused, and no `prompt-put`, `prompt-pause` or other upload for a paused row stops it (`applyPromptCommand` stops a paused row's run today).
-- It runs the approved prompt once, with the run's files, limits, network and keys, told that this is a trial: it posts nothing, keeps no state, raises no alert and does not count as a run.
-- It takes the path only a finding takes, on made-up data, and says `exercised`; where it cannot, `not-exercised` with `why`, which the person is shown.
-- A change to the spec or a new approval ends it: its result says nothing of the new one.
+**What runs** (`host-prompt-automation-trial.ts`): one firing as any other, so the same workspace, files, limits, seal, connections, project keys and MCP servers, with the approved command run for real. It differs in the `prompt-run` payload: `trial: true`, a `trial-` run id, the cheapest model of the approved agent (Claude `haiku`, Codex `gpt-5.6-luna`, another agent the approved model) and no effort. It takes one of the run places and is paid from the automations' budget.
 
-The Mac asks once for each approval, and looks every 15 seconds while one is owed. A failed trial waits for the person to approve again.
+**What the host and the workspace hold back:**
+
+| | In a trial |
+|---|---|
+| Claims, run history, alerts, pushes | None. A missing sign-in fails the trial and asks for nothing |
+| A rejected sign-in | The trial fails. No card, no push |
+| State | Not kept. The host asks `run-return` only for the command's record and the paths not found |
+| Questions | Each `ask_user` and permission request is refused at once, and noted |
+| `notify_orchestrator` | Refused |
+| GitHub | Read only at the host, also for an open run (which still reads any repository its runs can) |
+| A shared MCP server's write | Refused, with no approval card |
+| Vercel and Supabase | Reads only, as for every run |
+| The Mac | Brings no chat home from it |
+
+**Not held back by anything:** an HTTP request that writes, made by the command or the agent to a site the run may reach (any site in an open run, an approved one in a sealed run). The agent is told to send nothing; the approved command is not told anything, so a command that posts, posts. It runs in a trial anyway: the person approved that command, and a trial without it shows little. The person is told so. The review dialog and the automation's status say the trial runs the command once, as a real run would, and the result's `why` and `report.command` say what happened (`your command ran once, as a real run would`; the count of tries where there were more; `may have run` where no record came back).
+
+**Whether the found path was tried.** `exercised` needs the run to say it took that path (`automation_trial_found` with `tried: true`), and, where the spec has a command, the command to have found something too. The command cannot be fed made-up data, so a quiet one is `not-exercised`: the turn is still told to take the agent's part of the path on a finding it labels `MADE UP`, and `why` says that was all. Where the agent says it did not try it, `why` keeps the reason it gave. What the agent did stays the model's own account.
+
+**Passed or failed.** It fails where the turn did not count (`automation_cannot_run` included), the workspace did not mark its end as a trial's (an older image), the approved command did not succeed, a Vercel or Supabase request was refused (a script may read a refusal as nothing found), a sign-in is missing, or the host restarted during it twice. A restarted host stops the machine of a trial it was making and makes it once more; until then the saved record keeps GitHub and MCP writes refused there (`trialHolds`).
+
+**Reported without failing it**, in `why` and `report`: other refusals (GitHub, MCP, a sealed run's network, a withheld key), the paths looked for and not found, and that it asked for the person. `report.queries` counts the approved queries, those sent to the database, those it answered, and the queries refused, each query by its project and text. Refusals are collected as the host records or refuses them, up to 200 in a trial; the audit log is not read back, which would load all of it. One the machine had not sent up when the turn ended is not in it.
 
 ## The cloud host
 
@@ -186,7 +203,7 @@ Built, and reached where the host lists both features (`CloudHostOptions.lists`;
 - **A new approval** (`prompt-put`) carries the signed spec, the signed set of source files, every file and the tokens. All of it is checked before anything is written: both signatures, that neither is older than one already taken, `runFilesProblem`, the set made for this spec and these source files (`promptVersionOf`), and a token for each connection. Where it names the same state files, the host keeps its own state; otherwise the Mac's files are where the cloud starts.
 - **Until the Mac sends one**, the approval held runs, with its files. `prompt-version` brings new source files under it, and one signed for a changed spec is refused.
 - **The rest of what the Mac sends.** `prompt-state`: its state after a run that counted (a newer cloud state stays). `prompt-took`: it wrote a cloud state. `prompt-seen`: the version of the files it has. `prompt-keys`: tokens, where `runKeysProblem` is null for the held spec. `automation-state` reads the state set back.
-- **A token is read only through `keyValue`**: named by the approval, the approval ready to run (not paused, and not one a command automation has taken the id of), the host serving. No token is sent to a workspace ([Keys and the sealed network](#keys-and-the-sealed-network)).
+- **A token is read only through `keyValue`**: named by the approval, the approval ready to run (not paused, except for its own trial run; and not one a command automation has taken the id of), the host serving. No token is sent to a workspace ([Keys and the sealed network](#keys-and-the-sealed-network)).
 - **One firing.** The run takes one of the four places command runs share, reads the automations' budget, finds or makes the workspace, wakes it, and forwards `prompt-run`. The operation's id comes from the claim's run id, so a resend after a lost answer is one run. The chat is `auto_<run id>`.
 - **The run's files.** A spec with a folder, a command or any file: the host sends them as `run-files` before `prompt-run`, which names their `runDigest`, and the workspace must answer with that digest. The workspace lays them out ([A run's folder](#a-runs-folder)).
 - **State comes back** from a run that counted (with a command, one whose command succeeded), under the approval it was sent under. The host asks `run-return` before it stops the machine, and keeps it as the cloud's next state set, unless the Mac replaced the set during the run. A return it cannot keep raises a `did not keep its state` alert and changes nothing of the run.
@@ -194,7 +211,7 @@ Built, and reached where the host lists both features (`CloudHostOptions.lists`;
 - **A restart.** What a firing needs to be followed is written down, encrypted: its run id, the time it ends, the workspace it was sent to, the approval it was sent under and the digest of the files it was sent. `resume` wakes the workspace, sends the same operation again (its receipt runs it once) and waits for the turn's event. A refusal ends the run with its reason: the workspace keeps it against the operation id, so asking again gets the same answer. A workspace with no receipt for the operation is sent the files again first, and only if they still make the same digest. A run that never reached a workspace is started. One whose automation was paused since, or whose approval changed, is stopped and nothing is sent.
 - **No overlap.** A kept workspace that still has a turn going is left alone, and the firing fails. A machine being stopped after an abandoned run is waited for first.
 - **Time limit.** The host ends a run a minute before its claim would. With a question open in **this run's chat** it records `it is still waiting for your answer`, leaves the machine to be answered, and raises no failure alert. Otherwise it stops the machine. An earlier run's unanswered question says nothing of a later one.
-- **Questions** asked in a run workspace push.
+- **Questions** asked in a run workspace push, except a trial's.
 - **A run that did not count** raises an alert at once, with the reason: its chat on the Mac has no alert of its own. One alert for each automation and reason, so a short schedule does not fill the queue, raised again each day it goes on: a little short of 24 hours after the last, so a daily run that fails slightly earlier than the day before is not skipped. A reason in the model's words (`promptRun.cannot`) is one reason however it is put, and never changes the kind of alert. A budget refusal from the host raises the `stopped` alert instead, once a day. A run nobody can account for is told as a command's is.
 - **One workspace per automation**, named `<stack>-ws-w-autoruns-<id>` on Sprites. It is replaced when the project, agent, permissions or release change. Deleting the automation, or replacing its workspace, archives one that has chats (a Mac keeps the copy first) and deletes one that never did.
 - **Its own money and room** (`pool-runs.ts`). A run workspace is paid from the automations' monthly budget. It does not count against the workspaces' `max_running`, `max_machines`, machine-hours or spend limits, and their budget stops pass it by. The automations' budget stop ends every run and stops its machines, and no other. Lock stops both kinds.
@@ -208,9 +225,9 @@ Built, and like the rest reached only where the host lists `prompt-automations`.
 
 The path is the connections' ([§28.2](self-hosted-cloud.md#282-s2-as-built-the-path-through-the-host)): the launch's env has a stand-in under `VERCEL_TOKEN` or `SUPABASE_ACCESS_TOKEN` for each connection the approval names, the egress proxy ends TLS for the vendors' names, and the request comes to the host, which adds the token. The approved command and the agent get the same stand-in; a setup or clone launch gets none. A workspace whose image cannot seal is released nothing for a sealed run.
 
-**No project key carries a run token.** A key whose value holds a token the host keeps for any automation's runs is withheld from every launch in a run's workspace, setup included, whatever the key is called. A token since replaced or removed stays withheld: the host keeps its hash.
+**No project key carries a run token.** A key whose value holds a token the host keeps for any automation's runs is withheld from every launch in a run's workspace, setup included, whatever the key is called. A token since replaced or removed stays withheld only while the host keeps its hash: it keeps the last 100 such hashes, across all automations.
 
-The host (`host-prompt-automation-keys.ts`) checks that the stand-in is this launch's and machine's, that the launch is the run going on, and that the approval is still ready; counts the request against the run's limit; and sends it only if `judgeRunRequest` (`host-prompt-automation-rules.ts`) expressly allows it. **Everything else is refused**, whatever the vendor's own token could do, and so is any request with another credential. Nothing is followed, a compressed request or answer is refused, and an answer that repeats the token is refused or cut. Calls are audited as `run-key-call`: method and path, never a query or a body.
+The host (`host-prompt-automation-keys.ts`) checks that the stand-in is this launch's and machine's, that the launch is the run going on, and that the approval is still ready (a trial's may be paused); counts the request against the run's limit; and sends it only if `judgeRunRequest` (`host-prompt-automation-rules.ts`) expressly allows it. **Everything else is refused**, whatever the vendor's own token could do, and so is any request with another credential. Nothing is followed, a compressed request or answer is refused, and an answer that repeats the token is refused or cut. Calls are audited as `run-key-call`: method and path, never a query or a body.
 
 The limit is for one firing, and a launch counts against the firing it started under for as long as it lasts, also after the host drops the firing's record (a run past its time with a question unanswered). A turn started with no firing behind it, the person writing in the run's chat, has an allowance of its own.
 
@@ -229,7 +246,7 @@ Three layers, so that nothing rests on the agent doing as it is told:
 
 - **In the machine**, the egress proxy (`sni-proxy.ts`) reaches only the approved sites, by HTTPS; the model, through `model-gate.ts`; GitHub and the connections' vendors, through the host; and MCP. Any other name is refused before it is looked up, since a name can itself carry data.
 - **Outside the machine**, the Sprite's network policy allows the same names and denies the rest (`workspacePolicy`). **Not measured on a real Sprite.**
-- **At the host**, GitHub is read only (`github/sealed.ts`): the run's own repository by git fetch, API reads, GraphQL queries, and downloads of files and archives. No push, write or mutation (by the parsed operation, not the text), no other repository's release asset, and none of GitHub's names that fetch for the caller (`camo`).
+- **At the host**, GitHub is read only (`github/sealed.ts`, which also holds every trial run): the run's own repository by git fetch, API reads, GraphQL queries, and downloads of files and archives. No push, write or mutation (by the parsed operation, not the text), no other repository's release asset, and none of GitHub's names that fetch for the caller (`camo`).
 
 **The model is a way out too.** Its API can search and fetch on its own side and take content by address. The gate ends TLS for the model's names and sends on only what a turn sends: the client's own tools (also where a message or an input item declares one), the kinds of content and input it lists, content that is in the request, on the endpoints a turn uses, with the sign-in the launch was given (kept as hashes), so nothing goes to another account. The judged JSON is what is sent. A CLI version that adds a field or an endpoint is refused until the gate takes it, so a version bump is checked against it (tried offline with the pinned `claude` and `codex`, against a local stand-in model). Sign-in refresh is not carried: a launch has to start with a token that outlasts it.
 
@@ -238,6 +255,5 @@ The Claude or Codex sign-in stays readable in the run.
 ### Later
 
 - **Posting to a chat**, until which a spec with `postsTo` is not ready, and **remote images** in a sealed run's chat.
-- **The trial run's host side** (below).
 - **What a run did not find.** Nothing yet keeps a return's `missing` paths or its command's record, or raises an alert for files that are behind the Mac's. `prompt-remove` archives the workspace, and a chat the Mac had not brought home by then is read from the archive.
 - **A run already going on the Mac** continuing in the cloud, chat-bound automations (a run sent into a person's workspace has that workspace's keys and servers, so these need their own narrowing), data files, orchestration tools and the ticket trigger.

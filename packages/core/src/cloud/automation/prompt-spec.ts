@@ -227,6 +227,8 @@ export function parsePromptCommand(raw: unknown): PromptAutomationCommand | null
       return isFiles(c.files) && typeof c.ago === 'number' && c.ago >= 0 ? { cmd: c.cmd, id, files: c.files, ago: c.ago } : null;
     case 'prompt-took':
       return Number.isSafeInteger(c.seq) ? { cmd: c.cmd, id, seq: c.seq as number } : null;
+    case 'prompt-trial':
+      return text(c.specHash, 100) && Number.isSafeInteger(c.approvedAt) ? { cmd: c.cmd, id, specHash: c.specHash, approvedAt: c.approvedAt as number } : null;
     case 'prompt-pause':
       return isBool(c.paused) ? { cmd: c.cmd, id, paused: c.paused } : null;
     case 'prompt-remove':

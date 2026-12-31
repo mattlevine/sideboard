@@ -8,7 +8,8 @@ import https from 'node:https';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AUTOMATIONS_FEATURE } from '../automation/types.js';
-import { PROMPT_AUTOMATIONS_FEATURE, type PromptAutomationSpec } from '../automation/prompt-types.js';
+import { promptSpecHash } from '../automation/prompt-spec.js';
+import { PROMPT_AUTOMATIONS_FEATURE, type HostPromptRow, type PromptAutomationSpec } from '../automation/prompt-types.js';
 import type { RunUses } from '../automation/run-uses.js';
 import { pushSecrets } from '../client/client-flows.js';
 import { CONNECTIONS_FEATURE } from '../connection-item.js';
@@ -47,7 +48,8 @@ afterEach(async () => {
   closers = [];
 });
 
-async function running(over: { uses?: RunUses; spec?: Partial<PromptAutomationSpec>; rig?: RigOptions } = {}) {
+/** `trial`: the run is a trial, of an automation that stays paused. */
+async function running(over: { uses?: RunUses; spec?: Partial<PromptAutomationSpec>; rig?: RigOptions; trial?: boolean } = {}) {
   const keys = { [VERCEL]: `vercel-${canary()}`, [SUPABASE]: `sbp_${canary()}` };
   const fake = await startFakeVendors();
   closers.push(() => fake.close());
@@ -59,10 +61,13 @@ async function running(over: { uses?: RunUses; spec?: Partial<PromptAutomationSp
   // The turn stays going, as a run's does while its agent asks things.
   r.behave = (stand, op) => stand.turn(op, 'running');
   const spec = r.spec({ uses: over.uses ?? uses(), ...over.spec });
-  const reply = await r.put(spec, false, { keys });
-  expect(reply.result).toMatchObject({ ready: true, missing: [] });
-  r.pass(2 * HOUR);
-  await until(() => r.ops().length === 1, 5000, 'the run was sent');
+  const reply = await r.put(spec, Boolean(over.trial), { keys });
+  // A paused one is not ready to fire.
+  expect(reply.result).toMatchObject({ ready: !over.trial, missing: [] });
+  if (over.trial) await r.send({ cmd: 'prompt-trial', id: spec.id, specHash: promptSpecHash(spec), approvedAt: (reply.result as HostPromptRow).approvedAt });
+  else r.pass(2 * HOUR);
+  // This rig leaves the host's timer out: a trial asked for before the pool is ready goes on a later tick.
+  await until(() => (over.trial && r.tick(), r.ops().length === 1), 5000, 'the run was sent');
   const stand = [...r.stands.values()][0]!;
   return { r, fake, keys, stand, said, spec };
 }
@@ -302,5 +307,58 @@ describe('a prompt run’s tokens', () => {
     expect(t.spliced).toEqual([]);
     expect(await plain('status.example.com')).toBe('refused');
     expect(t.spliced).toEqual(['status.example.com']);
+  });
+});
+
+describe('a trial run’s requests', () => {
+  const judged = async (t: Awaited<ReturnType<typeof ready>>) => {
+    t.stand.turn(t.r.ops()[0]!, 'done', undefined, { tried: true });
+    const trial = () => promptStore(t.r.stack.host).trialRecord(t.spec.id)!.trial;
+    await until(() => trial().state !== 'running', 8000, 'the trial judged');
+    return trial();
+  };
+
+  it('asks with the approved queries while paused, and counts them', async () => {
+    const t = await ready({ trial: true });
+    t.fake.route = () => ({ body: [{ count: 3 }] });
+    const ask = () => t.request('api.supabase.com', 'POST', SQL_PATH, { token: t.supabase, body: { query: QUERY } });
+    expect((await ask()).status).toBe(200);
+    expect(t.fake.requests.at(-1)!.headers.authorization).toBe(`Bearer ${t.keys[SUPABASE]}`);
+    expect(await judged(t)).toMatchObject({ state: 'passed', found: 'exercised', report: { refused: [], queries: { approved: 1, attempted: 1, answered: 1, refused: 0 } } });
+    // Over, and still paused: its launch is given nothing more.
+    expect((await ask()).status).not.toBe(200);
+    expect(t.fake.requests).toHaveLength(1);
+  });
+
+  it('fails one that was refused anything, and says what', async () => {
+    const t = await ready({ trial: true });
+    const refused = await t.request('api.supabase.com', 'POST', SQL_PATH, { token: t.supabase, body: { query: 'select 1' } });
+    expect(refused.status).toBe(403);
+    const trial = await judged(t);
+    expect(trial).toMatchObject({ state: 'failed', report: { queries: { approved: 1, attempted: 0, answered: 0, refused: 1 } } });
+    expect(trial.why).toContain('a request was refused');
+    expect(trial.report!.refused).toHaveLength(1);
+    for (const key of Object.values(t.keys)) expect(JSON.stringify(trial)).not.toContain(key);
+    expect(t.fake.requests).toEqual([]);
+  });
+
+  it('counts a query by project and text, and one sent apart from one answered', async () => {
+    const other = 'madeupref2';
+    const t = await ready({
+      trial: true,
+      uses: uses({
+        limits: { ...uses().limits!, supabase: { projects: [DATABASE, other], settingFields: [], maxWindowMinutes: 1440 } },
+        // The same words for two projects are two queries.
+        queries: [{ project: DATABASE, text: QUERY }, { project: other, text: QUERY }],
+      }),
+    });
+    const ask = (project: string) => t.request('api.supabase.com', 'POST', `/v1/projects/${project}/database/query`, { token: t.supabase, body: { query: QUERY } });
+    t.fake.route = () => ({ body: [{ count: 3 }] });
+    expect((await ask(DATABASE)).status).toBe(200);
+    t.fake.route = () => ({ status: 500, body: { message: 'made up failure' } });
+    expect((await ask(other)).status).toBe(500);
+    const trial = await judged(t);
+    expect(trial.report!.queries).toEqual({ approved: 2, attempted: 2, answered: 1, refused: 0 });
+    expect(trial.why).toContain('1 approved query got no answer');
   });
 });

@@ -88,6 +88,8 @@ export interface RouterHost {
   readonly identity: { secretKey: string; publicKey: string };
   now(): number;
   audit(event: string, data: Record<string, string | number | boolean | null | string[]>): void;
+  /** Told of every refusal, also one the audit budget leaves unwritten. */
+  refused?(event: string, data: Record<string, string | number | boolean | null | string[]>): void;
   /** §19.1 R4: `workspace-launch` for launch env and proxied routes; the control channel is always allowed so a held host can still stop machines. */
   admission(kind: string): Admission;
   /** Look a machine up by the hash of its token. */
@@ -182,7 +184,7 @@ export class WorkspaceRouter {
 
   constructor(private readonly host: RouterHost) {
     this.bearers = new LaunchBearers(() => host.now());
-    this.refusals = new RefusalLog((event, data) => host.audit(event, data), () => host.now());
+    this.refusals = new RefusalLog((event, data) => host.audit(event, data), () => host.now(), (event, data) => host.refused?.(event, data));
   }
 
   /** S4 mounts `github`. A route with nothing mounted authenticates, then answers 503. (`mcp` is the host's broker.) */
