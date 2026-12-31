@@ -8,6 +8,7 @@ import { DeviceTrust } from './device-trust.js';
 import { waitForGithubTrust } from './github-ca.js';
 import type { HarnessCommand } from './harness-launch.js';
 import { PromptRunTurns, runEnd, turnRun, type SendExtras } from './prompt-run.js';
+import { RunFolders, runSteps } from './run-folder.js';
 import type { WorkspaceHostOptions } from './workspace-host-options.js';
 import { handover, type Handover } from './handover.js';
 import { fetchLaunchEnv, openControl, postAudit, type ControlChannel } from './host-link.js';
@@ -47,6 +48,7 @@ export class WorkspaceHost {
   private readonly chats: CloudChats;
   private readonly asks: AskDesk;
   private readonly runs: PromptRunTurns;
+  private readonly folders: RunFolders;
   private readonly devices: DeviceTrust;
   private readonly handover: Handover;
   /** C5: setup, run-script sides and notes for the Mac. */
@@ -81,6 +83,14 @@ export class WorkspaceHost {
     this.archiving = this.store.frozen() !== null;
     this.devices = new DeviceTrust(opts.storeDir, opts.target.pin);
     this.runs = new PromptRunTurns(this.store);
+    this.folders = new RunFolders({
+      storeDir: opts.storeDir,
+      ops: opts.runFolder,
+      say: this.say,
+      counted: (run) => this.runs.counted(run),
+      working: () => this.running.size > 0 || this.repo.setup.running,
+      busy: (on) => void (this.idleSince = on || this.running.size > 0 ? null : this.now()),
+    });
     this.asks = new AskDesk({ store: this.store, trust: this.devices, workspaceId: opts.boot.workspaceId, hostKey: opts.target.pin, hostBoot: () => this.hostBoot, hostAskLimit: () => this.hostAskLimit, forward: (events) => this.forward(events), now: this.now, holdMs: opts.askHoldMs });
     const spawn: CloudSpawnDeps = {
       boot: opts.boot,
@@ -105,9 +115,9 @@ export class WorkspaceHost {
       },
       launchEnded: (launchId) => this.send({ type: 'launch-ended', launchId }),
       signInRejected: (launchId) => this.send({ type: 'sign-in-rejected', launchId }),
-      writeSignInFile: (auth) => this.signInFile(auth),
+      writeSignInFile: (auth, home) => this.signInFile(auth, home),
       dead: () => this.stopped,
-      prepare: (chatId) => this.runs.prepare(chatId, () => this.repo.reset(opts.gitBase)),
+      ...runSteps({ folders: this.folders, runs: this.runs, repo: { reset: (...a) => this.repo.reset(...a) }, automation: opts.boot.promptAutomation, gitBase: opts.gitBase }),
       unattended: (chatId) => Boolean(this.runs.runOf(chatId)),
       setup: (chatId, stopped) => this.repo.setup.forTurn(chatId, stopped),
     };
@@ -137,6 +147,7 @@ export class WorkspaceHost {
     });
     this.store.messages = (chatId) => this.chats.messages(chatId);
     this.handover = handover({
+      sessionsAt: () => this.folders.place(),
       ...{ ...opts, needed: opts.boot.handoff === true, baseEnv: spawn.baseEnv, argv: opts.handoffArgv, exportArgv: opts.handbackArgv, store: this.store, chats: this.chats, now: this.now, say: this.say },
       working: () => this.running.size > 0 || this.waitingToStart(),
       stopTurns: () => this.stopTurns(MOVED_NOTE),
@@ -163,6 +174,7 @@ export class WorkspaceHost {
     if (this.idleTimer) clearInterval(this.idleTimer);
     this.channel?.close();
     this.repo.setup.abort();
+    this.folders.abort();
     await this.chats.close();
     await this.opts.spawner.killAll();
   }
@@ -207,8 +219,8 @@ export class WorkspaceHost {
   /** One change of the sign-in file at a time, in the order asked: a push and a launch share its temporary file and link. */
   private signInWrites: Promise<void> = Promise.resolve();
 
-  private signInFile(auth: string | null): Promise<void> {
-    const done = this.signInWrites.then(() => setCodexAuthFile({ spawner: this.opts.spawner, env: this.opts.baseEnv ?? {}, credsDir: this.opts.credsDir ?? WORKSPACE_PATHS.creds }, auth));
+  private signInFile(auth: string | null, home?: string): Promise<void> {
+    const done = this.signInWrites.then(() => setCodexAuthFile({ spawner: this.opts.spawner, env: { ...this.opts.baseEnv, ...(home ? { HOME: home } : {}) }, credsDir: this.opts.credsDir ?? WORKSPACE_PATHS.creds }, auth));
     this.signInWrites = done.catch(() => {});
     return done;
   }
@@ -256,6 +268,16 @@ export class WorkspaceHost {
         return;
       case 'op':
         this.inOrder(() => this.onOp(msg.op));
+        return;
+      // In order: a `prompt-run` behind the last part finds the files here.
+      case 'run-files':
+        this.inOrder(() => {
+          const body = this.folders.receive(msg);
+          if (body) this.send({ type: 'reply', id: msg.id, body });
+        });
+        return;
+      case 'run-return':
+        void this.folders.returnPart(msg.run, msg.part).then((body) => this.send({ type: 'reply', id: msg.id, body }));
         return;
       case 'handoff':
       case 'handback':
@@ -340,6 +362,7 @@ export class WorkspaceHost {
         row: (chat) => this.row(chat),
         answerDeps: this.answerDeps,
         sendAndStart: (chatId, title, text, extras) => this.sendAndStart(chatId, title, text, extras),
+        runFiles: (run, digest) => this.folders.holds(run, digest),
         runSetupAgain: () => void this.repo.setup.runAgain(),
       },
       op,
@@ -400,6 +423,8 @@ export class WorkspaceHost {
         return { events: [['turn', { chatId, turnId: slot.turnId, state, planMode: this.chats.planMode(chatId), ...runEnd(t) }]] };
       }),
     );
+    const run = this.store.chat(chatId)?.turns.find((x) => x.turnId === slot.turnId)?.run;
+    if (run) this.folders.finish(run.id);
     if (this.running.size === 0 && !this.waitingToStart()) this.idleSince = this.now();
   }
 
@@ -441,6 +466,7 @@ export class WorkspaceHost {
   /** Revoke reached this machine (§6.3): end every agent process now; running turns end `killed`, queues wait. */
   async killLaunches(reason: string): Promise<void> {
     this.repo.setup.abort();
+    this.folders.abort();
     for (const [chatId, slot] of this.running) {
       this.killedTurns.add(slot.turnId);
       this.chats.stop(chatId, { clearQueue: false, reason: `Ended by the cloud host (${reason})` });

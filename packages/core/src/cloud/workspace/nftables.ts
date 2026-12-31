@@ -13,6 +13,7 @@ import { ROUTER_PORT } from './wire.js';
  *   servers and test suites; no other uid listens there (a proposed
  *   amendment to §2.5, which lists only the stub and the proxy). Everything else, direct IPs, other ports (SSH
  *   included), UDP and other resolvers, is dropped and logged.
+ * - `sideboard-run` (a prompt run's approved command): the stub and the proxy.
  * - `sideboard`: the cloud host's 8791 and Fly's resolver (fdaa::3:53).
  * - `egress`: the same two, plus TCP 80 and 443 to public addresses.
  * - `root`: loopback only.
@@ -42,7 +43,8 @@ export type FirewallSpec = {
   resolver?: string;
   /** Tests can name another resolver (the e2e's stand-in) for uids `sideboard` and `egress`. */
   extraResolvers?: string[];
-  uids: { sideboard: number; agent: number; egress: number };
+  /** `runner`: a prompt run's approved command (run-folder-command.ts). */
+  uids: { sideboard: number; agent: number; egress: number; runner?: number };
 };
 
 export const V4_PRIVATE = '{ 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 240.0.0.0/4 }';
@@ -64,7 +66,7 @@ function family(addr: string): 'ip' | 'ip6' {
 }
 
 export function workspaceRuleset(spec: FirewallSpec): string {
-  const { sideboard, agent, egress } = spec.uids;
+  const { sideboard, agent, egress, runner } = spec.uids;
   const resolvers = [spec.resolver ?? FLY_RESOLVER, ...(spec.extraResolvers ?? [])];
   const svc = `{ ${sideboard}, ${egress} }`;
   const lines: string[] = [
@@ -96,6 +98,15 @@ export function workspaceRuleset(spec: FirewallSpec): string {
     `    meta skuid ${agent} limit rate 5/second log prefix "sb-agent-drop " drop`,
     `    meta skuid ${agent} drop`,
   ];
+  // runner: what the agent reaches outside the machine, and nothing on loopback but that.
+  if (runner !== undefined) {
+    lines.push(
+      `    meta skuid ${runner} ip daddr ${STUB_V4} udp dport 53 accept`,
+      `    meta skuid ${runner} ip daddr ${STUB_V4} tcp dport 53 accept`,
+      `    meta skuid ${runner} ip daddr ${SENTINEL_V4} tcp dport { 80, 443 } accept`,
+      `    meta skuid ${runner} drop`,
+    );
+  }
   for (const host of spec.hostAddresses) lines.push(`    meta skuid ${svc} ${family(host)} daddr ${host} tcp dport ${spec.hostPort ?? ROUTER_PORT} accept`);
   for (const r of resolvers) {
     lines.push(`    meta skuid ${svc} ${family(r)} daddr ${r} udp dport 53 accept`);

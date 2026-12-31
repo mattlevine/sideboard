@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CODEX_PROMPT_ARG_MAX, codexAdapter } from './codex.js';
+import { isolatedCodexTurn } from './isolated-turn.js';
 import * as orchMcpIsolation from './orch-mcp-isolation.js';
 
 const baseThread = {
@@ -103,6 +104,13 @@ describe('codexAdapter.buildTurn', () => {
   it('skips git-repo trust check (global orchestration cwd is not a git repo)', async () => {
     const cmd = await codexAdapter.buildTurn(baseThread, { prompt: 'list threads' });
     expect(cmd.args).toContain('--skip-git-repo-check');
+  });
+
+  it('a cloud turn starts outside a git repository too, and with no web search when the run is sealed', () => {
+    const turn = (noWeb: boolean) => isolatedCodexTurn(baseThread as never, { prompt: 'count them' }, { mcpArgs: [], mcpNames: [], env: {}, writableRoots: [], noWeb }).args;
+    expect(turn(false)).toContain('--skip-git-repo-check');
+    expect(turn(false)).not.toContain('web_search="disabled"');
+    expect(turn(true)).toContain('web_search="disabled"');
   });
 
   it('forwards git auth env through Codex sandbox (Keychain is unreachable there)', async () => {

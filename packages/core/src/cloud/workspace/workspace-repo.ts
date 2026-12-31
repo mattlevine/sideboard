@@ -77,17 +77,21 @@ export class WorkspaceRepo {
    * A prompt run's reset (reset-checkout.ts), in setup's queue so neither works
    * under the other, with a setup launch's GitHub placeholder and no other key.
    * Resolves with what to tell the agent; throws when the checkout could not be reset.
+   * `folder`: a run's files, cleared first (run-folder.ts); `onlyClear`: no reset after.
    */
-  reset(gitBase?: string): Promise<string | null> {
+  reset(gitBase?: string, folder?: { clear: (() => Promise<string[]>) | null; clean: boolean }, onlyClear = false): Promise<string | null> {
     const { deps } = this;
     return this.setup.exclusive(async () => {
       if (deps.archiving()) throw new Error('archiving');
+      const laid = (await folder?.clear?.()) ?? [];
+      if (onlyClear) return null;
       const launch = await fetchLaunchEnv(deps.target, deps.machineToken, { workspaceId: deps.boot.workspaceId, chatId: 'setup', harness: 'setup' });
       try {
         const github = Object.fromEntries(Object.entries(launch.env).filter(([name]) => name === 'GH_TOKEN' || name === 'GITHUB_TOKEN'));
         const env = { ...deps.baseEnv, ...github, ...(await waitForGithubTrust(deps.githubTrustDir, deps.say)) };
-        const answer = await resetCheckout({ spawner: deps.spawner, checkoutDir: deps.checkoutDir, env, gitBase, now: deps.now() });
+        const answer = await resetCheckout({ spawner: deps.spawner, checkoutDir: deps.checkoutDir, env, gitBase, repo: deps.boot.repo, laid, clean: folder?.clean, now: deps.now() });
         if (!answer.ok) throw new Error(answer.error);
+        if (folder?.clean || answer.resetup) this.setup.forget();
         return resetNote(answer);
       } finally {
         deps.launchEnded(launch.launchId);

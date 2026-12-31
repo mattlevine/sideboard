@@ -29,7 +29,7 @@ import { LEASE_MS, WORKSPACE_PATHS, type WorkspaceBoot } from './wire.js';
  *    stops with no API call or token (`restart: no`).
  */
 
-const UIDS = { sideboard: 10001, agent: 10002, egress: 10003, sbsvc: 10010 };
+const UIDS = { sideboard: 10001, agent: 10002, egress: 10003, sbsvc: 10010, runner: 10020 };
 const SERVICE = '/app/dist/service.js';
 
 function say(line: string): void {

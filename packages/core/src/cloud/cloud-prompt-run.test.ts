@@ -10,6 +10,7 @@ import { approveAsOwner } from './testing/flows.js';
 import { standInSpawner } from './testing/stand-in-claude.js';
 import { startWorkspaces } from './testing/workspace-stack.js';
 import { PROMPT_RUN_OP, PROMPT_RUN_PRINCIPAL, promptRunEndOf, type PromptRunPayload } from './workspace/prompt-run-wire.js';
+import { RESET } from './workspace/reset-checkout.js';
 import { DirectSpawner, type AgentSpawner } from './workspace/workspace-host.js';
 
 /**
@@ -23,15 +24,24 @@ const MAC_PATH = '/Users/alex/code/widgets';
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
 
-/** Git and the host's own programs run for real; a "claude" launch is the stand-in. */
+/**
+ * Git and the host's own programs run for real; a "claude" launch is the stand-in.
+ * `failReset`: asked before each reset, which then answers as one git failed, in
+ * words the runner takes for a crash, so it tries the turn again.
+ */
 function spawners() {
   const direct = new DirectSpawner();
   const stand = standInSpawner();
+  const reset = { fail: () => false };
+  const failed = `printf '%s\\n' '{"ok":false,"error":"0023ERR fatal error in commit_refs"}'`;
   const spawner: AgentSpawner = {
-    spawn: (spec) => (spec.argv.includes('--mcp-config') ? stand.spawner.spawn(spec) : direct.spawn(spec)),
+    spawn: (spec) => {
+      if (spec.argv.includes('--mcp-config')) return stand.spawner.spawn(spec);
+      return direct.spawn(spec.argv[2] === RESET && reset.fail() ? { ...spec, argv: ['/bin/sh', '-c', failed] } : spec);
+    },
     killAll: () => direct.killAll(),
   };
-  return { spawner, turns: stand.started };
+  return { spawner, turns: stand.started, reset };
 }
 
 describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, () => {
@@ -67,11 +77,11 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
       agent: 'claude',
       spawner: agents.spawner,
       ...(kind === 'none' ? {} : { kind }),
-      ...(repo ? { repo: 'owner/repo', clone: true } : {}),
+      ...(repo ? { repo: 'owner/repo', clone: true, gitDir: 'git' } : {}),
       ...(opts.automation === false ? {} : { promptAutomation: { id: 'p1', macPath: kind === 'automation' ? MAC_PATH : null, sealed: false } }),
     });
     const checkout = join(m.dir, 'checkout');
-    const origin = join(m.dir, 'origin.git');
+    const origin = join(m.dir, 'git', 'owner', 'repo.git');
     if (repo) {
       git(m.dir, 'init', '-q', '--bare', '-b', 'main', origin);
       git(m.dir, 'clone', '-q', origin, checkout);
@@ -225,20 +235,19 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
 
   it('counts a run whose reset failed once and worked on the retry, in the same turn', async () => {
     const t = await setup();
-    // Git fails the first fetch in words the runner takes for a crash, so it tries the turn again.
-    const flag = join(t.m.dir, 'failed-once');
-    git(t.checkout, 'config', 'remote.origin.uploadpack', `f() { if [ -e '${flag}' ]; then git-upload-pack "$@"; else : > '${flag}'; printf '%s\\n' '0023ERR fatal error in commit_refs'; fi; }; f`);
+    let failures = 0;
+    t.agents.reset.fail = () => failures++ === 0;
     await t.fire();
     const stand = await t.turn(1);
-    expect(existsSync(flag)).toBe(true);
+    expect(failures).toBeGreaterThan(1);
     stand.finish();
     expect(promptRunEndOf(await t.ended(1))).toEqual({ run: 'r1', counted: true, reason: null });
   });
 
   it('does not let the host’s own follow-up to a failed reset start on what an earlier run left', async () => {
     const t = await setup();
-    // Git fails in words the runner takes for a crash, so it retries and feeds the error back.
-    git(t.checkout, 'config', 'remote.origin.uploadpack', "printf '%s\\n' '0023ERR fatal error in commit_refs' #");
+    // Every time: it retries and feeds the error back.
+    t.agents.reset.fail = () => true;
     await t.fire();
     expect(promptRunEndOf(await t.ended(1))).toMatchObject({ run: 'r1', counted: false });
     await until(() => t.events().length === 2, 30_000, 'the follow-up ends');

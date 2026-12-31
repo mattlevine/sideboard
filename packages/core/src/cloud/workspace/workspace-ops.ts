@@ -36,6 +36,8 @@ export type OpContext = {
   sendAndStart(chatId: string, title: string, text: string, extras?: SendExtras): Promise<void>;
   /** C5: the person's Run setup again. */
   runSetupAgain(): void;
+  /** Whether the files a `prompt-run` names are here (run-folder.ts). */
+  runFiles?(run: string, digest: string): boolean;
 };
 
 export async function applyOp(ctx: OpContext, op: Record<string, unknown>): Promise<void> {

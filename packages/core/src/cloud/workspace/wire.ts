@@ -352,3 +352,5 @@ export const AGENT_NODE = '/usr/local/bin/node';
 export const AGENT_EXEC = '/app/dist/agent-exec.js';
 /** The one command the workspace host may run as `agent`: the sudoers rule, in the image and in the Sprite template. */
 export const AGENT_COMMAND = ['/usr/bin/setpriv', '--no-new-privs', '--', AGENT_NODE, AGENT_EXEC] as const;
+/** Root's work on a prompt run's files, the one command the host may run as `root` (run-folder-job.ts). */
+export const RUN_FOLDER_COMMAND = [AGENT_NODE, '/app/dist/run-folder.js'] as const;

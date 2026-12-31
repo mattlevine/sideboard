@@ -21,6 +21,8 @@ export function claudeCliArgs(o: {
   allowedTools: string[];
   /** Claude's own tools this turn has; unset, all of them. */
   tools?: string | undefined;
+  /** Tools taken away whatever else allows them. */
+  disallowedTools?: string[] | undefined;
   /** The repository's permission rules (repo-permission-rules.ts). */
   settings?: string | undefined;
   model: string | null | undefined;
@@ -46,6 +48,7 @@ export function claudeCliArgs(o: {
   else if (o.useStdin) args.push('--input-format', 'text');
   if (o.tools !== undefined) args.push('--tools', o.tools);
   for (const tool of o.allowedTools) args.push('--allowedTools', tool);
+  for (const tool of o.disallowedTools ?? []) args.push('--disallowedTools', tool);
   if (o.model) args.push('--model', o.model);
   args.push('--effort', o.effort);
   if (o.sessionId) args.push('--resume', o.sessionId);

@@ -64,7 +64,7 @@ function commandEnv(grant: AutomationGrant, env: Record<string, string>, machine
 }
 
 /** Every attempt with what it printed; a note about a silent failure goes on the last. */
-function attemptsOf(id: string, outcome: CommandRunOutcome): { attempts: AutomationAttempt[]; loud: boolean } {
+export function attemptsOf(id: string, outcome: CommandRunOutcome): { attempts: AutomationAttempt[]; loud: boolean } {
   const outbox = readOutbox(id);
   const note = outbox.find((e) => e.attempt === 0)?.output;
   const attempts = outcome.attempts.map((a, i): AutomationAttempt => {

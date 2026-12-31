@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { HARNESS_INSTALL_STEP } from '../harness-pins.js';
-import { AGENT_COMMAND } from '../workspace/wire.js';
+import { AGENT_COMMAND, RUN_FOLDER_COMMAND } from '../workspace/wire.js';
 import { SPRITE_BOOT_DIR } from './boot-key.js';
 import type { SpritesApi } from './sprites-api.js';
 
@@ -10,12 +10,14 @@ import type { SpritesApi } from './sprites-api.js';
  * workspace forks that checkpoint, so this is the Sprites counterpart of the
  * workspace image's Dockerfile:
  *
- * - nftables and the uids: `sideboard` 10001, `agent` 10002, `egress` 10003,
- *   `sbgw` 10004 (the gateway route), group `sbsvc` (sideboard and egress);
+ * - nftables, strace and the uids: `sideboard` 10001, `agent` 10002, `egress`
+ *   10003, `sbgw` 10004 (the gateway route), `sideboard-run` 10020 (a prompt
+ *   run's approved command), group `sbsvc` (sideboard and egress);
  * - the pinned `claude` and `codex` (harness-pins.ts), over the default image's;
  * - the workspace bundle at `/app`, from an archive whose SHA-256 the release
  *   pins (T10); a mismatch stops the setup;
- * - the one sudo rule the workspace host needs (the agent helper as `agent`).
+ * - the two sudo rules the workspace host needs (the agent helper as `agent`,
+ *   and root's fixed helper for a prompt run's files).
  *   Sprites run Ubuntu 26.04, whose sudo is sudo-rs: it refuses the `syslog`
  *   setting the Machines image's sudoers uses (measured in phase 3), so it is left out;
  * - `sideboard-rekey` and the supervisor as root-owned wrappers. The service's
@@ -38,7 +40,7 @@ export type TemplateBundle = { path: string; sha256: string };
  * tools the supervisor runs exist afterwards.
  */
 export const TEMPLATE_INSTALL_STEP = `for i in 1 2 3; do apt-get update -q >/tmp/apt-update.log 2>&1 && break; [ "$i" = 3 ] && { tail -5 /tmp/apt-update.log >&2; echo "apt-get update failed" >&2; exit 1; }; sleep 5; done
-apt-get install -y -q --no-install-recommends nftables util-linux sudo >/tmp/apt-install.log 2>&1 || { tail -5 /tmp/apt-install.log >&2; echo "apt-get install failed" >&2; exit 1; }
+apt-get install -y -q --no-install-recommends nftables util-linux sudo strace >/tmp/apt-install.log 2>&1 || { tail -5 /tmp/apt-install.log >&2; echo "apt-get install failed" >&2; exit 1; }
 for tool in nft setpriv visudo sudo; do command -v "$tool" >/dev/null || { echo "$tool is missing after the install" >&2; exit 1; }; done
 `;
 
@@ -52,8 +54,9 @@ export function templateSetupScript(bundle: TemplateBundle): string {
   return `set -eu
 export DEBIAN_FRONTEND=noninteractive
 echo "${bundle.sha256}  ${bundle.path}" | sha256sum -c - >/dev/null
-${TEMPLATE_INSTALL_STEP}getent group sbsvc >/dev/null || groupadd --system --gid 10010 sbsvc
-for spec in sideboard:10001:/nonexistent:/usr/sbin/nologin agent:10002:/work/home:/bin/bash egress:10003:/nonexistent:/usr/sbin/nologin sbgw:10004:/nonexistent:/usr/sbin/nologin; do
+${TEMPLATE_INSTALL_STEP}command -v strace >/dev/null || { echo "strace is missing after the install" >&2; exit 1; }
+getent group sbsvc >/dev/null || groupadd --system --gid 10010 sbsvc
+for spec in sideboard:10001:/nonexistent:/usr/sbin/nologin agent:10002:/work/home:/bin/bash egress:10003:/nonexistent:/usr/sbin/nologin sbgw:10004:/nonexistent:/usr/sbin/nologin sideboard-run:10020:/nonexistent:/usr/sbin/nologin; do
   IFS=: read -r name uid home shell <<EOF_SPEC
 $spec
 EOF_SPEC
@@ -65,9 +68,9 @@ usermod -aG sbsvc sideboard && usermod -aG sbsvc egress
 NODE="$(ls -d /usr/local/share/mise/installs/node/*/bin/node 2>/dev/null | sort -V | tail -1)"; [ -n "$NODE" ] || NODE="$(command -v node)"
 [ "$NODE" = /usr/local/bin/node ] || ln -sf "$(readlink -f "$NODE")" /usr/local/bin/node
 ${HARNESS_INSTALL_STEP}rm -rf /app && mkdir -p /app && tar -xzf "${bundle.path}" -C /app && chown -R root:root /app && chmod -R go-w /app
-test -f /app/dist/service.js && test -f /app/dist/sprites-supervisor.js && test -f /app/dist/rekey.js
+test -f /app/dist/service.js && test -f /app/dist/sprites-supervisor.js && test -f /app/dist/rekey.js && test -f /app/dist/run-folder.js
 mkdir -p /work "${SPRITE_BOOT_DIR}" && chmod 0755 /work "${SPRITE_BOOT_DIR}"
-printf '%s\\n' 'Defaults:sideboard !use_pty, !lecture, env_reset' 'sideboard ALL=(agent) NOPASSWD: ${AGENT_COMMAND.join(' ')}' > /etc/sudoers.d/sideboard
+printf '%s\\n' 'Defaults:sideboard !use_pty, !lecture, env_reset' 'sideboard ALL=(agent) NOPASSWD: ${AGENT_COMMAND.join(' ')}' 'sideboard ALL=(root) NOPASSWD: ${RUN_FOLDER_COMMAND.join(' ')}' > /etc/sudoers.d/sideboard
 chmod 0440 /etc/sudoers.d/sideboard && visudo -cf /etc/sudoers.d/sideboard >/dev/null
 (PATH=/usr/local/bin:/usr/bin:/bin; command -v git >/dev/null) || { echo "git not found" >&2; exit 1; }
 # The rule is used here once, as the workspace host uses it: a template whose agents cannot start fails the deploy, not the first turn.

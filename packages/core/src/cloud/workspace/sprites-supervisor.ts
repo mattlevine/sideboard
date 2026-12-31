@@ -29,7 +29,7 @@ import { LEASE_MS, WORKSPACE_PATHS, type WorkspaceBoot } from './wire.js';
  *    keeps the Sprite awake, which the platform's keep-awake expiry does not.
  */
 
-export const SPRITES_UIDS = { sideboard: 10001, agent: 10002, egress: 10003, sbgw: 10004, sbsvc: 10010 };
+export const SPRITES_UIDS = { sideboard: 10001, agent: 10002, egress: 10003, sbgw: 10004, sbsvc: 10010, runner: 10020 };
 export const CONTROL_SOCKET = '/.sprite/api.sock';
 
 /**
