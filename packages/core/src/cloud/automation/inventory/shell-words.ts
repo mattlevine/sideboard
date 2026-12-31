@@ -18,6 +18,8 @@ export interface ShellRead {
   reads: string[];
   /** Full paths redirected to. */
   writes: string[];
+  /** Variables it reads. */
+  env: string[];
   /** Whether a part could not be read: a substitution, a here-document or a variable. */
   partial: boolean;
 }
@@ -29,9 +31,9 @@ interface Word {
   unknown: boolean;
 }
 
-const OPERATORS = ['&&', '||', ';;', '>>', '<<', '2>&1', '&>', '>&', ';', '|', '&', '>', '<', '(', ')', '\n'];
+const OPERATORS = ['&&', '||', ';;', '>>', '<<<', '<<-', '<<', '2>&1', '&>', '>&', ';', '|', '&', '>', '<', '(', ')', '\n'];
 
-function words(line: string, home: string): Word[] {
+function words(line: string, home: string, env: Set<string>): Word[] {
   const out: Word[] = [];
   let text = '';
   let has = false;
@@ -50,7 +52,24 @@ function words(line: string, home: string): Word[] {
     }
     unknown = true;
     text += '$';
+    const name = /^\$\{?([A-Za-z_]\w*)/.exec(line.slice(at, at + 130))?.[1];
+    if (name) env.add(name);
     return at + 1;
+  };
+  /** Here-documents opened on this line: their text is skipped, not read as commands. */
+  const ends: string[] = [];
+  const skipBodies = (from: number): number => {
+    let at = from;
+    for (const end of ends.splice(0)) {
+      while (at < line.length) {
+        const stop = line.indexOf('\n', at);
+        const next = stop < 0 ? line.length : stop + 1;
+        const found = line.slice(at, stop < 0 ? line.length : stop).trim() === end;
+        at = next;
+        if (found) break;
+      }
+    }
+    return at;
   };
   for (let i = 0; i < line.length; ) {
     const c = line[i]!;
@@ -92,6 +111,13 @@ function words(line: string, home: string): Word[] {
       end();
       out.push({ text: op, op: true, unknown: false });
       i += op.length;
+      if (op === '<<' || op === '<<-') {
+        const word = /^[ \t]*\\?(["']?)([\w.-]+)\1/.exec(line.slice(i, i + 200));
+        if (word) {
+          ends.push(word[2]!);
+          i += word[0].length;
+        }
+      } else if (op === '\n' && ends.length) i = skipBodies(i);
     } else {
       if (c === '`') unknown = true;
       text += c;
@@ -111,11 +137,14 @@ const NAMES_ONLY = new Set('ls rm rmdir mkdir touch chmod chown stat test [ [[ e
 const COPIES = new Set(['cp', 'mv', 'ln', 'rsync']);
 
 /** Words that start a line without being the program. */
-const PREFIXES = new Set(['env', 'exec', 'nohup', 'time', 'timeout', 'command', 'nice']);
+const PREFIXES = new Set(['env', 'exec', 'nohup', 'time', 'timeout', 'command', 'nice', 'if', 'then', 'else', 'elif', 'while', 'until', 'do', '!', '{']);
+const SHELLS = /^(ba|z|da)?sh$/;
 
-export function shellCommands(line: string, where: Where): ShellRead {
-  const read: ShellRead = { commands: [], reads: [], writes: [], partial: false };
+export function shellCommands(line: string, where: Where, depth = 0): ShellRead {
+  const read: ShellRead = { commands: [], reads: [], writes: [], env: [], partial: false };
+  const env = new Set<string>();
   let cwd = where.cwd;
+  const outer: string[] = [];
   const full = (word: string) => posix.resolve(cwd, word === '~' || word.startsWith('~/') ? posix.join(where.home, word.slice(1)) : word);
   let argv: Word[] = [];
   let redirect: string | null = null;
@@ -128,40 +157,54 @@ export function shellCommands(line: string, where: Where): ShellRead {
     if (!program) return;
     if (program.text === 'cd') {
       if (rest[1] && !rest[1].unknown) cwd = full(rest[1].text);
+      else read.partial = true;
       return;
     }
     if (program.unknown) return;
-    read.commands.push({ argv: rest.map((w) => w.text), cwd });
     const name = posix.basename(program.text);
+    // `bash -c '…'` is the commands inside it.
+    const flag = SHELLS.test(name) ? rest.findIndex((w) => /^-[a-z]*c$/.test(w.text)) : -1;
+    if (flag > 0 && rest[flag + 1] && depth < 3) {
+      const inner = shellCommands(rest[flag + 1]!.text, { home: where.home, cwd }, depth + 1);
+      read.commands.push(...inner.commands);
+      read.reads.push(...inner.reads);
+      read.writes.push(...inner.writes);
+      for (const v of inner.env) env.add(v);
+      read.partial ||= inner.partial;
+      return;
+    }
+    read.commands.push({ argv: rest.map((w) => w.text), cwd });
     if (program.text.includes('/')) read.reads.push(full(program.text));
     if (NAMES_ONLY.has(name)) return;
     const files = rest.slice(1).filter((w) => !w.unknown && looksLikeFile(w.text));
     const target = COPIES.has(name) && files.length > 1 ? files.pop() : null;
     if (target) read.writes.push(full(target.text));
-    for (const word of name === 'tee' ? [] : files) read.reads.push(full(word.text));
-    if (name === 'tee') read.writes.push(...files.map((w) => full(w.text)));
+    for (const word of files) (name === 'tee' ? read.writes : read.reads).push(full(word.text));
   };
-  const all = words(line, where.home);
-  for (const word of all) {
+  for (const word of words(line, where.home, env)) {
     if (word.unknown) read.partial = true;
     if (word.op) {
-      if (word.text === '<<') read.partial = true;
+      if (word.text === '<<' || word.text === '<<-') read.partial = true;
       if (word.text === '>' || word.text === '>>' || word.text === '&>') redirect = 'write';
       else if (word.text === '<') redirect = 'read';
-      else if (word.text === '<<') {
-        // What follows is the text fed in, not commands.
+      else if (word.text === '<<<') redirect = 'text';
+      else if (word.text === '(') {
         close();
-        break;
-      } else if (word.text !== '2>&1' && word.text !== '>&') close();
+        outer.push(cwd);
+      } else if (word.text === ')') {
+        close();
+        cwd = outer.pop() ?? cwd;
+      } else if (!['<<', '<<-', '2>&1', '>&'].includes(word.text)) close();
       continue;
     }
     if (redirect) {
-      if (!word.unknown && !/^\/dev\//.test(word.text) && !/^\d+$/.test(word.text)) (redirect === 'write' ? read.writes : read.reads).push(full(word.text));
+      if (redirect !== 'text' && !word.unknown && !/^\/dev\//.test(word.text) && !/^\d+$/.test(word.text)) (redirect === 'write' ? read.writes : read.reads).push(full(word.text));
       redirect = null;
       continue;
     }
     argv.push(word);
   }
   close();
+  read.env = [...env];
   return read;
 }

@@ -4,32 +4,10 @@
  * Whatever cannot be told is null, so the caller says so instead of guessing.
  */
 import { posix } from 'node:path';
-import { tokenize, type SourceLanguage, type Token } from './source-lex.js';
+import type { SourceLanguage } from './source-lex.js';
+import { isName, OPEN, punct, SourceShape, type Call, type SourceFunction, type Span } from './source-shape.js';
 
-export interface Span {
-  from: number;
-  to: number;
-}
-
-export interface SourceFunction extends Span {
-  name: string;
-  params: string[];
-}
-
-export interface Argument extends Span {
-  /** Python `name=value`; null when passed by place. */
-  keyword: string | null;
-}
-
-export interface Call {
-  /** `os.path.join`; a method of an expression is `.write_text`. */
-  callee: string;
-  /** What the method is called on, when the callee starts with a dot or a name. */
-  receiver: Span | null;
-  args: Argument[];
-  at: number;
-  line: number;
-}
+export type { Argument, Call, SourceFunction, Span } from './source-shape.js';
 
 export interface Where {
   /** The Mac home folder. */
@@ -38,213 +16,64 @@ export interface Where {
   cwd: string;
 }
 
-const OPEN = new Set(['(', '[', '{']);
-const CLOSE = new Set([')', ']', '}']);
 const DECLARE = new Set(['const', 'let', 'var', 'export']);
-const NOT_A_CALL = new Set(['if', 'for', 'while', 'switch', 'return', 'and', 'or', 'not', 'in', 'def', 'class', 'function', 'catch', 'elif', 'with', 'assert', 'await']);
+/** How far one value is followed into others, and how long it may grow. */
+const DEPTH_MAX = 60;
+const TEXT_MAX = 100_000;
 
-const punct = (t: Token | undefined, text: string) => t?.kind === 'punct' && t.text === text;
-const isName = (t: Token | undefined, text?: string) => t?.kind === 'name' && (text === undefined || t.text === text);
-
-export class SourceFile {
-  readonly tokens: Token[];
+export class SourceFile extends SourceShape {
   readonly functions: SourceFunction[];
   readonly calls: Call[];
-  /** Bracket at index → the index it pairs with. */
-  private readonly pairs = new Map<number, number>();
   /** `scope:name` → where each value given to it is written; null when one is not a plain assignment. */
   private readonly values = new Map<string, Span[] | null>();
   private readonly resolving = new Set<string>();
+  private readonly resolved = new Map<string, string | null>();
+  private depth = 0;
 
   constructor(
     readonly path: string,
     text: string,
-    readonly lang: SourceLanguage,
+    lang: SourceLanguage,
     readonly where: Where,
   ) {
-    this.tokens = tokenize(text, lang);
-    this.pairBrackets();
+    super(text, lang);
     this.functions = this.findFunctions();
+    this.scopes = new Int32Array(this.tokens.length).fill(-1);
+    // Outer ones first, so the innermost is written last.
+    for (const [n, fn] of [...this.functions.entries()].sort((a, b) => a[1].from - b[1].from)) this.scopes.fill(n, fn.from, fn.to);
     this.findValues();
     this.calls = this.findCalls();
   }
 
-  private pairBrackets(): void {
-    const open: number[] = [];
-    this.tokens.forEach((t, i) => {
-      if (t.kind !== 'punct') return;
-      if (OPEN.has(t.text)) open.push(i);
-      else if (CLOSE.has(t.text)) {
-        const from = open.pop();
-        if (from === undefined) return;
-        this.pairs.set(from, i);
-        this.pairs.set(i, from);
-      }
-    });
-  }
-
-  pairOf(i: number): number {
-    return this.pairs.get(i) ?? this.tokens.length - 1;
-  }
-
-  /** The end of the statement or item that starts at `from`: a line end, `;` or `,` outside brackets. */
-  endOf(from: number, stops: readonly string[] = [';', ',']): number {
-    let i = from;
-    for (; i < this.tokens.length; i += 1) {
-      const t = this.tokens[i]!;
-      if (t.kind === 'nl') break;
-      if (t.kind !== 'punct') continue;
-      if (OPEN.has(t.text)) i = this.pairOf(i);
-      else if (CLOSE.has(t.text) || stops.includes(t.text)) break;
-    }
-    return i;
-  }
-
-  /** The parts of a bracket, split at its commas. */
-  items(open: number): Span[] {
-    const close = this.pairOf(open);
-    const out: Span[] = [];
-    let from = open + 1;
-    for (let i = open + 1; i <= close; i += 1) {
-      const t = this.tokens[i];
-      if (i < close && t?.kind === 'punct' && OPEN.has(t.text)) i = this.pairOf(i);
-      else if (i === close || punct(t, ',')) {
-        const span = this.trim({ from, to: i });
-        if (span.to > span.from) out.push(span);
-        from = i + 1;
-      }
-    }
-    return out;
-  }
-
-  private trim(span: Span): Span {
-    let { from, to } = span;
-    while (from < to && this.tokens[from]!.kind === 'nl') from += 1;
-    while (to > from && this.tokens[to - 1]!.kind === 'nl') to -= 1;
-    return { from, to };
-  }
-
-  private argument(span: Span): Argument {
-    const named = this.lang === 'py' && isName(this.tokens[span.from]) && punct(this.tokens[span.from + 1], '=');
-    return named ? { keyword: this.tokens[span.from]!.text, from: span.from + 2, to: span.to } : { keyword: null, ...span };
-  }
-
-  private findFunctions(): SourceFunction[] {
-    const t = this.tokens;
-    const out: SourceFunction[] = [];
-    const params = (open: number) =>
-      this.items(open).flatMap((item) => {
-        const first = t.slice(item.from, item.to).find((token) => token.kind === 'name');
-        return first && first.text !== 'self' ? [first.text] : [];
-      });
-    for (let i = 0; i < t.length; i += 1) {
-      if (this.lang === 'py') {
-        if (!isName(t[i], 'def') || !isName(t[i + 1]) || !punct(t[i + 2], '(')) continue;
-        const from = this.pairOf(i + 2) + 1;
-        // The body is the rest of that line and whatever is indented under it.
-        let to = this.endOf(from, []) + 1;
-        while (to < t.length && (t[to]!.kind === 'nl' || t[to]!.indent > t[i]!.indent)) to += 1;
-        out.push({ name: t[i + 1]!.text, params: params(i + 2), from, to });
-        continue;
-      }
-      // `function name(a) {…}`, `const name = (a) => …`, `name = async function (a) {…}`.
-      let name: string | null = null;
-      let open = -1;
-      if (isName(t[i], 'function') && isName(t[i + 1]) && punct(t[i + 2], '(')) {
-        name = t[i + 1]!.text;
-        open = i + 2;
-      } else if (isName(t[i]) && punct(t[i + 1], '=')) {
-        let j = i + 2;
-        while (isName(t[j], 'async') || isName(t[j], 'function')) j += 1;
-        if (punct(t[j], '(') && (isName(t[j - 1], 'function') || punct(t[this.pairOf(j) + 1], '=>'))) {
-          name = t[i]!.text;
-          open = j;
-        }
-      }
-      if (!name || open < 0) continue;
-      let body = this.pairOf(open) + 1;
-      if (punct(t[body], '=>')) body += 1;
-      const to = punct(t[body], '{') ? this.pairOf(body) : this.endOf(body);
-      out.push({ name, params: params(open), from: body, to });
-    }
-    return out;
-  }
-
-  /** The innermost function holding token `i`; null at the top of the file. */
-  functionAt(i: number): SourceFunction | null {
-    let best: SourceFunction | null = null;
-    for (const fn of this.functions) if (i >= fn.from && i < fn.to && (!best || fn.from > best.from)) best = fn;
-    return best;
-  }
-
-  private scopeOf(i: number): number {
-    const fn = this.functionAt(i);
-    return fn ? this.functions.indexOf(fn) : -1;
-  }
-
   private findValues(): void {
     const t = this.tokens;
-    const note = (i: number, span: Span | null) => {
-      const key = `${this.scopeOf(i)}:${t[i]!.text}`;
+    const note = (scope: number, name: string, span: Span | null) => {
+      const key = `${scope}:${name}`;
       const seen = this.values.get(key);
       if (seen === null) return;
-      if (!span) this.values.set(key, null);
-      else this.values.set(key, [...(seen ?? []), span]);
+      this.values.set(key, span ? [...(seen ?? []), span] : null);
     };
+    /** Changed from inside a function: the value at the top of the file no longer holds. */
+    const spoil: string[] = [];
     for (let i = 0; i < t.length; i += 1) {
       if (!isName(t[i])) continue;
-      const prev = t[i - 1];
-      const starts = !prev || prev.kind === 'nl' || punct(prev, ';') || punct(prev, '{') || (prev.kind === 'name' && DECLARE.has(prev.text));
-      const next = t[i + 1];
-      if (isName(prev, 'for') || isName(prev, 'as') || (isName(prev) && isName(next, 'of'))) note(i, null);
-      else if (starts && punct(next, '=') && t[i]!.depth === 0) note(i, { from: i + 2, to: this.endOf(i + 2) });
-      else if (starts && next?.kind === 'punct' && ['+=', '-=', '*=', '/='].includes(next.text)) note(i, null);
-      else if (starts && punct(next, ',') && this.lang === 'py') note(i, null);
+      const name = t[i]!.text;
+      const [prev, next] = [t[i - 1], t[i + 1]];
+      const scope = this.scopeOf(i);
+      const declared = prev?.kind === 'name' && DECLARE.has(prev.text);
+      const starts = !prev || prev.kind === 'nl' || punct(prev, ';') || punct(prev, '{') || declared;
+      if (isName(prev, 'global') || isName(prev, 'nonlocal')) spoil.push(name);
+      else if (isName(prev, 'for') || isName(prev, 'as') || (isName(prev) && isName(next, 'of'))) note(scope, name, null);
+      else if (next?.kind === 'punct' && ['+=', '-=', '*=', '/=', '||', '??'].includes(next.text) && (next.text.endsWith('=') || punct(t[i + 2], '='))) {
+        note(scope, name, null);
+        spoil.push(name);
+      } else if (punct(next, '=') && t[i]!.depth === 0 && !punct(prev, '.')) {
+        // After anything else (`if x: name = …`, `a, name = …`) it may or may not be given.
+        note(scope, name, starts ? { from: i + 2, to: this.endOf(i + 2) } : null);
+        if (this.lang === 'js' && !declared && scope >= 0) spoil.push(name);
+      } else if (starts && punct(next, ',') && this.lang === 'py') note(scope, name, null);
     }
-  }
-
-  private findCalls(): Call[] {
-    const t = this.tokens;
-    const calls: Call[] = [];
-    for (let i = 0; i < t.length; i += 1) {
-      if (!isName(t[i]) || !punct(t[i + 1], '(') || NOT_A_CALL.has(t[i]!.text)) continue;
-      if (isName(t[i - 1], 'def') || isName(t[i - 1], 'function')) continue;
-      let from = i;
-      let callee = t[i]!.text;
-      let receiver: Span | null = null;
-      while (punct(t[from - 1], '.') || punct(t[from - 1], '?.')) {
-        const dot = from - 1;
-        if (isName(t[dot - 1])) {
-          from = dot - 1;
-          callee = `${t[from]!.text}.${callee}`;
-          receiver ??= { from, to: dot };
-          if (receiver.from > from) receiver = { from, to: receiver.to };
-          continue;
-        }
-        const start = this.primaryStart(dot - 1);
-        receiver = { from: start, to: receiver ? receiver.to : dot };
-        callee = `.${callee}`;
-        break;
-      }
-      calls.push({ callee, receiver, args: this.items(i + 1).map((s) => this.argument(s)), at: i, line: t[i]!.line });
-    }
-    return calls;
-  }
-
-  /** Where the value ending at token `i` starts: a bracketed one, with whatever names lead to it. */
-  private primaryStart(i: number): number {
-    const t = this.tokens;
-    let at = i;
-    while (at > 0) {
-      if (t[at]!.kind === 'punct' && CLOSE.has(t[at]!.text)) {
-        at = this.pairOf(at);
-        if (isName(t[at - 1])) at -= 1;
-        else if (t[at - 1]?.kind === 'punct' && CLOSE.has(t[at - 1]!.text)) at -= 1;
-        else return at;
-      } else if (punct(t[at - 1], '.')) at -= 2;
-      else return at;
-    }
-    return at;
+    for (const name of spoil) if (this.values.has(`-1:${name}`)) this.values.set(`-1:${name}`, null);
   }
 
   /** The written values of `name` seen from token `at`, or `'param'`, or null when it cannot be told. */
@@ -277,11 +106,15 @@ export class SourceFile {
     const spans = this.valuesOf(name, at);
     if (!Array.isArray(spans)) return null;
     const key = `${this.scopeOf(at)}:${name}`;
+    const had = this.resolved.get(key);
+    if (had !== undefined) return had;
     if (this.resolving.has(key)) return null;
     this.resolving.add(key);
     const found = new Set(spans.map((s) => this.text(s)));
     this.resolving.delete(key);
-    return found.size === 1 ? ([...found][0] ?? null) : null;
+    const value = found.size === 1 ? ([...found][0] ?? null) : null;
+    this.resolved.set(key, value);
+    return value;
   }
 
   /** The text a span stands for, or null. */
@@ -292,8 +125,19 @@ export class SourceFile {
 
   /** The expression starting at `from`: its text and where it ends. Null when it is not one that can be told. */
   expression(from: number, limit: number = this.tokens.length): { value: string; next: number } | null {
+    if (this.depth >= DEPTH_MAX) return null;
+    this.depth += 1;
+    try {
+      const read = this.joined(from, limit);
+      return read && read.value.length <= TEXT_MAX ? read : null;
+    } finally {
+      this.depth -= 1;
+    }
+  }
+
+  private joined(from: number, limit: number): { value: string; next: number } | null {
     let left = this.operand(from, limit);
-    while (left && left.next < limit) {
+    while (left && left.next < limit && left.value.length <= TEXT_MAX) {
       const op = this.tokens[left.next]!;
       const path = this.lang === 'py' && punct(op, '/');
       if (!punct(op, '+') && !path) break;

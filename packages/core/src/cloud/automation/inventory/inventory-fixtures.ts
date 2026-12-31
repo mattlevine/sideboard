@@ -93,7 +93,7 @@ export interface Fixture {
 let part = 0;
 export const tool = (name: string, input: Record<string, unknown>): MessagePart => ({ type: 'tool', id: `t${(part += 1)}`, name, input, status: 'done' });
 
-const said = (role: ThreadMessage['role'], text: string, parts?: MessagePart[]): ThreadMessage => ({ role, text, ...(parts ? { parts } : {}), ts: new Date().toISOString() });
+export const said = (role: ThreadMessage['role'], text: string, parts?: MessagePart[]): ThreadMessage => ({ role, text, ...(parts ? { parts } : {}), ts: new Date().toISOString() });
 
 export function chat(title: string, cwd: string, messages: ThreadMessage[]): string {
   const thread = createEmptyThread({

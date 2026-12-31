@@ -50,6 +50,9 @@ export interface Gated {
   blockers: string[];
 }
 
+/** Sign-in files the shared rule does not name. */
+const SIGN_INS = /^(\.my\.cnf|\.s3cfg|\.boto|\.htpasswd|\.vault-token)$/i;
+
 const statOf = (path: string): Stats | null => {
   try {
     return lstatSync(path);
@@ -86,7 +89,7 @@ export function gateFiles(candidates: readonly Candidate[], rules: GateRules): G
       else out.left.push(why);
     };
     // Judged by the path first: a file of keys is never opened.
-    const byPath = namedPathProblem(path, rules.home) ?? secretPathProblem(path, rules.home);
+    const byPath = namedPathProblem(path, rules.home) ?? secretPathProblem(path, rules.home) ?? (SIGN_INS.test(posix.basename(path)) ? `Keys and sign-ins are not sent: ${path}` : null);
     if (byPath) {
       refuse(`${byPath}.`);
       continue;
@@ -99,7 +102,7 @@ export function gateFiles(candidates: readonly Candidate[], rules: GateRules): G
       refuse(`${err instanceof Error ? err.message : String(err)}.`);
       continue;
     }
-    const secret = secretContentProblem(content, rules.known);
+    const secret = secretContentProblem(content, rules.known, path);
     if (secret) {
       refuse(`${path} holds what looks like ${secret}, so it is not sent.`);
       continue;

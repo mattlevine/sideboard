@@ -29,11 +29,13 @@ export interface SourceFacts {
   unread: string[];
 }
 
-const URL_HOST = /https?:\/\/(?:[^/@\s'"`]*@)?([A-Za-z0-9.-]+)/g;
+const URL_HOST = /https?:\/\/(?:[^/@\s'"`]{0,200}@)?([A-Za-z0-9.-]{1,255})/g;
 const EXTENSION = /[\w)\]-]\.[A-Za-z0-9]{1,8}$/;
 const WRITERS = new Set(['writeFileSync', 'writeFile', 'appendFileSync', 'appendFile', 'createWriteStream']);
 const MOVERS = new Set(['os.replace', 'os.rename', 'os.renames', 'shutil.move', 'shutil.copy', 'shutil.copy2', 'shutil.copyfile', 'renameSync', 'rename', 'copyFileSync', 'copyFile']);
 const READERS = new Set(['readFileSync', 'readFile', 'createReadStream', 'existsSync', 'statSync', 'os.path.exists', 'os.path.isfile', 'os.path.getmtime', 'os.path.getsize', 'os.stat']);
+/** Calls that take whatever a folder or pattern holds, which is never listed. */
+const LISTINGS = new Set(['glob', 'rglob', 'iglob', 'iterdir', 'listdir', 'scandir', 'walk', 'readdir', 'readdirSync', 'globSync']);
 const OPEN_MODULES = new Set(['io', 'codecs', 'gzip', 'bz2', 'lzma']);
 const SPAWNS = new Set(['subprocess.run', 'subprocess.Popen', 'subprocess.check_output', 'subprocess.check_call', 'subprocess.call', 'os.system', 'shutil.which', 'execFileSync', 'execFile', 'spawn', 'spawnSync', 'execSync']);
 
@@ -208,7 +210,7 @@ export function readSources(files: readonly SourceFile[]): SourceFacts {
     }
     const value = file.text(span);
     if (value !== null && value) facts.paths.push(ref(file, value, line, { write, opened: true }));
-    else if (write) facts.unread.push(`${where(file, line)} writes a file whose name is worked out while it runs`);
+    else facts.unread.push(`${where(file, line)} ${write ? 'writes' : 'opens'} a file whose name is worked out while it runs`);
   };
 
   for (const file of files) {
@@ -230,6 +232,7 @@ export function readSources(files: readonly SourceFile[]): SourceFacts {
       else if (READERS.has(name)) opened(file, call.args[0], call.line, false);
       else if (name === 'sqlite3.connect') opened(file, call.args[0], call.line, true);
       if (SPAWNS.has(name)) spawned(file, call, facts);
+      if (LISTINGS.has(method)) facts.unread.push(`${where(file, call.line)} reads whatever a folder holds`);
     }
   }
 

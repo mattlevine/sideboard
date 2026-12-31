@@ -65,7 +65,8 @@ async function unchangedInGit(repoPath: string, paths: string[]): Promise<Set<st
     const rel = relative(repoPath, path);
     try {
       await exec('git', ['-C', repoPath, 'ls-files', '--error-unmatch', '--', rel]);
-      await exec('git', ['-C', repoPath, 'diff', '--quiet', 'HEAD', '--', rel]);
+      // Against what the cloud checks out, not what is only committed here.
+      await exec('git', ['-C', repoPath, 'diff', '--quiet', 'origin/HEAD', '--', rel]);
       out.add(path);
     } catch {
       // Not tracked, changed, or no repository: it is carried.

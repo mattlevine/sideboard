@@ -20,6 +20,10 @@ import { SourceFile, type Where } from './source-model.js';
 
 const FOLLOW_MAX = 60;
 const INTERPRETERS = /^(python[\d.]*|node|bash|sh|zsh|tsx|ts-node|deno|bun|ruby|perl)$/;
+/** Programs that start another, named later in the line. */
+const LAUNCHERS = /^(uv|uvx|poetry|pipenv|pdm|rye|npx|pnpm|npm|yarn|bunx|direnv|doppler|op|caffeinate|flock|stdbuf|setsid|xargs)$/;
+/** Larger code is not read: it is not a job's own script. */
+const CODE_BYTES_MAX = 512 * 1024;
 const SHELL = /\.(sh|bash|zsh)$/i;
 const CODE = /\.(py|pyw|[cm]?[jt]sx?|sh|bash|zsh|rb|pl)$/i;
 
@@ -31,6 +35,8 @@ export interface Found extends Candidate {
 export interface Followed {
   /** Where the job runs; null when it could not be told, or is the home folder. */
   folder: string | null;
+  /** The folders of the job's own scripts: what may be named there is its own. */
+  jobDirs: string[];
   cwd: string;
   candidates: Map<string, Found>;
   /** The Python and JavaScript files followed. */
@@ -61,6 +67,10 @@ export function scriptOf(command: Pick<PastCommand, 'argv' | 'cwd'>, home: strin
   const [program, ...args] = command.argv;
   if (!program) return null;
   const full = (w: string) => posix.resolve(command.cwd, w === '~' || w.startsWith('~/') ? posix.join(home, w.slice(1)) : w);
+  if (LAUNCHERS.test(posix.basename(program))) {
+    const script = args.find((a) => !a.startsWith('-') && CODE.test(a));
+    return script ? full(script) : null;
+  }
   if (INTERPRETERS.test(posix.basename(program))) {
     const module = args.indexOf('-m');
     if (module >= 0 && args[module + 1]) return full(`${args[module + 1]!.replace(/\./g, '/')}.py`);
@@ -112,6 +122,8 @@ export function followFiles(input: FollowInput): Followed {
   const candidates = new Map<string, Found>();
   const stamps: Record<string, string | null> = {};
   const notes = new Set<string>();
+  /** Why a named file was not taken; said only when nothing else took it. */
+  const skipped = new Map<string, string>();
   const see = (path: string) => {
     if (under(home, path)) stamps[path] = namedFileStamp(path);
   };
@@ -146,13 +158,13 @@ export function followFiles(input: FollowInput): Followed {
     if (script) started.set(script, (started.get(script) ?? new Set()).add(command.turn));
   }
   for (const [script, turns] of started) {
-    if (!under(home, script)) continue;
+    if (!under(home, script) || !isFileThere(script)) continue;
     const inRuns = [...turns].filter((t) => t < past.runTurns).length;
     const needed = inRuns > 0 && inRuns * 2 >= past.runTurns;
-    if (!isFileThere(script)) continue;
     if (needed) runs.add(script);
     add(script, { read: true, needed }, inRuns ? `Run in ${inRuns} of ${past.runTurns} past runs` : 'Run while answering a past run');
-    follow(script);
+    // What a reply ran is not the job: its contents name nothing for it.
+    if (inRuns) follow(script);
   }
 
   const fromPrompt = (path: string, code: boolean) => {
@@ -188,10 +200,16 @@ export function followFiles(input: FollowInput): Followed {
     add(path, { write: true }, 'Written in a past run');
   }
 
-  const own = (path: string) => (folder !== null && under(folder, path)) || (projectPath !== null && under(projectPath, path));
+  // Where its scripts are, not where it changes to: `cd ~/dev && python3 job/check.py` does not make `~/dev` its own.
+  const jobDirs = [...new Set([...runs].map((script) => posix.dirname(script)).filter(usableFolder))];
+  const own = (path: string) => jobDirs.some((dir) => under(dir, path)) || (projectPath !== null && under(projectPath, path));
   const sources: SourceFile[] = [];
   const shell: Followed['shell'] = { commands: [], reads: [], writes: [], partial: false, env: [] };
-  const shellSources: string[] = [];
+  for (const command of past.commands) {
+    const name = posix.basename(command.argv[0]!);
+    if (command.turn < past.runTurns && LAUNCHERS.test(name) && !scriptOf(command, home)) notes.add(`What ${name} starts could not be followed: what it uses may be missing`);
+  }
+  if (past.partial) notes.add('Part of some past commands could not be read: what they touch may be missing');
   const texts: string[] = [input.prompt];
   const loaded = new Set<string>();
   let facts: SourceFacts = { paths: [], env: [], hosts: [], programs: [], unread: [] };
@@ -213,8 +231,14 @@ export function followFiles(input: FollowInput): Followed {
       if (there && ref.opened) notes.add(`${path} is outside your home folder, so it does not follow`);
       return;
     }
-    if (ref.from !== path && !own(ref.from) && !runs.has(ref.from)) {
-      if (there && !candidates.has(path)) notes.add(`${path} is named by ${names(ref.from)}, which is outside the job folder, so it was not added`);
+    // Outside the job folder, a file is taken only when the job's own code opens it.
+    const mine = own(ref.from) || runs.has(ref.from);
+    if (ref.from !== path && !own(path) && !(mine && ref.opened)) {
+      if (there) skipped.set(path, `${path} is named by ${names(ref.from)}${mine ? ' but not opened there' : ', which is outside the job folder'}, so it was not added`);
+      return;
+    }
+    if (ref.from !== path && !mine) {
+      if (there) skipped.set(path, `${path} is named by ${names(ref.from)}, which is outside the job folder, so it was not added`);
       return;
     }
     add(path, { read: !ref.write, write: ref.write, coded: ref.opened }, `${ref.write ? 'Written' : ref.opened ? 'Opened' : 'Named'} by ${names(ref.from)}`);
@@ -229,35 +253,40 @@ export function followFiles(input: FollowInput): Followed {
       see(path);
       const text = textOf(path);
       if (text === null) continue;
+      if (text.length > CODE_BYTES_MAX) {
+        notes.add(`${path} is too large to read as code, so what it uses may be missing`);
+        continue;
+      }
       texts.push(text);
       const lang = languageOf(path);
+      const isShell = !lang && (SHELL.test(path) || /^#!.*\b(ba|z|da)?sh\b/.test(text));
       if (lang) sources.push(new SourceFile(path, text, lang, where));
-      else if (SHELL.test(path) || /^#!.*\b(ba|z)?sh\b/.test(text)) shellSources.push(path);
-      else if (/^#!.*\bpython/.test(text)) sources.push(new SourceFile(path, text, 'py', where));
-      else notes.add(`${path} is code of a kind that is not read, so what it uses may be missing`);
-      if (!SHELL.test(path)) continue;
-      for (const line of text.replace(/\\\n/g, ' ').split('\n')) {
-        const read = shellCommands(line, where);
-        shell.commands.push(...read.commands);
-        shell.partial ||= read.partial;
-        for (const file of read.reads) collect({ candidates: [file], from: path, line: 0, write: false, import: false, opened: true });
-        for (const file of read.writes) collect({ candidates: [file], from: path, line: 0, write: true, import: false, opened: true });
-        for (const c of read.commands) {
-          const script = scriptOf(c, home);
-          if (script && isFileThere(script) && under(home, script)) {
-            add(script, { read: true, coded: true, needed: true }, `Run by ${names(path)}`);
-            follow(script);
-          }
+      else if (!isShell && /^#!.*\bpython/.test(text)) sources.push(new SourceFile(path, text, 'py', where));
+      else if (!isShell) notes.add(`${path} is code of a kind that is not read, so what it uses may be missing`);
+      if (!isShell) continue;
+      const read = shellCommands(text, where);
+      shell.commands.push(...read.commands);
+      shell.env.push(...read.env);
+      shell.partial ||= read.partial;
+      for (const file of read.reads) collect({ candidates: [file], from: path, line: 0, write: false, import: false, opened: true });
+      for (const file of read.writes) collect({ candidates: [file], from: path, line: 0, write: true, import: false, opened: true });
+      for (const c of read.commands) {
+        const script = scriptOf(c, home);
+        if (script && isFileThere(script) && under(home, script)) {
+          add(script, { read: true, coded: true, needed: true }, `Run by ${names(path)}`);
+          if (runs.has(path)) runs.add(script);
+          follow(script);
         }
       }
-      shell.env.push(...[...text.matchAll(/\$\{?([A-Z][A-Z0-9_]+)/g)].map((m) => m[1]!));
+      if (read.partial) notes.add(`Part of ${names(path)} could not be read: what it touches may be missing`);
     }
     facts = readSources(sources);
     for (const ref of facts.paths) collect(ref);
   }
   if (queue.length > loaded.size) notes.add(`Only the first ${FOLLOW_MAX} files of code were read`);
   for (const unread of facts.unread) notes.add(`${unread}: what it touches may be missing`);
-  if (shellSources.length && shell.partial) notes.add('Part of a shell script could not be read: what it touches may be missing');
 
-  return { folder, cwd, candidates, sources, facts, shell, runs, stamps, notes: [...notes], seenText: texts.join('\n') };
+  for (const [path, note] of skipped) if (!candidates.has(path)) notes.add(note);
+
+  return { folder, jobDirs, cwd, candidates, sources, facts, shell, runs, stamps, notes: [...notes], seenText: texts.join('\n') };
 }

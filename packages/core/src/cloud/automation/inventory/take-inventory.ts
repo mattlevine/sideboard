@@ -20,6 +20,7 @@ import { followFiles, under, type Followed, type Found } from './follow-files.js
 import { agentHome, macInventoryDeps, type InventoryDeps } from './inventory-deps.js';
 import { readPastRuns, type PastRuns } from './past-runs.js';
 import { runParts, VERCEL_IDS, type Parts } from './run-parts.js';
+import { withoutKeys } from './secret-content.js';
 import { readQueries, type QueryRead } from './source-queries.js';
 
 export interface InventorySeen {
@@ -110,7 +111,12 @@ async function collect(scheduleId: string, deps: InventoryDeps): Promise<Collect
 
   const unchanged = new Set<string>();
   if (project?.path) {
-    for (const checkout of new Set([project.path, ...past.cwds])) {
+    // The project's checkout, and the worktrees of it the runs were in: no other repository's files come with it.
+    const worktrees = [task.threadId, task.lastThreadId, ...task.runs.map((r) => r.threadId)].flatMap((id) => {
+      const chat = id ? deps.chat(id) : null;
+      return chat && chat.repoPath === repoPath ? [chat.worktreePath] : [];
+    });
+    for (const checkout of new Set([project.path, ...worktrees])) {
       const inside = [...candidates.keys()].filter((p) => under(checkout, p));
       if (inside.length) for (const path of await deps.unchangedInGit(checkout, inside)) unchanged.add(path);
     }
@@ -150,19 +156,19 @@ async function proposed(c: Collected, gated: Gated, deps: InventoryDeps): Promis
   const left: string[] = [];
   const answer = await deps.agent({
     prompt: c.task.prompt,
-    folder: c.followed.folder,
-    commands: c.past.commands.map((x) => x.argv.join(' ')),
+    folder: c.followed.jobDirs[0] ?? c.followed.folder,
+    commands: c.past.commands.map((x) => withoutKeys(x.argv.join(' '), c.rules.known)),
     files: gated.files.map((f) => ({
       path: f.path,
       why: f.why.join('; '),
       written: f.role === 'state',
       needed: f.needed,
       // Only the code the job runs is shown; the rest is judged by where it came from.
-      ...(f.needed ? { text: f.bytes.toString('utf8') } : {}),
+      ...(f.needed ? { text: withoutKeys(f.bytes.toString('utf8'), c.rules.known) } : {}),
     })),
   });
   const listed = new Set(gated.files.map((f) => f.path));
-  const { folder, seenText } = c.followed;
+  const { jobDirs, seenText } = c.followed;
   for (const item of answer.files) {
     const found = candidates.get(item.path);
     if (found && listed.has(item.path)) {
@@ -172,7 +178,7 @@ async function proposed(c: Collected, gated: Gated, deps: InventoryDeps): Promis
         candidates.delete(item.path);
         left.push(`Left out: ${item.path}${item.why ? ` (${item.why})` : ''}`);
       }
-    } else if (!found && item.keep && folder && posix.normalize(item.path) === item.path && under(folder, item.path) && spells(seenText, posix.basename(item.path))) {
+    } else if (!found && item.keep && posix.normalize(item.path) === item.path && jobDirs.some((dir) => under(dir, item.path)) && spells(seenText, posix.basename(item.path))) {
       candidates.set(item.path, { path: item.path, read: true, write: false, instructions: false, needed: false, coded: false, why: ['Proposed from the job folder'] });
       why.set(item.path, item.why);
     }
@@ -213,6 +219,7 @@ export async function takeInventoryWith(scheduleId: string, deps: InventoryDeps)
   const notCovered = [...queries.notCovered];
   if (ownQueries(c.past)) notCovered.push('Past runs wrote database queries of their own: the cloud refuses any query that is not listed');
   if (/```sql/i.test(c.task.prompt)) notCovered.push('The prompt holds SQL, and only queries in code are listed');
+  if ([...c.followed.shell.commands, ...c.past.commands].some((x) => x.argv.some((w) => w.includes('/database/query')))) notCovered.push('A shell command sends a query itself: only queries in code are listed');
 
   const files = [...byRole(gated.files, 'source'), ...byRole(gated.files, 'instructions'), ...byRole(gated.files, 'state')];
   // A folder that is also a file, or holds none of them, is no folder to start in.

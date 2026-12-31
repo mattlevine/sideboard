@@ -14,7 +14,7 @@ import { scriptOf, type Followed } from './follow-files.js';
 import type { InventoryDeps } from './inventory-deps.js';
 import type { PastRuns } from './past-runs.js';
 import { hostsIn } from './source-facts.js';
-import type { QueryRead } from './source-queries.js';
+import { SUPABASE_REF, type QueryRead } from './source-queries.js';
 import type { SourceFile } from './source-model.js';
 
 export interface PartsInput {
@@ -100,7 +100,7 @@ export async function runParts(input: PartsInput): Promise<Parts> {
   const promptUrls = [...task.prompt.matchAll(/https?:\/\/[^\s'"`<>)\]]+/g)].map((m) => m[0]);
   const named = unique([
     ...sources.flatMap(hostsIn),
-    ...[...promptUrls, ...past.urls, ...followed.shell.commands.flatMap((c) => c.argv), ...past.commands.filter((c) => c.turn < past.runTurns).flatMap((c) => c.argv)].flatMap((text) => {
+    ...[...promptUrls, ...past.runUrls, ...followed.shell.commands.flatMap((c) => c.argv), ...past.commands.filter((c) => c.turn < past.runTurns).flatMap((c) => c.argv)].flatMap((text) => {
       const match = /^https?:\/\/(?:[^/@]*@)?([A-Za-z0-9.-]+)/.exec(text);
       return match ? [match[1]!.toLowerCase()] : [];
     }),
@@ -110,17 +110,22 @@ export async function runParts(input: PartsInput): Promise<Parts> {
   }
 
   // Connections.
-  const env = unique([...followed.facts.env, ...followed.shell.env]);
+  const env = unique([...followed.facts.env, ...followed.shell.env]).filter((name) => /^[A-Z_][A-Za-z0-9_]*$/.test(name));
   const needs = {
     supabase: env.includes(CLOUD_KEY_FOR.supabase) || queries.sends || used.has('supabase') || named.some((h) => h === 'api.supabase.com' || h.endsWith('.supabase.co')),
     vercel: env.includes(CLOUD_KEY_FOR.vercel) || used.has('vercel') || named.includes('api.vercel.com'),
   };
   const connected = deps.connected();
-  const commandText = [...past.commands, ...followed.shell.commands].flatMap((c) => c.argv);
+  const commandText = [...past.commands.filter((c) => c.turn < past.runTurns), ...followed.shell.commands].flatMap((c) => c.argv);
   const interval = task.when.kind === 'weekly' ? 7 * 24 * 60 : 24 * 60;
   const limits: AutomationLimits = { maxRequestsPerRun: 200 };
   if (needs.supabase) {
-    const projects = unique([...queries.projects, ...commandText.filter((w) => /^[a-z]{20}$/.test(w))]).sort();
+    // Only where a word is plainly a project: any 20 letters would not do.
+    const flagged = commandText.flatMap((w, i) => {
+      const value = /^--project-ref=(.+)$/.exec(w)?.[1] ?? (commandText[i - 1] === '--project-ref' ? w : null);
+      return value && SUPABASE_REF.test(value) ? [value] : [];
+    });
+    const projects = unique([...queries.projects, ...flagged]).sort();
     if (!projects.length) blockers.push('It uses Supabase, and no project could be read from its files');
     else if (projects.length > 10) blockers.push('It names more than 10 Supabase projects');
     else limits.supabase = { projects, settingFields: [], maxWindowMinutes: interval };
@@ -168,6 +173,11 @@ export async function runParts(input: PartsInput): Promise<Parts> {
   const plain = (name: string) => name.replace(/[^A-Za-z0-9_-]+/g, '_').toLowerCase();
   let web = false;
   for (const tool of past.tools) {
+    // A reply's own tools are not the job's: they are reported, and not handed to the run.
+    if (!past.runTools.has(tool)) {
+      if (tool.startsWith('mcp__') && !tool.startsWith('mcp__sideboard')) cannot.add(`A reply used ${tool.split('__')[1]}, which the job itself did not: it is not included`);
+      continue;
+    }
     if (/^(WebFetch|WebSearch|web_search|web_fetch)$/i.test(tool)) web = true;
     else if (/computer_use|^computer$/.test(tool)) cannot.add('Cannot follow: computer use');
     else if (tool.startsWith('mcp__')) {

@@ -32,12 +32,37 @@ export interface PastRuns {
   /** Command lines with a part that could not be read. */
   partial: number;
   tools: Set<string>;
+  /** Tools and pages the runs themselves used, not the replies. */
+  runTools: Set<string>;
+  runUrls: string[];
   skills: Set<string>;
-  urls: string[];
-  /** Chat ref → the texts sent to it. */
-  posts: Map<string, string[]>;
+  /** Chat ref → what the runs sent to it, and when. */
+  posts: Map<string, Sent[]>;
   /** Where the runs' chats ran on this Mac. */
   cwds: string[];
+}
+
+export interface Sent {
+  text: string;
+  /** The run chat that sent it. */
+  from: string;
+  /** When its run started and ended, ms. */
+  start: number;
+  end: number;
+}
+
+/** A sent message may wait behind a turn already going. */
+const DELIVERY_MS = 60 * 60_000;
+
+/** Whether `message` is the one a send put there: its very text, or a peer note carrying it, at that time. */
+function delivered(message: ThreadMessage, sent: Sent): boolean {
+  const at = Date.parse(message.ts);
+  if (!(at >= sent.start && at <= sent.end + DELIVERY_MS)) return false;
+  const text = message.text.trim();
+  const body = sent.text.trim();
+  if (text === body) return true;
+  const [first, ...rest] = text.split('\n');
+  return first!.startsWith('Sideboard: peer note from [') && first!.endsWith(`](sideboard://chat/${sent.from}).`) && rest.join('\n').startsWith(body);
 }
 
 const SEND_TOOLS = /(^|__)(send_to_chat|send_to_peer)$/;
@@ -87,8 +112,9 @@ export function readPastRuns(input: PastRunsInput, where: Where): PastRuns {
     writes: new Set(),
     partial: 0,
     tools: new Set(),
+    runTools: new Set(),
+    runUrls: [],
     skills: new Set(),
-    urls: [],
     posts: new Map(),
     cwds: [],
   };
@@ -96,7 +122,7 @@ export function readPastRuns(input: PastRunsInput, where: Where): PastRuns {
   const mark = `[Scheduled: ${task.name}]`;
   const chatIds = [...new Set([task.threadId, task.lastThreadId, ...task.runs.map((r) => r.threadId)].filter((id): id is string => Boolean(id)))];
 
-  const read = (turns: ThreadMessage[][], cwd: string) => {
+  const read = (turns: ThreadMessage[][], cwd: string, from: string | null) => {
     for (const turn of turns) {
       const index = past.runs;
       past.runs += 1;
@@ -105,6 +131,7 @@ export function readPastRuns(input: PastRunsInput, where: Where): PastRuns {
       for (const part of turn.flatMap((m) => m.parts ?? [])) {
         if (part.type !== 'tool') continue;
         past.tools.add(part.name);
+        if (from) past.runTools.add(part.name);
         const full = (path: string) => posix.resolve(cwd, path.startsWith('~/') ? posix.join(where.home, path.slice(2)) : path);
         const line = commandOf(part);
         if (line) {
@@ -123,11 +150,12 @@ export function readPastRuns(input: PastRunsInput, where: Where): PastRuns {
           else named.add(full(file));
         }
         if (part.name === 'Skill' && str(part.input?.skill)) past.skills.add(str(part.input?.skill));
-        if (str(part.input?.url)) past.urls.push(str(part.input?.url));
-        if (SEND_TOOLS.test(part.name) && part.status !== 'error') {
+        if (from && str(part.input?.url)) past.runUrls.push(str(part.input?.url));
+        if (from && SEND_TOOLS.test(part.name) && part.status !== 'error') {
           const to = str(part.input?.ref);
           const text = str(part.input?.message) || str(part.input?.prompt);
-          if (to && text) past.posts.set(to, [...(past.posts.get(to) ?? []), text]);
+          const [start, end] = [Date.parse(turn[0]!.ts), Date.parse(turn[turn.length - 1]!.ts)];
+          if (to && text) past.posts.set(to, [...(past.posts.get(to) ?? []), { text, from, start, end }]);
         }
       }
       for (const path of named) past.reads.set(path, (past.reads.get(path) ?? 0) + 1);
@@ -143,16 +171,22 @@ export function readPastRuns(input: PastRunsInput, where: Where): PastRuns {
     past.cwds.push(cwd);
     // A chat of the run's own may have been named differently then; a shared one must match exactly.
     const own = id !== task.threadId;
-    read(turnsAfter(chat.messages, (m) => (own ? m.text.startsWith('[Scheduled: ') : m.text.startsWith(mark))), cwd);
+    read(turnsAfter(chat.messages, (m) => (own ? m.text.startsWith('[Scheduled: ') : m.text.startsWith(mark))), cwd, chat.id);
   }
 
   past.runTurns = past.runs;
 
-  for (const [to, texts] of [...past.posts]) {
+  for (const [to, sends] of past.posts) {
     const chat = input.chat(to);
     if (!chat || runChats.includes(chat.id)) continue;
-    const answered = turnsAfter(chat.messages, (m) => runChats.some((id) => m.text.includes(`sideboard://chat/${id})`)) || texts.some((t) => m.text.includes(t)));
-    read(answered, chat.worktreePath || where.cwd);
+    // Each send answers for one message, so the same words typed again are not taken for it.
+    const waiting = [...sends];
+    const answered = turnsAfter(chat.messages, (m) => {
+      const n = waiting.findIndex((sent) => delivered(m, sent));
+      if (n >= 0) waiting.splice(n, 1);
+      return n >= 0;
+    });
+    read(answered, chat.worktreePath || where.cwd, null);
   }
   return past;
 }

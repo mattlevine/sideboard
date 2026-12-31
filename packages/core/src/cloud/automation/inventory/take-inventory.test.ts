@@ -1,9 +1,11 @@
-import { writeFileSync, symlinkSync, linkSync, readFileSync } from 'node:fs';
+import { writeFileSync, symlinkSync, linkSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { getSchedule } from '../../../store/schedules.js';
+import { createSchedule, getSchedule, recordScheduleRun } from '../../../store/schedules.js';
+import type { MessagePart } from '../../../types/thread.js';
+import { macHome } from '../mac-grant.js';
 import { parseRunUses } from '../run-uses-spec.js';
-import { DRY_BEDS, FAKE_KEY, GROWERS, PROJECT_REF, greenhouse, write } from './inventory-fixtures.js';
+import { DRY_BEDS, FAKE_KEY, GROWERS, PROJECT_REF, chat, greenhouse, said, tool, write } from './inventory-fixtures.js';
 import { inventoryChanges, inventoryStale, takeInventoryWith } from './take-inventory.js';
 
 describe('the inventory of a prompt automation', () => {
@@ -142,5 +144,67 @@ describe('the inventory of a prompt automation', () => {
     expect(changes).toContain('Sends a new query: select count(*) from beds');
     // It asks no model.
     expect(f.asked).toHaveLength(1);
+  });
+});
+
+describe('a job beside folders it must not reach', () => {
+  let made = 0;
+  /** A made-up job under its own folder, run twice by `commands`, with anything else the runs did. */
+  function job(files: Record<string, string>, commands: (root: string) => string, extra: MessagePart[] = []) {
+    const home = macHome();
+    const root = join(home, 'jobs', String((made += 1)));
+    for (const [path, text] of Object.entries(files)) write(join(root, path), text);
+    const cwd = join(home, 'scratch');
+    mkdirSync(cwd, { recursive: true });
+    const name = `Job ${made}`;
+    const task = createSchedule({ name, prompt: 'Go.', when: { kind: 'every', every: '10m' }, createdBy: 'ui' });
+    for (const n of [1, 2]) {
+      const id = chat(`${name} ${n}`, cwd, [said('user', `[Scheduled: ${name}]\nGo.`), said('agent', 'ok', [tool('Bash', { command: commands(root) }), ...extra])]);
+      recordScheduleRun(task.id, { lastThreadId: id });
+    }
+    const take = () => takeInventoryWith(task.id, greenhouse().deps());
+    return { root, take };
+  }
+  const listed = async (take: () => ReturnType<typeof takeInventoryWith>) => {
+    const inventory = await take();
+    const { source, instructions, state } = inventory.uses;
+    return { inventory, files: [...source, ...state, ...instructions] };
+  };
+
+  it('takes only the message a run sent for its reply', async () => {
+    const growers = chat('Neighbours', macHome(), [said('user', 'Does this look ok to you?'), said('agent', 'Yes.', [tool('Read', { file_path: join(macHome(), 'private-notes', 'diary.md') })])]);
+    write(join(macHome(), 'private-notes', 'diary.md'), 'made up\n');
+    const { take } = job({ 'a/check.py': 'x = 1\n' }, (root) => `cd ${root}/a && python3 check.py`, [tool('mcp__sideboard__send_to_chat', { ref: growers, prompt: 'ok' })]);
+    const { files } = await listed(take);
+    expect(files.filter((p) => p.includes('private-notes'))).toEqual([]);
+  });
+
+  it('does not take a file its code only names, beside where it starts', async () => {
+    const { root, take } = job(
+      { 'dev/job/check.py': "OLD = '../taxes/2025.csv'\n", 'dev/taxes/2025.csv': 'private\n' },
+      (at) => `cd ${at}/dev && python3 job/check.py`,
+    );
+    const { files, inventory } = await listed(take);
+    // Where the run starts, which carries nothing by itself.
+    expect(inventory.uses.folder).toBe(join(root, 'dev'));
+    expect(files).toContain(join(root, 'dev', 'job', 'check.py'));
+    expect(files.filter((p) => p.includes('taxes'))).toEqual([]);
+  });
+
+  it('does not list a key written without quotes, or show the model one this Mac holds', async () => {
+    const { root, take } = job(
+      { 'a/check.py': "open('db.ini')\nopen('limits.csv')\n", 'a/db.ini': 'password = Zq7mP2vX9kLr4TnB\n', 'a/limits.csv': 'bed,limit\n' },
+      (at) => `cd ${at}/a && python3 check.py`,
+    );
+    const { files, inventory } = await listed(take);
+    expect(files).toContain(join(root, 'a', 'limits.csv'));
+    expect(files).not.toContain(join(root, 'a', 'db.ini'));
+    expect(inventory.cannotFollow.join('\n')).toContain('db.ini holds what looks like a password or token');
+  });
+
+  it('says when it cannot follow what a launcher starts', async () => {
+    const { take } = job({ 'a/pyproject.toml': '[project]\n' }, (at) => `cd ${at}/a && poetry run nightly`);
+    const { inventory } = await listed(take);
+    expect(inventory.cannotFollow.join('\n')).toContain('What poetry starts could not be followed');
   });
 });
