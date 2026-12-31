@@ -314,8 +314,7 @@ export async function fireSchedule(
     const gate = gateFor(fresh);
     gated = gate != null;
     if (gate) claim = await claimFromGate(gate, fresh.id, opts.dueAt);
-    // What a cloud run of it saw is written here first (cloud/automation/mac-state-files.ts),
-    // before this run claims it: a claimed one's files are left alone.
+    // What a cloud run of it saw is written here first, before this run claims it: a claimed one's files are left alone.
     const cloudFirst = (!gate || claim) && promptCloudRecord(fresh.id) != null;
     if (cloudFirst) await beforeCloudRun(fresh.id);
     if (gate || cloudFirst) {

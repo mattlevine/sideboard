@@ -19,30 +19,22 @@ import {
   type CloudRunsRecord,
 } from '../../store/schedule-cloud.js';
 import type { CloudClient } from '../client/cloud-client.js';
-import { readMirrorReply, sendInParts } from '../client/mirror-client.js';
+import { sendInParts } from '../client/mirror-client.js';
 import { cloudHostApproved, readMacCloudState } from '../mac-state.js';
 import { MIRROR_PART_CHARS } from '../mirror-wire.js';
 import { grantHash, hashOfFile, signSet, verifyGrant, versionOf } from './grant.js';
 import { asUpload, privateDirs, readGrantFiles } from './mac-grant.js';
 import { rememberPromptRows } from './mac-prompt-source.js';
+import { fetchCloudState } from './mac-state-fetch.js';
 import { MacStateFiles, type MacStateDeps, type StateLink, type StateTurn } from './mac-state-files.js';
 import { namedFileStamp } from './named-files.js';
 import type { HostPromptRow } from './prompt-types.js';
 import { AUTOMATIONS_FEATURE, type AutomationFile, type AutomationGrant } from './types.js';
-import {
-  NEWER_SET,
-  STALE_APPROVAL,
-  UNREADABLE_VERSION,
-  type AutomationCommand,
-  type CloudStateSet,
-  type HostAutomationRow,
-} from './upload-wire.js';
+import { NEWER_SET, STALE_APPROVAL, UNREADABLE_VERSION, type AutomationCommand, type HostAutomationRow } from './upload-wire.js';
 
 export const STILL_MS = 10_000;
 /** How long a run about to start waits for the cloud's state. */
 export const BEFORE_RUN_MS = 30_000;
-/** Far past the largest set, so a host cannot feed parts for ever. */
-const STATE_PARTS_MAX = 100;
 
 export interface MacSyncDeps {
   client: () => CloudClient | null;
@@ -71,18 +63,6 @@ export interface MacSyncDeps {
 
 /** What this Mac saw of one file, and when it saw the content change. */
 type Seen = { sha256: string; changedAt: number };
-/** The cloud's state set of one automation, of either kind. */
-export async function fetchCloudState(client: CloudClient, id: string): Promise<CloudStateSet | null> {
-  let text = '';
-  for (let part = 0; part < STATE_PARTS_MAX; part += 1) {
-    const reply = await readMirrorReply(client, { type: 'automation-state', id, part }, 'automation-state');
-    if (reply.id !== id || reply.part !== part || typeof reply.text !== 'string') throw new Error('an answer to another request');
-    text += reply.text;
-    if (reply.last === true) return JSON.parse(text) as CloudStateSet | null;
-  }
-  throw new Error('your cloud host sent a state that does not end');
-}
-
 type Sources = {
   grant: string;
   stamps: string;

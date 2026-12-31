@@ -28,7 +28,8 @@ import { rememberPromptRows } from './mac-prompt-source.js';
 import { sealedText } from './mac-prompt-spec.js';
 import { readOnlyPaths, readRunFiles, uploadRunFiles } from './mac-run-files.js';
 import { MacStateFiles, type StateGrant, type StateLink, type StateTurn } from './mac-state-files.js';
-import { fetchCloudState, STILL_MS } from './mac-sync.js';
+import { fetchCloudState } from './mac-state-fetch.js';
+import { STILL_MS } from './mac-sync.js';
 import { namedFileStamp } from './named-files.js';
 import { promptSpecHash, promptVersionOf, verifyPromptSpec } from './prompt-spec.js';
 import {
