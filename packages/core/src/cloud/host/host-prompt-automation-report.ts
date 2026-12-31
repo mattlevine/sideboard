@@ -6,17 +6,19 @@
  * run posts to, also where the agent said nothing.
  */
 import { createHash } from 'node:crypto';
+import { promptSpecHash } from '../automation/prompt-spec.js';
 import { cutMiddle, fenced } from '../../orchestrator/command-outbox.js';
 import type { PromptAutomationSpec } from '../automation/prompt-types.js';
 import type { RunCommandRecord, RunReturn } from '../workspace/run-folder-wire.js';
 import type { CloudHost } from './cloud-host.js';
 import { COMMAND_FAILED, sayOfRun } from './host-automation-alerts.js';
 import { takeRunReturn } from './host-prompt-automation-folder.js';
+import { promptStore, type PromptRunNote } from './host-prompt-automation-store.js';
 
 /** What was taken back from a run, or why nothing was. */
-export type RunLeft = { left: RunReturn | null; why: string | null };
+type RunLeft = { left: RunReturn | null; why: string | null };
 
-export async function takeLeft(host: CloudHost, workspaceId: string, spec: PromptAutomationSpec, run: string): Promise<RunLeft> {
+async function takeLeft(host: CloudHost, workspaceId: string, spec: PromptAutomationSpec, run: string): Promise<RunLeft> {
   try {
     return { left: await takeRunReturn(host, workspaceId, { run, uses: spec.uses }), why: null };
   } catch (err) {
@@ -32,7 +34,7 @@ function outputOf(command: RunCommandRecord): string {
   return text.length > OUTPUT_CHARS ? `…${text.slice(-OUTPUT_CHARS)}` : text;
 }
 
-export type RunReport = {
+type RunReport = {
   /** Why a run whose turn counted does not: its command. Null: the command is no reason. */
   failed: string | null;
   /** What to send to the chat the run posts to; null: nothing. */
@@ -40,7 +42,7 @@ export type RunReport = {
 };
 
 /** Raise what the run has to say. Told again for the same run, nothing is pushed twice. */
-export function reportRun(host: CloudHost, spec: PromptAutomationSpec, run: string, { left }: RunLeft): RunReport {
+function reportRun(host: CloudHost, spec: PromptAutomationSpec, run: string, { left }: RunLeft): RunReport {
   const command = left?.command ?? null;
   let failed: string | null = null;
   if (command && !command.counted) failed = COMMAND_FAILED;
@@ -74,4 +76,34 @@ export function reportRun(host: CloudHost, spec: PromptAutomationSpec, run: stri
     'Look into it with what this run was approved to read, and answer in two or three lines. Change nothing: if something should be done, say what and wait for the person.',
   ].join('\n\n');
   return { failed, post };
+}
+
+/**
+ * What the run left: its findings told and, from one that counted, its state
+ * into the host's set. Null: it leaves nothing to ask for.
+ */
+export async function takeBack(
+  host: CloudHost,
+  spec: PromptAutomationSpec,
+  workspaceId: string,
+  note: PromptRunNote | null,
+  counted: boolean,
+  stateNotKept?: (spec: PromptAutomationSpec, reason: string) => void,
+): Promise<RunReport | null> {
+  if (!note || (!note.files && !spec.uses.postsTo)) return null;
+  const taken = await takeLeft(host, workspaceId, spec, note.run);
+  const store = promptStore(host);
+  if (host.locked || !store.holds(spec.id)) return null;
+  const told = reportRun(host, spec, note.run, taken);
+  const same = () => !host.locked && store.spec(spec.id) !== null && promptSpecHash(store.spec(spec.id)!) === note.sentAs;
+  // Only under the approval it was sent under: one replaced since keeps nothing of this run's.
+  if (!counted || !note.files || !spec.uses.state.length || !same()) return told;
+  let why = taken.why;
+  try {
+    if (taken.left) why = store.files.keepState(spec, note.files, taken.left);
+  } catch (err) {
+    why = err instanceof Error ? err.message : 'it could not be taken';
+  }
+  if (why && same()) stateNotKept?.(spec, why);
+  return told;
 }
