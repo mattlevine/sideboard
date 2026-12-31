@@ -5,7 +5,7 @@
  */
 import { posix } from 'node:path';
 import type { ScheduledTask } from '../../../store/schedule-types.js';
-import { CLOUD_KEY_FOR, CLOUD_TIMEOUT_MAX_MINUTES, checkLimits } from '../grant.js';
+import { CLOUD_KEY_FOR, CLOUD_TIMEOUT_MAX_MINUTES, VERCEL_PROJECTS_MAX, checkLimits } from '../grant.js';
 import { runHostProblem } from '../run-uses-spec.js';
 import { RUN_HOSTS_MAX, RUN_MCP_MAX, RUN_PROJECT_KEYS_MAX, RUN_TOOLS_MAX, type RunCommand, type RunPostTarget, type RunUses } from '../run-uses.js';
 import type { AutomationLimits } from '../types.js';
@@ -72,8 +72,6 @@ const SIGNED_IN = new Set(['gh', 'gcloud', 'aws', 'fly', 'flyctl', 'kubectl', 'a
 const PLAIN_ENV = new Set(['HOME', 'PATH', 'USER', 'PWD', 'SHELL', 'TMPDIR', 'LANG', 'TERM', 'CI', 'TZ', 'HOSTNAME', 'LOGNAME']);
 
 const unique = <T>(list: T[]) => [...new Set(list)];
-/** What `checkLimits` takes (grant.ts). */
-const VERCEL_PROJECTS_MAX = 50;
 const interpreter = (program: string) => posix.basename(program).replace(/^python[\d.]*$/, 'python3');
 
 export async function runParts(input: PartsInput): Promise<Parts> {
@@ -132,6 +130,11 @@ export async function runParts(input: PartsInput): Promise<Parts> {
   const commandText = [...past.commands.filter((c) => c.turn < past.runTurns), ...followed.shell.commands].flatMap((c) => c.argv);
   const interval = task.when.kind === 'weekly' ? 7 * 24 * 60 : 24 * 60;
   const limits: AutomationLimits = { maxRequestsPerRun: 200 };
+  /** The first 50, which is all a run takes, saying how many that leaves out. */
+  const taken = (ids: string[]): string[] => {
+    if (ids.length > VERCEL_PROJECTS_MAX) cannot.add(`It has ${ids.length} Vercel projects and a run takes ${VERCEL_PROJECTS_MAX}: the run cannot read the other ${ids.length - VERCEL_PROJECTS_MAX}`);
+    return ids.slice(0, VERCEL_PROJECTS_MAX);
+  };
   let supabase: Parts['supabase'] = null;
   if (needs.supabase) {
     // Only where a word is plainly a project: any 20 letters would not do.
@@ -172,19 +175,19 @@ export async function runParts(input: PartsInput): Promise<Parts> {
       asks.push({
         kind: 'vercel',
         why: confirm
-          ? `It calls Vercel as ${named}${scope.all ? ', all projects' : ''}: confirm it from your connected account`
+          ? `It calls Vercel as ${named}${scope.all ? ', all projects' : ''}: confirm it from your connected account${scope.all ? '. The run reads only the projects you choose' : ''}`
           : 'No team and project id is in its files, commands or a .vercel link: pick them from your connected account',
         // A link's team may not be the one the CLI is told.
         teamId: scope.slug ? (spelledTeam ?? null) : (teamId ?? printed.find((id) => id.startsWith('team_')) ?? null),
-        projects: unique([...projects, ...printed.filter((id) => id.startsWith('prj_'))]).sort().slice(0, VERCEL_PROJECTS_MAX),
+        projects: taken(unique([...projects, ...printed.filter((id) => id.startsWith('prj_'))]).sort()),
         teamSlug: scope.slug,
         allProjects: scope.all,
       });
-    } else if (projects.length > VERCEL_PROJECTS_MAX) {
-      // Cut without a word, a run would read less than the job asks.
-      blockers.push(`It names ${projects.length} Vercel projects, and a run reads at most ${VERCEL_PROJECTS_MAX}: choose which`);
-      asks.push({ kind: 'vercel', why: 'Choose the projects a run may read', teamId, projects: projects.slice(0, VERCEL_PROJECTS_MAX), teamSlug: scope.slug, allProjects: scope.all });
-    } else limits.vercel = { teamId, projects, maxWindowMinutes: interval };
+    } else {
+      limits.vercel = { teamId, projects: taken(projects), maxWindowMinutes: interval };
+      // The host narrows a query over the whole team to these (host-prompt-automation-rules.ts).
+      if (scope.all) cannot.add(`It asks Vercel for all projects: the run reads only the ${limits.vercel.projects.length} chosen`);
+    }
     if (!connected.vercel) blockers.push('Connect Vercel in Settings → Connectors');
     const how = env.includes(CLOUD_KEY_FOR.vercel) ? 'The code reads its token' : 'The job calls Vercel';
     because('vercel', fromLink ? `${how}; ids from ${link.from.join(', ')}` : how);

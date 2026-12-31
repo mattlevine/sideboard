@@ -71,7 +71,7 @@ export function takeoverPullRefusal(body: unknown): string | null {
  * writes that notify people or start workflows.
  */
 export function takeoverGraphqlRefusal(verdict: Extract<GraphqlVerdict, { ok: true }>): string | null {
-  if (!/^\s*mutation\b/.test(verdict.body.query)) return null;
+  if (verdict.operation !== 'mutation') return null;
   const fields = verdict.fields.filter((f) => f !== '__typename');
   return fields.length === 1 && fields[0] === 'createPullRequest' ? null : waits(`the ${fields.join(', ').slice(0, 120)} mutation`);
 }

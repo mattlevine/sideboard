@@ -27,6 +27,8 @@ export type WorkspaceMachineSpec = {
   files: { guestPath: string; rawValue: string }[];
   metadata: Record<string, string>;
   env: Record<string, string>;
+  /** A sealed run's machine: the only names its outer network lets through. Unset: the public web. */
+  egressDomains?: string[];
 };
 
 /** `id` is Fly's event id (a ULID), when Fly gave one. */

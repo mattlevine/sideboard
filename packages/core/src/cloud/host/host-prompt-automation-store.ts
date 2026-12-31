@@ -15,12 +15,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { claimedPrompt, parsePromptCommand, promptSpecHash, verifyPromptSpec } from '../automation/prompt-spec.js';
 import type { HostPromptRecord, HostPromptRow, PromptAutomationCommand, PromptAutomationSpec } from '../automation/prompt-types.js';
-import { connectionsOf, isSealedRun, type RunUses } from '../automation/run-uses.js';
+import { connectionsOf, isSealedRun } from '../automation/run-uses.js';
 import { runKeysProblem } from '../automation/run-uses-spec.js';
 import { CLOUD_KEY_FOR } from '../automation/grant.js';
 import type { ClaimedAutomation } from '../automation/types.js';
 import { STALE_APPROVAL, UNREADABLE_VERSION, type CloudStateSet } from '../automation/upload-wire.js';
-import { cloudHarnessRefusal } from '../harnesses.js';
+import { CLOUD_HARNESSES, cloudHarnessRefusal, SEALABLE_HARNESSES } from '../harnesses.js';
 import { writeAtomic } from './audit-files.js';
 import type { CloudHost } from './cloud-host.js';
 import { AUTOMATIONS_MAX, AutomationRefusal, automationStore } from './host-automation-store.js';
@@ -45,12 +45,15 @@ export type WatchedPrompt = { spec: PromptAutomationSpec; paused: boolean; phone
 export type PromptRunNote = { run: string; deadline: number; workspaceId: string | null; sentAs?: string; files?: SentFiles };
 
 /**
- * What a run of this spec needs that the host cannot give it yet, so it never
- * runs with less than was approved. Each line goes as its part is built.
+ * What a run of this spec needs that the host cannot give it, so it never runs
+ * with less than was approved: a part not built yet, or an agent whose web
+ * tools cannot be turned off for a sealed run.
  */
-function notCarried(uses: RunUses): string[] {
-  const limited = connectionsOf(uses).length > 0 || isSealedRun(uses) || uses.command !== null || uses.postsTo !== null;
-  return limited ? ['its keys and limits do not work in your cloud yet'] : [];
+function notCarried({ uses, agent }: PromptAutomationSpec): string[] {
+  return [
+    ...(uses.postsTo !== null ? ['posting to a chat does not work in your cloud yet'] : []),
+    ...(isSealedRun(uses) && !SEALABLE_HARNESSES.has(agent) ? [`${CLOUD_HARNESSES[agent].label} cannot be kept off the web, so it cannot run this one`] : []),
+  ];
 }
 
 type Held = { record: Stored; spec: PromptAutomationSpec | null };
@@ -125,7 +128,7 @@ export class HostPromptStore {
       ...(harness ? [harness] : []),
       ...(spec.chatId === null ? [] : ['continuing one chat does not work in your cloud yet']),
       ...(spec.when.kind === 'ticket-assigned' ? ['starting from an assigned ticket does not work in your cloud yet'] : []),
-      ...notCarried(spec.uses),
+      ...notCarried(spec),
     ];
   }
 
@@ -199,12 +202,13 @@ export class HostPromptStore {
 
   /**
    * A connection's token, for putting into a run's request on this host. Null
-   * unless the host serves, the approval names it and nothing is paused.
+   * unless the host serves, the approval names it and the automation may run
+   * now: not paused, complete, and not since taken over by a command automation.
    */
   keyValue(id: string, name: string): string | null {
     if (this.host.hostState !== 'serving') return null;
-    const spec = this.spec(id);
-    if (!spec || this.paused(id) || !connectionsOf(spec.uses).some((service) => CLOUD_KEY_FOR[service] === name)) return null;
+    const spec = this.ready(id);
+    if (!spec || !connectionsOf(spec.uses).some((service) => CLOUD_KEY_FOR[service] === name)) return null;
     return this.files.key(id, name);
   }
 

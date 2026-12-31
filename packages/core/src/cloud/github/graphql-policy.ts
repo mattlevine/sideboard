@@ -10,7 +10,7 @@ import { SHA_RE, type MergeCall, type Need } from './policy.js';
  */
 
 export type GraphqlVerdict =
-  | { ok: true; body: { query: string; variables: Record<string, unknown>; operationName?: string }; fields: string[]; needs: Need[]; merge?: MergeCall }
+  | { ok: true; operation: 'query' | 'mutation'; body: { query: string; variables: Record<string, unknown>; operationName?: string }; fields: string[]; needs: Need[]; merge?: MergeCall }
   | { ok: false; reason: string; fields: string[] };
 
 const MAX_QUERY = 200_000;
@@ -149,9 +149,11 @@ export function graphqlVerdict(body: unknown): GraphqlVerdict {
     const name = v.variable.name.value;
     if (Object.hasOwn(sent, name)) variables[name] = sent[name];
   }
-  const forward = { query: print({ kind: Kind.DOCUMENT, definitions: [op, ...used] }), variables, ...(wanted ? { operationName: wanted } : {}) };
+  // A description is printed ahead of the operation; GitHub needs none, so none is sent.
+  const bare = [op, ...used].map((d) => ({ ...d, description: undefined }));
+  const forward = { query: print({ kind: Kind.DOCUMENT, definitions: bare }), variables, ...(wanted ? { operationName: wanted } : {}) };
   const fields = roots.map((f) => f.name.value);
-  if (op.operation === 'query') return { ok: true, body: forward, fields, needs: [] };
+  if (op.operation === 'query') return { ok: true, operation: 'query', body: forward, fields, needs: [] };
 
   // Variables the request does not set take the operation's defaults, as GitHub would apply them.
   const effective = Object.create(null) as Record<string, unknown>;
@@ -213,5 +215,5 @@ export function graphqlVerdict(body: unknown): GraphqlVerdict {
         return no(`the ${name} mutation is not something a cloud agent may do`, fields);
     }
   }
-  return { ok: true, body: forward, fields, needs, ...(merge ? { merge } : {}) };
+  return { ok: true, operation: 'mutation', body: forward, fields, needs, ...(merge ? { merge } : {}) };
 }

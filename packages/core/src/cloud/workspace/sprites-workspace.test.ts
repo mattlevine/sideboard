@@ -422,6 +422,14 @@ describe('the platform policy and the template (§21.3, §21.5)', () => {
     expect(workspacePolicy()).toEqual([{ action: 'allow', domain: '*' }]);
   });
 
+  it('a sealed run’s policy allows its names and nothing else', () => {
+    expect(workspacePolicy(['status.example.com', 'api.anthropic.com'])).toEqual([
+      { action: 'allow', domain: 'status.example.com' },
+      { action: 'allow', domain: 'api.anthropic.com' },
+      { action: 'deny', domain: '*' },
+    ]);
+  });
+
   it('the template script checks the bundle’s pinned digest first and makes the four uids (SP check S2-4, in-process half)', () => {
     const digest = bundleDigest(Buffer.from('bundle'));
     const script = templateSetupScript({ path: '/tmp/sideboard-workspace.tgz', sha256: digest });

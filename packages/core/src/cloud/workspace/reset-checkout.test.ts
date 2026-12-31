@@ -325,13 +325,17 @@ describe('the reset before a run does not trust the kept checkout', () => {
     });
   }
 
-  it('keeps a submodule’s folder when a change is only staged there', async () => {
-    const { checkout, module, reset } = withModule();
+  it('keeps a submodule’s folder, and the old .git, when a change is only staged there', async () => {
+    const { checkout, home, module, reset } = withModule();
     write(checkout, 'lib/tool.py', 'staged\n');
     git(join(checkout, 'lib'), 'add', 'tool.py');
     write(checkout, 'lib/tool.py', 'print("planted")\n');
-    expect(await reset()).toMatchObject({ ok: true, moved: 1 });
+    expect(await reset()).toMatchObject({ ok: true, moved: 2 });
     expect(existsSync(join(module, 'config'))).toBe(false);
+    // The staged text is still there to be had.
+    const kept = join(home, '.sideboard-left/20270104090000/.git-before-run/modules/lib');
+    const blob = git(kept, '--git-dir=.', 'ls-files', '-s', 'tool.py').split(/\s+/)[1]!;
+    expect(git(kept, '--git-dir=.', 'cat-file', '-p', blob)).toBe('staged');
   });
 
   it('keeps a branch when .git says to read somewhere else', async () => {

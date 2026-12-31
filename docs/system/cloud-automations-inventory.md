@@ -40,7 +40,7 @@ It is a model reading files that a stranger may have written into, so code bound
 
 | Ask | When | Answer |
 |---|---|---|
-| `vercel` | No team and project id in code, prompt, commands, or a `.vercel/project.json` or `repo.json` link of the job's folders (read for the ids, not sent); or the job tells the CLI `--all`, or a team by name (`-S`, `--scope`) whose id it does not spell, which a link does not override. It carries `teamSlug`, `allProjects` and any ids found, so the person picks or confirms from the connected account and types nothing | `vercel` |
+| `vercel` | No team and project id in code, prompt, commands, or a `.vercel/project.json` or `repo.json` link of the job's folders (read for the ids, not sent); or the job tells the CLI `--all`, or a team by name (`-S`, `--scope`) whose id it does not spell, which a link does not override. It carries `teamSlug`, `allProjects` and any ids found, so the person picks or confirms from the connected account and types nothing. The run reads only the projects chosen, `--all` included ([the host narrows it](cloud-automations-prompts.md#a-runs-vendor-requests)), and a run takes 50: any more are left out, with a note | `vercel` |
 | `supabase-project` | A query's project is not named in the code | `supabaseProject` |
 | `post-chat` | The job sends to a chat and no link, id or past send says which. A chat named only where the prompt says not to post is said, not set | `postChatId` |
 | `functions` | Queries left out only for calling functions of the project's own | `functions` (names) |

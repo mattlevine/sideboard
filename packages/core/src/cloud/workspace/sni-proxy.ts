@@ -2,12 +2,13 @@ import net from 'node:net';
 import { Resolver } from 'node:dns/promises';
 import { parseSni } from '../../edge/sni.js';
 import { FLY_RESOLVER, isForbiddenAddress, publicName } from './egress-policy.js';
-import type { GithubTls } from './github-ca.js';
+import type { GithubTls, ProxyTls } from './github-ca.js';
 import { githubIntercept } from './github-intercept.js';
 import { pinnedSocket, type HostTarget } from './host-link.js';
 import { automationIntercept } from './automation-intercept.js';
 import { connectionIntercept, type ConnectionsCarry } from './connection-intercept.js';
-import { connectionServiceOf, isGithubHost, isVendorHost, MACHINE_HEADER, MCP_HOSTNAME, ROUTES } from './wire.js';
+import { modelGate, type Dial } from './model-gate.js';
+import { connectionServiceOf, hostName, isGithubHost, isVendorHost, MACHINE_HEADER, MCP_HOSTNAME, ROUTES } from './wire.js';
 
 /**
  * The transparent egress proxy (docs/system/self-hosted-cloud.md §2.5), run
@@ -53,12 +54,19 @@ export type SniProxyOptions = {
   vendor?: GithubTls;
   /** §28: every other machine's, for the connected vendors' names, used while the cloud host lists them (connection-intercept.ts). */
   connections?: ConnectionsCarry;
+  /**
+   * A sealed prompt run's machine: `hosts` (the approved sites), `models` (its
+   * agent's own, through model-gate.ts), GitHub and the connections through the
+   * cloud host, and nothing else.
+   */
+  sealed?: { hosts: readonly string[]; models: readonly string[]; tls: ProxyTls; signIns: () => ReadonlySet<string>; dial?: Dial };
   /** Upstream ports (tests point them elsewhere). */
   upstreamTlsPort?: number;
   upstreamHttpPort?: number;
   onDecision?: (d: EgressDecision) => void;
 };
 
+const NOT_LISTED = 'not one of this sealed run’s sites';
 const MAX_HEAD = 16 * 1024;
 const HELLO_TIMEOUT_MS = 10_000;
 
@@ -165,6 +173,17 @@ export async function startSniProxy(opts: SniProxyOptions): Promise<SniProxy> {
   /** A connected vendor's name, on a machine whose cloud host lists them. */
   const isConnection = (host: string) => connected !== null && connectionServiceOf(host) !== null && opts.connections!.listed();
 
+  const sealed = opts.sealed;
+  const checkedDial: Dial = async (host) => {
+    const target = await checkedAddress(host, resolve);
+    if ('reason' in target) throw new Error(target.reason);
+    return { address: target.address, port: opts.upstreamTlsPort ?? 443 };
+  };
+  const gate =
+    sealed && sealed.models.length > 0
+      ? modelGate({ tls: sealed.tls, hosts: sealed.models, signIns: sealed.signIns, dial: sealed.dial ?? checkedDial, onError: (reason) => decide({ port: opts.tlsPort, host: 'model', allowed: false, reason }) })
+      : null;
+
   const tls = net.createServer({ pauseOnConnect: false }, (client) => {
     track(client);
     let buf = Buffer.alloc(0);
@@ -213,6 +232,20 @@ export async function startSniProxy(opts: SniProxyOptions): Promise<SniProxy> {
         connected!.take(client, buf);
         return;
       }
+      if (sealed) {
+        const host = hostName(sni.host);
+        if (gate && sealed.models.includes(host)) {
+          decide({ port: opts.tlsPort, host: sni.host, allowed: true, reason: 'this sealed run’s model' });
+          gate.take(client, buf);
+          return;
+        }
+        // Refused before it is looked up: a name is itself something that can leave.
+        if (!sealed.hosts.includes(host)) {
+          decide({ port: opts.tlsPort, host: sni.host, allowed: false, reason: NOT_LISTED });
+          client.destroy();
+          return;
+        }
+      }
       void splice(client, buf, sni.host, opts.tlsPort, opts.upstreamTlsPort ?? 443);
     };
     client.on('data', onData);
@@ -243,6 +276,11 @@ export async function startSniProxy(opts: SniProxyOptions): Promise<SniProxy> {
       }
       if (host === MCP_HOSTNAME) {
         void toRouter(client, head, rest);
+        return;
+      }
+      if (sealed) {
+        decide({ port: opts.httpPort, host, allowed: false, reason: sealed.hosts.includes(hostName(host)) ? 'a sealed run reaches its sites by HTTPS only' : NOT_LISTED });
+        client.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
         return;
       }
       // Plain HTTP carries a credential where nothing checks it: GitHub is reached by HTTPS only.

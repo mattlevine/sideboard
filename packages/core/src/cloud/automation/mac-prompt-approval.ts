@@ -23,6 +23,7 @@ import type { InventoryAnswers, InventoryAsk } from './inventory/asks.js';
 import type { InventoryDeps } from './inventory/inventory-deps.js';
 import { secretContentProblem } from './inventory/secret-content.js';
 import { inventoryStale, takeInventoryWith, type InventorySeen, type TakenInventory } from './inventory/take-inventory.js';
+import { VERCEL_PROJECTS_MAX } from './grant.js';
 import { asUpload, privateDirs } from './mac-grant.js';
 import { promptAttachments, promptSpecChanges, promptSpecFrom, sealedText } from './mac-prompt-spec.js';
 import { readRunFiles } from './mac-run-files.js';
@@ -55,7 +56,6 @@ export interface PreparedPromptRun {
 }
 
 const VENDOR: Record<RunConnection, string> = { supabase: 'Supabase', vercel: 'Vercel' };
-const VERCEL_PROJECTS_MAX = 50;
 
 /** `/Users/<name>`: a cloud machine lays the files out at their Mac paths, and only under such a home. */
 const MAC_HOME = /^\/Users\/[^/]+$/;
@@ -174,7 +174,10 @@ function limitLines(uses: RunUses, names: ReadonlyMap<string, string>): string[]
   return [
     ...(supabase ? [`Supabase: the queries below and reading logs, for ${named(supabase.projects)}.`] : []),
     ...(vercel
-      ? [`Vercel: reading ${named(vercel.projects)} in ${names.get(vercel.teamId) ?? vercel.teamId}. A team-wide metrics query still covers every project of the team.`]
+      ? vercel.allProjects
+        ? [`Vercel: reading every project in ${names.get(vercel.teamId) ?? vercel.teamId}.`]
+        : // The host adds these to a query over the whole team (host-prompt-automation-rules.ts).
+          [`Vercel: reading ${named(vercel.projects)} in ${names.get(vercel.teamId) ?? vercel.teamId}. A team-wide query is sent for these projects only.`]
       : []),
   ];
 }

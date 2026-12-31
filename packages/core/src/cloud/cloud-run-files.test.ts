@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -187,6 +188,32 @@ describe('a run that brings its files', { timeout: 90_000 }, () => {
     const got = await t.giveBack(bundle);
     expect(got.command).toMatchObject({ counted: true, attempts: [{ status: 'exit0' }] });
     expect(got.state).toEqual([expect.objectContaining({ path: SEEN, bytes: Buffer.from('2').toString('base64url') })]);
+  });
+
+  it('gives the command and the agent of a sealed run the launch’s stand-ins, and no other token', async () => {
+    const t = await setup({ sealed: true });
+    const release = stack!.host.launchEnvProvider!;
+    // As the host releases to a run whose approval names Vercel (host-prompt-automation-keys.ts), and one name it did not list.
+    stack!.host.launchEnvProvider = async (machine, req, launchId) => {
+      const out = await release(machine, req, launchId);
+      if ('refused' in out || req.harness === 'setup') return out;
+      return { ...out, env: { ...out.env, VERCEL_TOKEN: 'made-up-stand-in', SUPABASE_ACCESS_TOKEN: 'made-up-unlisted' }, connections: ['VERCEL_TOKEN'] };
+    };
+    const bundle = rigBundle([rigFile(COUNT, 'env\n')], { command: { command: '/bin/sh count.sh', cwd: RIG_PROJECT, timeoutMinutes: 1 }, network: { mode: 'sealed', hosts: [] } });
+    const { digest } = await t.send(bundle);
+    await t.fire({ bundle: digest });
+    const stand = await t.turn(1);
+    const prompt = await t.promptOf(stand);
+    expect(prompt).toContain('VERCEL_TOKEN=made-up-stand-in');
+    expect(prompt).not.toContain('made-up-unlisted');
+    expect(stand.spec.env.VERCEL_TOKEN).toBe('made-up-stand-in');
+    expect(stand.spec.env.SUPABASE_ACCESS_TOKEN).toBeUndefined();
+    expect(stand.spec.argv.join(' ')).toContain('--disallowedTools WebSearch');
+    // The egress proxy is told which sign-in the run's model calls must carry, by its hash.
+    const noted = readFileSync(join(t.m.dir, 'sign-ins'), 'utf8').trim().split('\n');
+    expect(noted).toContain(createHash('sha256').update(stand.spec.env.CLAUDE_CODE_OAUTH_TOKEN!).digest('hex'));
+    stand.finish();
+    await t.ended(1);
   });
 
   it('refuses a run whose seal is not this machine’s', async () => {

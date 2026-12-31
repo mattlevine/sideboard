@@ -1,8 +1,7 @@
 /**
  * F17 P3: the Mac's side of "continue in cloud when the Mac is closed", over a
  * real cloud host. Every job, file, key and account here is made up. The host
- * makes no trial runs and carries no limits yet, so `asA2` stands in for those
- * two things and nothing else.
+ * makes no trial runs yet, so `hostTrials` stands in for that and nothing else.
  */
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -35,9 +34,9 @@ let tokens: { supabase?: string; vercel?: string } = {};
 let vaultUnreadable = false;
 let macOnly: Array<'supabase' | 'vercel'> = [];
 const sent: string[] = [];
-/** What A2's host will add: trial runs, and carrying keys and limits. */
+/** What the host will add: trial runs. */
 const trials = new Map<string, PromptTrial>();
-let asA2 = false;
+let hostTrials = false;
 let trialResult: 'passed' | 'failed' = 'passed';
 /** A run's chat as the host would read it from the stand-in workspace, which keeps none. */
 let page: ThreadMessage[] | null = null;
@@ -62,12 +61,9 @@ function accountAnswer(url: string): unknown {
   ];
 }
 
-function addTrial(row: HostPromptRow): HostPromptRow {
-  const missing = row.missing.filter((m) => m !== 'its keys and limits do not work in your cloud yet');
-  return { ...row, missing, ready: !row.paused && missing.length === 0, trial: trials.get(`${row.id} ${row.approvedAt}`) ?? null };
-}
+const addTrial = (row: HostPromptRow): HostPromptRow => ({ ...row, trial: trials.get(`${row.id} ${row.approvedAt}`) ?? null });
 
-/** Keeps every message the Mac sends, and stands in for A2 where `asA2`. */
+/** Keeps every message the Mac sends, and stands in for the host's trial runs where `hostTrials`. */
 function tap(): void {
   const mac = rig.mac;
   const request = mac.request.bind(mac);
@@ -88,7 +84,7 @@ function tap(): void {
         text = '';
       }
     }
-    if (asA2 && command?.cmd === 'prompt-trial') {
+    if (hostTrials && command?.cmd === 'prompt-trial') {
       trials.set(`${command.id} ${command.approvedAt}`, {
         specHash: command.specHash!,
         approvedAt: command.approvedAt!,
@@ -103,7 +99,7 @@ function tap(): void {
     if (command?.cmd === 'prompt-pause' && command.paused === false) onUnpause?.(command.id!, () => (lost = true));
     const reply = await request(message, replyTypes, timeoutMs);
     if (lost) throw new Error('the answer was lost');
-    if (!asA2) return reply;
+    if (!hostTrials) return reply;
     if (reply.type === 'automation-rows' && Array.isArray(reply.prompts)) {
       const prompts = (reply.prompts as HostPromptRow[]).map((row) => (rows.set(row.id, row), addTrial(row)));
       return { ...reply, prompts };
@@ -209,7 +205,7 @@ beforeEach(async () => {
   macOnly = [];
   sent.length = 0;
   trials.clear();
-  asA2 = false;
+  hostTrials = false;
   trialResult = 'passed';
   page = null;
   onPauseLookup = null;
@@ -295,7 +291,7 @@ describe('switching on', () => {
   });
 
   it('asks for the trial run once, and arms it only when that passes', async () => {
-    asA2 = true;
+    hostTrials = true;
     const job = notesJob();
     await approve(job.id);
     await settle();
@@ -308,7 +304,7 @@ describe('switching on', () => {
   });
 
   it('leaves it paused when the trial run fails', async () => {
-    asA2 = true;
+    hostTrials = true;
     trialResult = 'failed';
     const job = notesJob();
     await approve(job.id);
@@ -322,7 +318,7 @@ describe('switching on', () => {
 
 describe('keeping it current', () => {
   it('sends an edit to an approved file on its own, and holds one that reaches further', async () => {
-    asA2 = true;
+    hostTrials = true;
     const job = notesJob();
     await approve(job.id);
     await settle();
@@ -345,7 +341,7 @@ describe('keeping it current', () => {
   });
 
   it('waits for the person after an edit to the automation, whoever made it', async () => {
-    asA2 = true;
+    hostTrials = true;
     const job = notesJob();
     await approve(job.id);
     await settle();
@@ -360,7 +356,7 @@ describe('keeping it current', () => {
   });
 
   it('pauses it in the cloud when it is turned off here', async () => {
-    asA2 = true;
+    hostTrials = true;
     const job = notesJob();
     await approve(job.id);
     await settle();
@@ -372,7 +368,7 @@ describe('keeping it current', () => {
   });
 
   it('sends a rotated token, and pauses on one that was disconnected', async () => {
-    asA2 = true;
+    hostTrials = true;
     tokens = { supabase: 'made-up-token-one' };
     const job = databaseJob();
     await approve(job.id);
@@ -394,7 +390,7 @@ describe('keeping it current', () => {
   });
 
   it('does not lift a pause while the connections cannot be read', async () => {
-    asA2 = true;
+    hostTrials = true;
     tokens = { supabase: 'made-up-token-one' };
     const job = databaseJob();
     await approve(job.id);
@@ -432,7 +428,7 @@ describe('keeping it current', () => {
   });
 
   it('takes a schedules file it cannot read for unreadable, never for deleted', async () => {
-    asA2 = true;
+    hostTrials = true;
     const job = notesJob();
     await approve(job.id);
     await settle();
@@ -463,7 +459,7 @@ describe('keeping it current', () => {
   }
 
   it('does not unpause one switched off while the phone’s pauses were asked for', async () => {
-    asA2 = true;
+    hostTrials = true;
     const job = notesJob();
     whileAskingThePhone(() => cloud.prompts.stop(job.id));
     await approve(job.id);
@@ -474,7 +470,7 @@ describe('keeping it current', () => {
   });
 
   it('does not unpause one whose token was taken back while the phone’s pauses were asked for', async () => {
-    asA2 = true;
+    hostTrials = true;
     tokens = { supabase: 'made-up-token-one' };
     const job = databaseJob();
     whileAskingThePhone(() => (macOnly = ['supabase']));
@@ -484,7 +480,7 @@ describe('keeping it current', () => {
   });
 
   it('sends nothing that could clear a phone’s pause while the host does not say what is paused', async () => {
-    asA2 = true;
+    hostTrials = true;
     const job = notesJob();
     onPauseLookup = () => {
       throw new Error('made-up outage');
@@ -500,7 +496,7 @@ describe('keeping it current', () => {
   });
 
   it('claims before the cloud may run it, also where the answer to the unpause is lost', async () => {
-    asA2 = true;
+    hostTrials = true;
     const job = notesJob();
     const claimedAtUnpause: Array<string | undefined> = [];
     onUnpause = (id, lose) => {
@@ -514,7 +510,7 @@ describe('keeping it current', () => {
   });
 
   it('still checks an edit against what was approved once the past runs have aged out', async () => {
-    asA2 = true;
+    hostTrials = true;
     const job = notesJob();
     await approve(job.id);
     await settle();
@@ -540,7 +536,7 @@ describe('keeping it current', () => {
   });
 
   it('turns it off here when a phone paused it', async () => {
-    asA2 = true;
+    hostTrials = true;
     const job = notesJob();
     await approve(job.id);
     await settle();
@@ -571,7 +567,7 @@ describe('the approval screen', () => {
     expect(review.vercel).toMatchObject({ teamId: 'team_madeupgarden', more: false });
     expect(review.vercel!.projects.map((p) => [p.name, p.selected])).toEqual([['bed-0', true], ['bed-1', true], ['bed-2', true]]);
     expect(review.limits.join(' ')).toContain('Vercel: reading bed-0, bed-1, bed-2 in Garden.');
-    expect(review.limits.join(' ')).toContain('A team-wide metrics query still covers every project of the team.');
+    expect(review.limits.join(' ')).toContain('A team-wide query is sent for these projects only.');
     expect(review.blockers.join(' ')).not.toContain('choose its team');
 
     // More than a run may read: it says so and asks which, and takes none by itself.
@@ -638,7 +634,7 @@ describe('after the cloud ran it', () => {
 
   /** One cloud run that leaves `seen` in its state file, with the Mac away. */
   async function ranInCloud(seen: string): Promise<{ id: string; root: string }> {
-    asA2 = true;
+    hostTrials = true;
     const job = notesJob();
     await approve(job.id);
     await settle();

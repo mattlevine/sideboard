@@ -25,6 +25,7 @@ export function createHostRouter(host: CloudHost): WorkspaceRouter {
       const rec: MachineRecord = { machineId: row.machineId, workspaceId: row.workspaceId, project: row.project, address: row.address ?? null };
       // A Sprites row carries `bootKey` from its create on (null until the first rekey): the router then demands that key (§21.3).
       if (row.bootKey !== undefined) rec.bootKey = row.bootKey;
+      if (row.promptAutomation) rec.run = true;
       return rec;
     },
     releaseLaunchEnv: (machine, req, launchId) =>

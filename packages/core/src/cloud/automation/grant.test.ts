@@ -35,6 +35,13 @@ describe('automation grant', () => {
     expect(() => checkLimits({ maxRequestsPerRun: 0 }, [])).toThrow(/whole number/);
   });
 
+  it('takes “every Vercel project” from a prompt run’s limits, not from a command grant', () => {
+    const all = { maxRequestsPerRun: 20, vercel: { teamId: 'team_example', projects: [], allProjects: true as const, maxWindowMinutes: 60 } };
+    expect(checkLimits(all, ['VERCEL_TOKEN'])).toEqual(all);
+    expect(parseGrant({ ...grant, keyNames: ['VERCEL_TOKEN'], limits: all })).toBeNull();
+    expect(parseGrant({ ...grant, keyNames: ['VERCEL_TOKEN'], limits: { ...all, vercel: { teamId: 'team_example', projects: ['prj_example'], maxWindowMinutes: 60 } } })).not.toBeNull();
+  });
+
   it('parses only a whole, exact grant', () => {
     expect(parseGrant(grant)).toEqual(grant);
     for (const wrong of [

@@ -42,7 +42,12 @@ export function workspaceShape(spec: PromptAutomationSpec): { kind: WorkspaceKin
   return { kind: 'automation', repo: spec.project?.repo ?? '', projectId: spec.project?.projectId ?? null };
 }
 
-const refOf = (spec: PromptAutomationSpec): PromptAutomationRef => ({ id: spec.id, macPath: spec.project?.path ?? null, sealed: isSealedRun(spec.uses) });
+const refOf = ({ id, project, uses }: PromptAutomationSpec): PromptAutomationRef => ({
+  id,
+  macPath: project?.path ?? null,
+  sealed: isSealedRun({ network: uses.network }),
+  ...(uses.network.mode === 'sealed' ? { hosts: uses.network.hosts } : {}),
+});
 
 /** Whether a workspace is of the project this spec names, or of none where it names none. */
 export function isProjectOf(row: WorkspaceRow, spec: PromptAutomationSpec): boolean {
@@ -50,17 +55,28 @@ export function isProjectOf(row: WorkspaceRow, spec: PromptAutomationSpec): bool
   return projectId ? row.project === projectId || hashName(row.project) === projectId : row.project === GLOBAL_WORKSPACE_ID;
 }
 
+/** Whether this workspace is one this spec's run may be in: its project, its network and its agent. */
+export function isRunOf(row: WorkspaceRow, spec: PromptAutomationSpec): boolean {
+  const made = row.promptAutomation;
+  const asked = refOf(spec);
+  return (
+    made?.id === asked.id &&
+    isProjectOf(row, spec) &&
+    made.sealed === asked.sealed &&
+    JSON.stringify(made.hosts ?? null) === JSON.stringify(asked.hosts ?? null) &&
+    row.harness === spec.agent
+  );
+}
+
 /** Whether a kept workspace is still the one this spec describes, on this release. */
 function fits(row: WorkspaceRow, spec: PromptAutomationSpec, image: string): boolean {
   const { kind, repo } = workspaceShape(spec);
   return (
-    isProjectOf(row, spec) &&
+    isRunOf(row, spec) &&
     row.state !== 'failed' &&
     row.kind === kind &&
     row.repo === repo &&
     row.promptAutomation?.macPath === refOf(spec).macPath &&
-    row.promptAutomation.sealed === refOf(spec).sealed &&
-    row.harness === spec.agent &&
     row.image === image &&
     (spec.autonomy === null || row.autonomy === spec.autonomy)
   );
