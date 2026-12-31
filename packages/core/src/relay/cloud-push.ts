@@ -5,8 +5,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { toB64url } from '../cloud/encoding.js';
 import { LINE_PREFIX, verifyLine } from '../cloud/keys.js';
 import { cloudPushMessage, ExpoRejected, isExpoPushToken, pushFailure, type CloudPushMessage } from '../remote/push.js';
-import { cloudPushSigningBytes, type CloudClientMessage, type CloudPushKind, type CloudPushResult } from './cloud-protocol.js';
-import type { AccountEventSink } from './account-events.js';
+import { cloudPushSigningBytes, type AccountNoticeKind, type CloudClientMessage, type CloudPushKind, type CloudPushResult } from './cloud-protocol.js';
+import type { AccountEventName, AccountEventSink } from './account-events.js';
 import { openDatabase } from './cloud-store-db.js';
 import { DEADMAN_SWEEP_MS, DeadMan } from './deadman.js';
 import type { RelayCloudStore } from './cloud-store.js';
@@ -23,6 +23,11 @@ import type { RelayCloudStore } from './cloud-store.js';
 
 /** Phones one cloud host can alert. */
 export const CLOUD_PUSH_PHONES = 16;
+/** Account notices, per account and kind: enough for two Macs set up together, not for a loop. */
+const ACCOUNT_LIMIT = [
+  { max: 2, windowMs: 15 * 60_000 },
+  { max: 6, windowMs: 24 * 3_600_000 },
+] as const;
 /** Per cloud host: at most `max` of a kind in any `windowMs`. */
 export const CLOUD_PUSH_LIMITS: Record<CloudPushKind, readonly { max: number; windowMs: number }[]> = {
   needs_you: [
@@ -68,6 +73,23 @@ export const CLOUD_PUSH_LIMITS: Record<CloudPushKind, readonly { max: number; wi
   ],
   // Several devices can each sign a Lock.
   locked: [{ max: 1, windowMs: 24 * 3_600_000 }],
+  signed_in: ACCOUNT_LIMIT,
+  provider_added: ACCOUNT_LIMIT,
+  mac_added: ACCOUNT_LIMIT,
+  mac_removed: ACCOUNT_LIMIT,
+  phone_added: ACCOUNT_LIMIT,
+  phone_off: ACCOUNT_LIMIT,
+  cloud_phone_removed: ACCOUNT_LIMIT,
+};
+/** The account events the account's phones are told about. */
+const ACCOUNT_NOTICES: Partial<Record<AccountEventName, AccountNoticeKind>> = {
+  credential_created: 'signed_in',
+  provider_attached: 'provider_added',
+  mac_registered: 'mac_added',
+  mac_forgotten: 'mac_removed',
+  phone_paired: 'phone_added',
+  phone_unregistered: 'phone_off',
+  cloud_phone_removed: 'cloud_phone_removed',
 };
 /** Sent ids are kept this long, so a host that lost an answer and asks again alerts nobody twice. */
 const KEEP_MS = 30 * 24 * 3_600_000;
@@ -79,7 +101,8 @@ const NOTICE_KEEP_MS = 24 * 3_600_000;
 /** Expo takes at most this many messages in a request. */
 const NOTICE_PHONES = 100;
 
-type Notice = { push_id: string; kind: 'removed' | 'watch_ended' | 'locked'; tokens: string; created_at: number };
+type HostNotice = 'removed' | 'watch_ended' | 'locked';
+type Notice = { push_id: string; kind: HostNotice | AccountNoticeKind; tokens: string; created_at: number };
 
 type Register = Extract<CloudClientMessage, { type: 'cloud_push_register' }>;
 
@@ -167,10 +190,46 @@ export class CloudPush {
    * Expo takes it. Call before forgetting the host, which drops its phones.
    * `also` is written in the same transaction, so neither lands without the other.
    */
-  notice(kind: Notice['kind'], deviceId: string, accountId: string, { after = 0, also }: { after?: number; also?: () => void } = {}): void {
-    const now = this.now();
+  notice(kind: HostNotice, deviceId: string, accountId: string, { after = 0, also }: { after?: number; also?: () => void } = {}): void {
     // Read first: the store has its own connection, which cannot write during this one's transaction.
-    const tokens = this.limited(deviceId, kind, now) ? [] : this.recipients(deviceId, accountId);
+    const tokens = this.limited(deviceId, kind, this.now()) ? [] : this.recipients(deviceId, accountId);
+    this.queue(kind, deviceId, accountId, tokens, { after, ...(also ? { also } : {}) });
+  }
+
+  /**
+   * Tell the account's phones of an account event. Who they are is read now, as
+   * the event is recorded, so nothing registered or dropped afterwards changes it.
+   */
+  accountEvent: AccountEventSink = (event, ids, phones = {}) => {
+    const kind = ACCOUNT_NOTICES[event];
+    const accountId = ids.accountId;
+    // A Mac that no phone had alerts on for leaves every registration as it was.
+    if (this.closed || !kind || !accountId || (kind === 'mac_removed' && !phones.also?.length)) return;
+    // Counted per account, in the rows that count a cloud host's pushes per host.
+    const key = `account:${accountId}`;
+    if (this.limited(key, kind, this.now())) return;
+    const cloud = this.store.devicesFor(accountId).flatMap((device) => this.tokens(device.deviceId));
+    const all = new Set([...(phones.also ?? []), ...this.store.accountPushTokens(accountId), ...cloud]);
+    for (const token of phones.except ?? []) all.delete(token);
+    this.queue(kind, key, accountId, [...all].filter(isExpoPushToken).slice(0, NOTICE_PHONES));
+  };
+
+  /** After new log entries: a phone with alerts on that left the host. Its row goes, and the other phones are told. */
+  dropRemoved(deviceId: string): void {
+    const accountId = this.store.device(deviceId)?.accountId;
+    // A Lock removes every phone and says so itself (`locked`, `removed`).
+    if (!accountId || this.store.lockApplies(deviceId)) return;
+    const enrolled = this.enrolled(deviceId);
+    const rows = this.db.prepare('SELECT key_id, token FROM cloud_push_tokens WHERE device_id = ?').all(deviceId) as { key_id: string; token: string }[];
+    const gone = rows.filter((row) => !enrolled.has(row.key_id));
+    if (gone.length === 0) return;
+    for (const row of gone) this.db.prepare('DELETE FROM cloud_push_tokens WHERE device_id = ? AND key_id = ?').run(deviceId, row.key_id);
+    this.opts.onEvent?.('cloud_phone_removed', { accountId, deviceId }, { except: gone.map((row) => row.token) });
+  }
+
+  /** Keep a notice until Expo takes it. With no phone to tell, nothing is kept and no limit is used up. */
+  private queue(kind: Notice['kind'], deviceId: string, accountId: string, tokens: string[], { after = 0, also }: { after?: number; also?: () => void } = {}): void {
+    const now = this.now();
     this.db.exec('BEGIN');
     try {
       also?.();

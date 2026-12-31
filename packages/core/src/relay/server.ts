@@ -147,6 +147,7 @@ export async function startRelayServer(
         ...(opts.cloudDeadman ? { deadman: opts.cloudDeadman } : {}),
       })
     : null;
+  if (cloudPush) events.listen(cloudPush.accountEvent);
   const edgeExpiry = new EdgeExpiry();
   const edgeHttp = opts.edge ? relayEdgeHttp(opts.edge, accountStore, log, cloudStore, edgeExpiry) : null;
   const slackTokenKey = (opts.slackTokenKey ?? process.env.SIDEBOARD_SLACK_TOKEN_KEY ?? '').trim();

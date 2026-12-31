@@ -74,6 +74,13 @@ const CLOUD_SENTENCES: Partial<Record<CloudPushKind, string>> = {
   removed: 'A cloud host was removed from your account',
   watch_ended: 'Your cloud stopped expecting automation checks after missing one',
   locked: 'Your cloud was locked and has stopped sending alerts',
+  signed_in: 'New sign-in on your account',
+  provider_added: 'A sign-in method was added to your account',
+  mac_added: 'A Mac was added to your account',
+  mac_removed: 'A Mac was removed from your account',
+  phone_added: 'A phone was paired with your account',
+  phone_off: 'A phone stopped getting alerts from your account',
+  cloud_phone_removed: 'A phone was removed from your cloud host',
 };
 
 /**

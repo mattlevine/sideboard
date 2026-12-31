@@ -59,9 +59,11 @@ export const RELAY_FEATURE_CLOUD_ALERTS = 'cloud-alerts';
  * or gave no response. The relay's own, which no host sends: `missed`
  * (deadman.ts), `removed` (the host left the account), `watch_ended` (the
  * host stopped expecting check-ins while one was overdue) and `locked` (a Lock
- * the relay stored and did not then forget the host for).
+ * the relay stored and did not then forget the host for). So are the account
+ * notices (relay-account-events.md).
  */
-export type CloudPushKind = CloudHostPushKind | 'missed' | 'removed' | 'watch_ended' | 'locked';
+export type CloudPushKind = CloudHostPushKind | 'missed' | 'removed' | 'watch_ended' | 'locked' | AccountNoticeKind;
+export type AccountNoticeKind = 'signed_in' | 'provider_added' | 'mac_added' | 'mac_removed' | 'phone_added' | 'phone_off' | 'cloud_phone_removed';
 export type CloudHostPushKind = 'needs_you' | 'ask' | 'waiting' | 'alert' | 'stopped' | 'behind' | 'version' | 'action' | 'unanswered' | 'unanswered_cap' | 'unanswered_key' | 'unanswered_declined' | 'unanswered_time';
 const HOST_PUSH_KINDS: readonly string[] = ['needs_you', 'ask', 'waiting', 'alert', 'stopped', 'behind', 'version', 'action', 'unanswered', 'unanswered_cap', 'unanswered_key', 'unanswered_declined', 'unanswered_time'] satisfies CloudHostPushKind[];
 
