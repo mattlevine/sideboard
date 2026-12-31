@@ -45,6 +45,8 @@ export interface RunReturn {
   problem?: string;
   /** What the run posted to its chat. Untrusted. */
   posted?: string;
+  /** The turn's last words, where they are something to tell. Untrusted. */
+  reply?: string;
 }
 
 export const RUN_MISSING_MAX = 100;
@@ -103,5 +105,6 @@ export function parseRunReturn(text: string, sent: Pick<RunBundle, 'run' | 'uses
   const words = (value: unknown, max: number) => (typeof value === 'string' && value ? value.slice(0, max) : undefined);
   const problem = words(r.problem, 300);
   const posted = words(r.posted, RUN_POST_MAX_CHARS);
-  return { v: 2, run: r.run, state: r.state, command, missing: r.missing, ...(problem ? { problem } : {}), ...(posted ? { posted } : {}) };
+  const reply = words(r.reply, RUN_POST_MAX_CHARS);
+  return { v: 2, run: r.run, state: r.state, command, missing: r.missing, ...(problem ? { problem } : {}), ...(posted ? { posted } : {}), ...(reply ? { reply } : {}) };
 }

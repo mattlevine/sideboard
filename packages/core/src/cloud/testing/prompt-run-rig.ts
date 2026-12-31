@@ -43,6 +43,8 @@ export type RigState = {
   /** Refuses the next operation only. */
   refuseNext: string | null;
   ops: RunOp[];
+  /** What a run's agent says at its end; null: only OK; empty: nothing. */
+  says: string | null;
   ran: Map<string, string>;
   /** Every bundle a machine was sent, as text. */
   bundles: string[];
@@ -141,7 +143,7 @@ export class Stand {
         // A run that was sent no files has no bundle, and may still leave something.
         const bundle = this.rig.bundles.map((t) => parseRunBundle(t)!).filter((b) => b.run === message.run).at(-1);
         const back = this.rig.returns(bundle ?? ({ run: message.run, files: [] } as unknown as RunBundle));
-        this.outgoing = back === null ? [] : typeof back === 'string' ? [back] : runParts(back);
+        this.outgoing = back === null ? [] : typeof back === 'string' ? [back] : runParts(this.rig.says ? { ...back, reply: this.rig.says } : back);
       }
       const data = this.outgoing[message.part];
       this.channel?.send({ type: 'reply', id: message.id, body: data === undefined ? { ok: false, error: 'nothing to return' } : { ok: true, parts: this.outgoing.length, data } });
@@ -180,7 +182,9 @@ export class Stand {
 
   turn(op: RunOp, state: string, cannot?: string): void {
     this.chats.set(op.payload.chatId, state);
-    this.event('turn', { chatId: op.payload.chatId, turnId: `t_${op.payload.run.slice(-8)}`, state, promptRun: { run: op.payload.run, ...(cannot ? { cannot } : {}) } });
+    const { says } = this.rig;
+    const ending = state === 'running' ? {} : says ? { loud: 'words' } : says === '' && state === 'done' && !cannot ? { loud: 'none' } : {};
+    this.event('turn', { chatId: op.payload.chatId, turnId: `t_${op.payload.run.slice(-8)}`, state, promptRun: { run: op.payload.run, ...(cannot ? { cannot } : {}), ...ending } });
   }
 
   ask(op: RunOp): void {
@@ -249,6 +253,7 @@ export async function promptRig(opts: RigOptions = {}) {
     refuse: null,
     refuseNext: null,
     ops: [],
+    says: null,
     ran: new Map(),
     bundles: [],
     refuseFiles: null,
@@ -438,6 +443,9 @@ export async function promptRig(opts: RigOptions = {}) {
     /** The workspaces refuse the runs they are sent, with this reason. */
     set refuse(reason: string | null) {
       rig.refuse = reason;
+    },
+    set says(words: string | null) {
+      rig.says = words;
     },
     set refuseNext(reason: string | null) {
       rig.refuseNext = reason;

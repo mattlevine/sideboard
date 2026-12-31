@@ -9,9 +9,10 @@ import { createHash } from 'node:crypto';
 import { promptSpecHash } from '../automation/prompt-spec.js';
 import { cutMiddle, fenced } from '../../orchestrator/command-outbox.js';
 import type { PromptAutomationSpec } from '../automation/prompt-types.js';
+import type { RunLoud } from '../workspace/prompt-run-wire.js';
 import type { RunCommandRecord, RunReturn } from '../workspace/run-folder-wire.js';
 import type { CloudHost } from './cloud-host.js';
-import { COMMAND_FAILED, sayOfRun } from './host-automation-alerts.js';
+import { COMMAND_FAILED, replyOfRun, sayOfRun } from './host-automation-alerts.js';
 import { takeRunReturn } from './host-prompt-automation-folder.js';
 import { promptStore, type PromptRunNote } from './host-prompt-automation-store.js';
 
@@ -39,7 +40,13 @@ type RunReport = {
   failed: string | null;
   /** What to send to the chat the run posts to; null: nothing. */
   post: string | null;
+  /** Something of the run was pushed. */
+  pushed: boolean;
 };
+
+/** Said for a run whose last words did not come back: they may have been a finding. */
+const UNREAD = 'What this run said at its end could not be read, so it may have found something. Open the run to see.';
+const NO_REPLY = 'The run ended without a reply. Open the run to see.';
 
 /** Raise what the run has to say. Told again for the same run, nothing is pushed twice. */
 function reportRun(host: CloudHost, spec: PromptAutomationSpec, run: string, { left }: RunLeft): RunReport {
@@ -52,6 +59,7 @@ function reportRun(host: CloudHost, spec: PromptAutomationSpec, run: string, { l
   const output = command && (!command.quiet || !command.counted) ? outputOf(command) : null;
   const text = [output, posted && `The run posted:\n${posted}`].filter(Boolean).join('\n\n');
   let fresh = false;
+  let pushed = false;
   if (text) {
     // A finding is its own alert each time. A command that keeps failing the same way is said daily.
     const failing = command !== null && !command.counted;
@@ -61,12 +69,13 @@ function reportRun(host: CloudHost, spec: PromptAutomationSpec, run: string, { l
   }
   if (left?.missing.length) {
     const paths = left.missing.join('\n');
-    sayOfRun(host, spec, { key: `missing:${spec.id}`, title: `${spec.name} could not find files`, text: `A run in your cloud looked for these and did not find them:\n${paths}`, daily: true });
+    pushed = sayOfRun(host, spec, { key: `missing:${spec.id}`, title: `${spec.name} could not find files`, text: `A run in your cloud looked for these and did not find them:\n${paths}`, daily: true });
   }
 
   // A failure said before is not sent again; a finding is, and its operation's receipt keeps it one post.
   const send = posted !== null || (output !== null && (command!.counted || fresh));
-  if (!send || !spec.uses.postsTo) return { failed, post: null };
+  pushed ||= fresh;
+  if (!send || !spec.uses.postsTo) return { failed, post: null, pushed };
   const { title } = spec.uses.postsTo;
   const post = [
     `[Posted by the scheduled automation “${spec.name}” to “${title}”]`,
@@ -75,12 +84,14 @@ function reportRun(host: CloudHost, spec: PromptAutomationSpec, run: string, { l
     ...(posted ? [`The run posted:\n${fenced(posted)}`] : []),
     'Look into it with what this run was approved to read, and answer in two or three lines. Change nothing: if something should be done, say what and wait for the person.',
   ].join('\n\n');
-  return { failed, post };
+  return { failed, post, pushed };
 }
 
 /**
  * What the run left: its findings told and, from one that counted, its state
- * into the host's set. Null: it leaves nothing to ask for.
+ * into the host's set. A run whose turn ended with something to tell
+ * (`of.end.loud`) and pushed nothing else has its last words told. Null:
+ * nothing was asked for.
  */
 export async function takeBack(
   host: CloudHost,
@@ -88,22 +99,26 @@ export async function takeBack(
   workspaceId: string,
   note: PromptRunNote | null,
   counted: boolean,
-  stateNotKept?: (spec: PromptAutomationSpec, reason: string) => void,
+  of: { stateNotKept?: ((spec: PromptAutomationSpec, reason: string) => boolean | void) | undefined; end?: { loud: RunLoud | null } } = {},
 ): Promise<RunReport | null> {
-  if (!note || (!note.files && !spec.uses.postsTo)) return null;
+  if (!note) return null;
   const taken = await takeLeft(host, workspaceId, spec, note.run);
   const store = promptStore(host);
   if (host.locked || !store.holds(spec.id)) return null;
   const told = reportRun(host, spec, note.run, taken);
   const same = () => !host.locked && store.spec(spec.id) !== null && promptSpecHash(store.spec(spec.id)!) === note.sentAs;
+  let pushed = told.pushed;
   // Only under the approval it was sent under: one replaced since keeps nothing of this run's.
-  if (!counted || !note.files || !spec.uses.state.length || !same()) return told;
-  let why = taken.why;
-  try {
-    if (taken.left) why = store.files.keepState(spec, note.files, taken.left);
-  } catch (err) {
-    why = err instanceof Error ? err.message : 'it could not be taken';
+  if (counted && note.files && spec.uses.state.length && same()) {
+    let why = taken.why;
+    try {
+      if (taken.left) why = store.files.keepState(spec, note.files, taken.left);
+    } catch (err) {
+      why = err instanceof Error ? err.message : 'it could not be taken';
+    }
+    if (why && same() && of.stateNotKept?.(spec, why)) pushed = true;
   }
-  if (why && same()) stateNotKept?.(spec, why);
+  const loud = of.end?.loud;
+  if (loud && !pushed) replyOfRun(host, spec, note.run, taken.left?.reply ?? (loud === 'words' ? UNREAD : NO_REPLY));
   return told;
 }

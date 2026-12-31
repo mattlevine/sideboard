@@ -20,10 +20,13 @@ Raised by `host-prompt-automation-report.ts` from what the run left, never from 
 | Alert | When | Again |
 |---|---|---|
 | A finding | The command's output is not quiet, or the run posted to its chat | Each run |
+| The run's last words | The run did not end quietly and nothing else of it was pushed, with or without an approved command | Each run |
 | Its command failed | The approved command did not succeed. The run does not count, so no `did not run` alert is raised beside it | Once a day for the same output |
 | Did not run | As above, and where the approved command never ran or its output could not be read | Once a day for the same reason |
 | Could not find files | The run looked under the Mac's home for paths that are not there | Daily, while it happens |
 | Post not answered | The turn that answers a run's post failed or ran out of time | Daily, while it happens |
+
+**Every finding reaches the phone** (owner decision). A run is quiet only by the rule that brings its chat home quietly (`quietRun`): its turn ended well, it presented nothing, and its whole reply is `OK`. Anything else it wrote counts, a sentence before a tool call too, so a job that should stay silent has to ask for a bare `OK`. The workspace judges it as the turn ends: the end event carries `loud` (`words` or `none`, absent when quiet), so the judgment does not depend on what comes back after, and `run-return` carries the words. A failed turn is told as a failure; its reply is told too only where it is more than `OK`. A run cut off before its turn ended has no last words and is told as a failure alone. The words are told only where the run pushed nothing else: not beside a finding, a post, missing files, unkept state or its own `did not run`. So a run that fails the same way each time and writes a reply pushes each time, though `did not run` is said once a day. A run the host stopped waiting on for an answer has had the question's push; what it says once answered is in its chat and has no push of its own.
 
 State not kept says why the workspace could not collect it. **Behind your Mac** also covers a prompt automation: after 5 minutes of the Mac having newer files than the host holds, or a change that waits for the person's approval (`prompt-seen` with `unapproved`). Stopped is the same watch: a run whose command failed does not count towards it.
 

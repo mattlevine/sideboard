@@ -1,7 +1,7 @@
 import { maskTokens } from '../github/credentials.js';
 import { normalizeThinkingEffort, type ThinkingEffort } from '../../types/thinking-effort.js';
 import { PROMPT_ATTACHMENTS_MAX, type PromptAttachment } from '../automation/prompt-types.js';
-import { CANNOT_RUN_MAX_CHARS, PROMPT_RUN_PRINCIPAL, RUN_POST_MAX_CHARS, type PromptRunEnd, type PromptRunPayload } from './prompt-run-wire.js';
+import { CANNOT_RUN_MAX_CHARS, PROMPT_RUN_PRINCIPAL, quietRun, RUN_POST_MAX_CHARS, type PromptRunEnd, type PromptRunPayload, type RunLoud } from './prompt-run-wire.js';
 import { hasNoCheckout, type WorkspaceBoot, type WorkspaceEvent } from './wire.js';
 import type { OpContext } from './workspace-ops.js';
 import type { Chat, QueuedSend, Turn, WorkspaceStore, WsReceipt } from './workspace-store.js';
@@ -20,8 +20,10 @@ export type ChatSettings = { model: string | null; effort: ThinkingEffort | null
  * A run on its turn. `reset`: the checkout has still to go back to the default
  * branch. `files`: the digest of its bundle (run-folder-wire.ts), still to be laid out.
  * `postsTo`: the chat it may post to; `posted`: what it posted there.
+ * `shown`: it presented something. `loud` and `reply`: what its turn ended with,
+ * where that is something to tell (`PromptRunEnd.loud`).
  */
-export type TurnRun = { id: string; reset?: true; files?: string; cannot?: string; postsTo?: string; posted?: string };
+export type TurnRun = { id: string; reset?: true; files?: string; cannot?: string; postsTo?: string; posted?: string; shown?: true; loud?: RunLoud; reply?: string };
 
 /** A run still waiting for its turn, with what its message is started with. */
 export type QueuedRun = TurnRun & { settings: ChatSettings; attachments: PromptAttachment[] };
@@ -124,11 +126,22 @@ export function turnRun(sent: QueuedSend | undefined): { run?: TurnRun } {
   return { run: { id, ...(reset ? { reset } : {}), ...(files ? { files } : {}), ...(postsTo ? { postsTo } : {}) } };
 }
 
+/** What a run's turn ended with, kept on it as it ends, where that is something to tell. */
+export function runReply(turn: Turn, state: Turn['state'], messages: readonly { role: string; text: string }[]): { run?: TurnRun } {
+  const { run } = turn;
+  if (!run) return {};
+  const reply = [...messages].reverse().find((m) => m.role === 'agent' && m.text.trim())?.text;
+  // A turn that failed is told as a failure: of its words, only what is more than “OK”.
+  if (quietRun({ done: true, shown: run.shown === true, reply })) return { run };
+  if (reply !== undefined) return { run: { ...run, loud: 'words', reply: maskTokens(reply).slice(0, RUN_POST_MAX_CHARS) } };
+  return state === 'done' && !run.cannot ? { run: { ...run, loud: 'none' } } : { run };
+}
+
 /** What a run's turn adds to the body of the event that ends it. */
 export function runEnd(turn: Turn | undefined): { promptRun?: PromptRunEnd } {
   if (!turn?.run) return {};
-  const { id, cannot } = turn.run;
-  return { promptRun: { run: id, ...(cannot ? { cannot } : {}) } };
+  const { id, cannot, loud } = turn.run;
+  return { promptRun: { run: id, ...(cannot ? { cannot } : {}), ...(loud ? { loud } : {}) } };
 }
 
 /** The running turn of a chat: the last one, while it runs. */
@@ -167,6 +180,20 @@ export class PromptRunTurns {
   post(chatId: string, message: string): boolean {
     if (!this.postsTo(chatId)) return false;
     return this.update(chatId, (run) => ({ ...run, posted: [run.posted, maskTokens(message.trim())].filter(Boolean).join('\n\n').slice(0, RUN_POST_MAX_CHARS) }));
+  }
+
+  /** The running run's turn presented something: it is not a quiet one. */
+  shown(chatId: string): void {
+    this.update(chatId, (run) => ({ ...run, shown: true }));
+  }
+
+  /** The last words of a run's turn, where they are something to tell. */
+  reply(run: string): string | null {
+    for (const chat of this.store.allChats()) {
+      const turn = chat.turns.find((t) => t.run?.id === run);
+      if (turn) return turn.run!.reply ?? null;
+    }
+    return null;
   }
 
   /** What a run posted, over its turn. */

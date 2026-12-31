@@ -184,6 +184,107 @@ describe('a run that finished while the host was down', () => {
   });
 });
 
+describe('a run’s own words', () => {
+  it('pushes a finding said only in the reply of a run with no command', async () => {
+    const r = await rig();
+    await r.put();
+    r.says = 'Two widgets are out of stock.';
+    await fire(r, 1);
+    expect(told(r)).toEqual([{ kind: 'alert', title: 'Morning notes has an alert', text: 'Two widgets are out of stock.' }]);
+    expect(pushes(r, 'alert')).toBe(1);
+    expect(r.runsOf()[0]!.ok).toBe(true);
+    await fire(r, 2);
+    expect(pushes(r, 'alert')).toBe(2);
+  });
+
+  it('stays silent for a run that answers only OK', async () => {
+    const r = await rig();
+    await r.put();
+    await fire(r, 1);
+    expect(r.alerts()).toEqual([]);
+    expect(r.pushed).toEqual([]);
+    // Nor when what it left cannot be read: that it was quiet came with the turn’s end.
+    r.returns = () => null;
+    await fire(r, 2);
+    expect(r.alerts()).toEqual([]);
+  });
+
+  it('pushes what the agent says where the command was quiet, and once where the command was not', async () => {
+    const r = await rig();
+    await r.put(r.spec({ uses: CHECKS }));
+    r.says = 'The list it reads has not changed in a month.';
+    leaves(r, { command: printed('OK', { quiet: true }) });
+    await fire(r, 1);
+    expect(told(r).map((a) => a.text)).toEqual(['The list it reads has not changed in a month.']);
+    expect(pushes(r, 'alert')).toBe(1);
+    r.says = 'Two widgets are left.';
+    leaves(r, { command: printed('LOW: 2 widgets left') });
+    await fire(r, 2);
+    expect(pushes(r, 'alert')).toBe(2);
+    expect(told(r)).toHaveLength(2);
+  });
+
+  it('pushes the words of a run that fails again after its failure was said', async () => {
+    const r = await rig();
+    await r.put();
+    r.says = 'I stopped early: one list was already empty.';
+    r.behave = (stand, op) => stand.turn(op, 'failed');
+    await fire(r, 1);
+    expect(told(r).map((a) => a.title)).toEqual(['Morning notes did not run']);
+    expect(pushes(r, 'alert')).toBe(1);
+    await fire(r, 2);
+    expect(told(r).map((a) => a.title)).toEqual(['Morning notes has an alert', 'Morning notes did not run']);
+    expect(pushes(r, 'alert')).toBe(2);
+  });
+
+  it('pushes for a run that ended without a reply, and where its words did not come back', async () => {
+    const r = await rig();
+    await r.put();
+    r.says = '';
+    await fire(r, 1);
+    expect(told(r).map((a) => a.text)).toEqual([expect.stringContaining('without a reply')]);
+    r.says = 'Two widgets are out of stock.';
+    r.returns = () => null;
+    await fire(r, 2);
+    expect(told(r).map((a) => a.text)).toEqual([expect.stringContaining('could not be read'), expect.stringContaining('without a reply')]);
+    expect(pushes(r, 'alert')).toBe(2);
+  });
+});
+
+describe('one push for a run that did not end', () => {
+  it('pushes once for a run that is cut off', async () => {
+    const r = await rig();
+    await r.put();
+    r.behave = (stand, op) => stand.turn(op, 'running');
+    r.pass(2 * HOUR);
+    await sent(r, 1);
+    await settle();
+    r.pass(61 * MIN);
+    await recorded(r, 1);
+    await settle();
+    expect(told(r).map((a) => a.title)).toEqual(['Morning notes did not run']);
+    expect(pushes(r, 'alert')).toBe(1);
+  });
+
+  it('pushes the words of a run that finished while the host was down', async () => {
+    const r = await rig();
+    await r.put();
+    r.says = 'Two widgets are out of stock.';
+    r.behave = (stand, op) => stand.turn(op, 'running');
+    r.pass(2 * HOUR);
+    await sent(r, 1);
+    await settle();
+    const stand = [...r.stands.values()][0]!;
+    const op = r.ops()[0]!;
+    await r.restart(() => stand.turn(op, 'done'));
+    await settle();
+    r.tick();
+    await recorded(r, 1);
+    await until(() => pushes(r, 'alert') === 1, 5000, 'the words pushed');
+    expect(told(r).map((a) => a.text)).toEqual(['Two widgets are out of stock.']);
+  });
+});
+
 describe('what a run could not do', () => {
   it('names the files that were not there', async () => {
     const r = await rig();

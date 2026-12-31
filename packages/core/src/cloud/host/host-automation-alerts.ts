@@ -80,6 +80,9 @@ export const COMMAND_FAILED = 'its command did not succeed';
 const EXPECTED = new Set([STILL_WAITING, 'paused', 'deleted', 'its approval changed']);
 
 class HostAlerts {
+  /** By run, in this process: whether its recorded end pushed, and the words that wait for that. */
+  private readonly over = new Map<string, boolean>();
+  private readonly replies = new Map<string, { spec: PromptAutomationSpec; text: string }>();
   readonly store: HostAlertStore;
   private checked = Number.NEGATIVE_INFINITY;
   /** Started, or back from a hold, since the last look. */
@@ -219,9 +222,26 @@ class HostAlerts {
     this.raise(index, { key: `state:${grant.id}`, kind: 'alert', grant, title: `${grant.name} did not keep its state`, text, repeatMs: this.eachDay });
   }
 
-  /** A prompt run counted and the state it left was not taken. */
-  onPromptStateNotKept(spec: PromptAutomationSpec, reason: string): void {
-    this.update((index) => this.stateNotKept(index, spec, reason));
+  /** A prompt run counted and the state it left was not taken. True: it was pushed. */
+  onPromptStateNotKept(spec: PromptAutomationSpec, reason: string): boolean {
+    return this.update((index) => {
+      this.stateNotKept(index, spec, reason);
+      return this.pushes.length > 0;
+    });
+  }
+
+  /**
+   * A run's last words, where it did not end quietly and nothing it left was
+   * pushed. Told once its end is recorded, and not where that pushed.
+   */
+  replyOfRun(spec: PromptAutomationSpec, run: string, text: string): void {
+    const pushed = this.over.get(run);
+    if (pushed === undefined) this.replies.set(run, { spec, text });
+    else if (!pushed) this.update((index) => this.sayReply(index, spec, run, text));
+  }
+
+  private sayReply(index: AlertIndex, spec: PromptAutomationSpec, run: string, text: string): void {
+    this.raise(index, { key: `reply:${spec.id}:${run}`, kind: 'alert', grant: spec, title: `${spec.name} has an alert`, text });
   }
 
   /** Something a prompt run has to tell. True: it was pushed. */
@@ -271,6 +291,11 @@ class HostAlerts {
         }
       }
       index.runs.unshift({ run: key, automationId: spec.id, at: now, ok, quiet: ok, error: why, alertId, loud: 0, approved: promptSpecHash(spec) });
+      const reply = this.replies.get(outcome.run);
+      this.replies.delete(outcome.run);
+      if (reply && this.pushes.length === 0) this.sayReply(index, reply.spec, outcome.run, reply.text);
+      this.over.set(outcome.run, this.pushes.length > 0);
+      if (this.over.size > 200) this.over.delete(this.over.keys().next().value!);
     });
   }
 
@@ -453,8 +478,10 @@ export const responderHooks = (host: CloudHost, alertId: string) => ({
 export const onPromptRunEnded = (host: CloudHost, spec: PromptAutomationSpec, outcome: AutomationOutcome, said = false): void =>
   alertsOf(host).onPromptRunEnded(spec, outcome, said);
 
-export const onPromptStateNotKept = (host: CloudHost, spec: PromptAutomationSpec, reason: string): void =>
+export const onPromptStateNotKept = (host: CloudHost, spec: PromptAutomationSpec, reason: string): boolean =>
   alertsOf(host).onPromptStateNotKept(spec, reason);
+
+export const replyOfRun = (host: CloudHost, spec: PromptAutomationSpec, run: string, text: string): void => alertsOf(host).replyOfRun(spec, run, text);
 
 export const sayOfRun = (host: CloudHost, spec: PromptAutomationSpec, said: { key: string; title: string; text: string; daily?: boolean }): boolean =>
   alertsOf(host).sayOfRun(spec, said);

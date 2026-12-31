@@ -26,7 +26,7 @@ import { CLOUD_HARNESSES } from '../harnesses.js';
 import { readWorkspacePage } from '../client/queue-client.js';
 import type { CloudNotice } from '../client/mcp-asks.js';
 import { visibleRows, type CloudChatView, type CloudRow } from '../workspace-rows.js';
-import { RESPONSE_CHAT_PREFIX } from '../workspace/prompt-run-wire.js';
+import { quietRun, RESPONSE_CHAT_PREFIX } from '../workspace/prompt-run-wire.js';
 
 /** How often the run chats are looked at. */
 export const RUN_CHATS_EVERY_MS = 30_000;
@@ -52,9 +52,6 @@ export function inert(text: string): string {
     .replace(/~{3,}(?=[ \t]*[^\s~])/g, '$&text ')
     .replace(/!+(?=[[<])/g, '');
 }
-
-/** A reply that says only that nothing was found. */
-const quietReply = (text: string): boolean => /^\s*ok[.!]?\s*$/i.test(text);
 
 export interface RunChatsDeps {
   client: () => CloudClient | null;
@@ -190,7 +187,7 @@ export function macRunChats(deps: RunChatsDeps) {
     const { chatId } = chat;
     const posts = isPosts(chatId);
     const reply = [...read.messages].reverse().find((m) => m.role === 'agent' && m.text.trim());
-    const quiet = !posts && chat.turn?.state === 'done' && !read.lastError && !chat.docs?.length && !chat.notes?.length && reply !== undefined && quietReply(reply.text);
+    const quiet = !posts && quietRun({ done: chat.turn?.state === 'done' && !read.lastError, shown: Boolean(chat.docs?.length || chat.notes?.length), reply: reply?.text });
     const keep = !quiet || lastFive.has(chatId);
     const upto = keep ? bring(automationId, chat, read, quiet, readLedger()[chatId]?.upto) : undefined;
     note(chatId, { automation: automationId, kept: keep, ...(posts ? { turn: chat.turn?.turnId, upto } : {}) });

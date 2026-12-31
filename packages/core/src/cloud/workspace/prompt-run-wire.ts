@@ -42,9 +42,25 @@ export const RESPONSE_CHAT_PREFIX = 'resp_';
 /** What one run posts, over all its calls. It goes back with the run's return, never the journal. */
 export const RUN_POST_MAX_CHARS = 20_000;
 
+/**
+ * A run with nothing to say: its turn ended well, it showed nothing, and its
+ * reply is only that nothing was found. The one rule for which run chats come
+ * home quietly and which runs push nothing for their reply.
+ */
+export const quietRun = (run: { done: boolean; shown: boolean; reply: string | undefined }): boolean =>
+  run.done && !run.shown && run.reply !== undefined && /^\s*ok[.!]?\s*$/i.test(run.reply);
+
+export type RunLoud = 'words' | 'none';
+
 /** Added to the body of the `turn` event that ends a run's turn. */
 export type PromptRunEnd = {
   run: string;
+  /**
+   * Set where the turn's end is something to tell (`quietRun`): `words`, it
+   * wrote something other than that nothing was found, or presented something;
+   * `none`, it ended well and wrote nothing. Absent: nothing to tell.
+   */
+  loud?: RunLoud;
   /** `automation_cannot_run`: why the run could not do its work. It does not count. */
   cannot?: string;
 };

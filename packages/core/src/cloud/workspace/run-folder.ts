@@ -76,6 +76,8 @@ export type RunFoldersDeps = {
   counted(run: string): boolean | null;
   /** What a run posted to its chat. */
   posted?(run: string): string | null;
+  /** The last words of a run's turn (`RunReturn.reply`). */
+  reply?(run: string): string | null;
   /** A turn is running or about to: nothing of the agent's is ended. */
   working(): boolean;
   /** Its files are being collected: the machine is not idle. */
@@ -307,7 +309,8 @@ export class RunFolders {
     if (unread && !command) return { ok: false, error: 'what the run left could not be read' };
     const problem = unread ? 'what the run left could not be read' : got?.problem;
     const posted = this.deps.posted?.(run);
-    const answer: RunReturn = { v: 2, run, state: got?.state ?? null, command, missing: got?.missing ?? [], ...(problem ? { problem } : {}), ...(posted ? { posted } : {}) };
+    const reply = this.deps.reply?.(run);
+    const answer: RunReturn = { v: 2, run, state: got?.state ?? null, command, missing: got?.missing ?? [], ...(problem ? { problem } : {}), ...(posted ? { posted } : {}), ...(reply ? { reply } : {}) };
     const parts = runParts(answer);
     const data = Number.isInteger(part) ? parts[part] : undefined;
     return data === undefined ? { ok: false, error: 'no such part' } : { ok: true, parts: parts.length, data };

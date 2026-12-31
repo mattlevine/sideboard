@@ -12,7 +12,7 @@ import { promptRunLimitMs, promptSpecHash } from '../automation/prompt-spec.js';
 import type { PromptAutomationSpec } from '../automation/prompt-types.js';
 import type { AutomationOccurrence } from '../automation/types.js';
 import { SIGN_IN_LABELS, isSignInService } from '../sign-in.js';
-import { PROMPT_RUN_OP, PROMPT_RUN_PRINCIPAL, promptRunEndOf, type PromptRunPayload } from '../workspace/prompt-run-wire.js';
+import { PROMPT_RUN_OP, PROMPT_RUN_PRINCIPAL, promptRunEndOf, type PromptRunPayload, type RunLoud } from '../workspace/prompt-run-wire.js';
 import type { CloudHost } from './cloud-host.js';
 import { onJournaled } from './host-asks.js';
 import type { AutomationOutcome } from './host-automation-lead.js';
@@ -49,17 +49,17 @@ export type PromptRunOptions = {
   /** Tests: how long before a lost answer is asked for again. */
   retryMs?: number;
   /** A run counted and its state could not be kept, so the next starts from the older one. */
-  stateNotKept?: (spec: PromptAutomationSpec, reason: string) => void;
+  stateNotKept?: (spec: PromptAutomationSpec, reason: string) => boolean | void;
 };
 
 /** How a run's turn ended. `said`: the reason is the model's words, not the host's. */
-type End = NonNullable<ReturnType<typeof promptRunEndOf>> & { said: boolean };
+type End = NonNullable<ReturnType<typeof promptRunEndOf>> & { said: boolean; loud: RunLoud | null };
 
 function endOf(body: Record<string, unknown>): End | null {
   const end = promptRunEndOf(body);
   if (!end) return null;
-  const cannot = (body.promptRun as { cannot?: unknown }).cannot;
-  return { ...end, said: typeof cannot === 'string' && cannot !== '' };
+  const { cannot, loud } = body.promptRun as { cannot?: unknown; loud?: unknown };
+  return { ...end, said: typeof cannot === 'string' && cannot !== '', loud: loud === 'words' || loud === 'none' ? loud : null };
 }
 
 /** The chat a run's firing talks in, new each time. */
@@ -162,7 +162,7 @@ export class PromptRuns {
     const spec = promptStore(this.host).spec(id);
     // Its state is asked for before the machine stops; the next firing waits for both.
     this.whileStopping(id, async () => {
-      const told = spec && (await takeBack(this.host, spec, workspaceId, note, end.counted, this.o.stateNotKept));
+      const told = spec && (await takeBack(this.host, spec, workspaceId, note, end.counted, { ...this.o, end }));
       if (told?.post) await sendUnwaited(this.host, spec!, run, workspaceId, told.post, this.o.retryMs ?? RETRY_MS);
       await this.stopIfIdle(workspaceId);
     });
@@ -225,7 +225,7 @@ export class PromptRuns {
       const end = await Promise.race([workspaceId === null ? this.fire(a, spec, ended) : this.follow(a, spec, workspaceId, ended), halted]);
       a.done = true;
       // Not raced: the turn is over, so only what it left is asked for.
-      const told = await takeBack(this.host, spec, a.workspaceId!, a.note, end.counted, this.o.stateNotKept);
+      const told = await takeBack(this.host, spec, a.workspaceId!, a.note, end.counted, { ...this.o, end });
       if (told?.post && !a.halted) {
         const answered = new Promise<End>((settle) => (a.post = { run: postRunOf(a.run), settle }));
         await answerPost(this.host, spec, a.run, a.workspaceId!, told.post, { wait: () => this.pause(a), answered, halted });

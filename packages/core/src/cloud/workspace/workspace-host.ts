@@ -8,7 +8,7 @@ import { DeviceTrust } from './device-trust.js';
 import { waitForGithubTrust } from './github-ca.js';
 import type { HarnessCommand } from './harness-launch.js';
 import { noteSignIns } from './model-gate.js';
-import { PromptRunTurns, runEnd, turnRun, type SendExtras } from './prompt-run.js';
+import { PromptRunTurns, runEnd, runReply, turnRun, type SendExtras } from './prompt-run.js';
 import { RunFolders, runSteps } from './run-folder.js';
 import type { WorkspaceHostOptions } from './workspace-host-options.js';
 import { handover, type Handover } from './handover.js';
@@ -88,7 +88,7 @@ export class WorkspaceHost {
       storeDir: opts.storeDir,
       ops: opts.runFolder,
       say: this.say,
-      counted: (run) => this.runs.counted(run), posted: (run) => this.runs.posted(run),
+      counted: (run) => this.runs.counted(run), posted: (run) => this.runs.posted(run), reply: (run) => this.runs.reply(run),
       working: () => this.running.size > 0 || this.repo.setup.running,
       busy: (on) => void (this.idleSince = on || this.running.size > 0 ? null : this.now()),
     });
@@ -140,7 +140,7 @@ export class WorkspaceHost {
       dir: opts.storeDir,
       desk: this.asks,
       // A `row` entry: every cloud host journals it, and an older reader ignores what it does not know.
-      show: (chatId, shown) => this.forward(this.store.commit(() => ({ events: [['row', { chatId, ...shown }]] }))),
+      show: (chatId, shown) => (this.runs.shown(chatId), this.forward(this.store.commit(() => ({ events: [['row', { chatId, ...shown }]] })))),
       repo: this.repo,
       runs: this.runs,
       spawn,
@@ -421,7 +421,7 @@ export class WorkspaceHost {
       this.store.commit(() => {
         const chat = this.store.chat(chatId)!;
         const t = chat.turns.find((x) => x.turnId === slot.turnId);
-        if (t) Object.assign(t, { state, endedAt: this.now(), exitCode, ...(slot.launchId ? { launchId: slot.launchId } : {}) });
+        if (t) Object.assign(t, { state, endedAt: this.now(), exitCode, ...(slot.launchId ? { launchId: slot.launchId } : {}) }, runReply(t, state, this.store.messages(chatId)));
         this.store.upsertChat(chat);
         return { events: [['turn', { chatId, turnId: slot.turnId, state, planMode: this.chats.planMode(chatId), ...runEnd(t) }]] };
       }),
