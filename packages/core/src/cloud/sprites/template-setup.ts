@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { HARNESS_INSTALL_STEP } from '../harness-pins.js';
+import { CONNECTION_CLI_INSTALL_STEP, HARNESS_INSTALL_STEP } from '../harness-pins.js';
 import { AGENT_COMMAND } from '../workspace/wire.js';
 import { SPRITE_BOOT_DIR } from './boot-key.js';
 import type { SpritesApi } from './sprites-api.js';
@@ -64,7 +64,7 @@ usermod -aG sbsvc sideboard && usermod -aG sbsvc egress
 # mise's installed binary, not its shim (first on PATH on a Sprite, and it needs mise's env); else whatever node is on PATH.
 NODE="$(ls -d /usr/local/share/mise/installs/node/*/bin/node 2>/dev/null | sort -V | tail -1)"; [ -n "$NODE" ] || NODE="$(command -v node)"
 [ "$NODE" = /usr/local/bin/node ] || ln -sf "$(readlink -f "$NODE")" /usr/local/bin/node
-${HARNESS_INSTALL_STEP}rm -rf /app && mkdir -p /app && tar -xzf "${bundle.path}" -C /app && chown -R root:root /app && chmod -R go-w /app
+${HARNESS_INSTALL_STEP}${CONNECTION_CLI_INSTALL_STEP}rm -rf /app && mkdir -p /app && tar -xzf "${bundle.path}" -C /app && chown -R root:root /app && chmod -R go-w /app
 test -f /app/dist/service.js && test -f /app/dist/sprites-supervisor.js && test -f /app/dist/rekey.js
 mkdir -p /work "${SPRITE_BOOT_DIR}" && chmod 0755 /work "${SPRITE_BOOT_DIR}"
 printf '%s\\n' 'Defaults:sideboard !use_pty, !lecture, env_reset' 'sideboard ALL=(agent) NOPASSWD: ${AGENT_COMMAND.join(' ')}' > /etc/sudoers.d/sideboard

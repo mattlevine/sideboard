@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import { toB64url } from '../encoding.js';
-import type { VaultItem } from './host-store.js';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
 import { MCP_ID } from './mcp-broker.js';
 import { forwardRefusal } from './forward-gate.js';
@@ -14,6 +13,7 @@ import type { CloudHost } from './cloud-host.js';
 import type { ControlConnection, LaunchRelease, MachineRecord } from './router.js';
 import { signLease } from './launch-bearers.js';
 import { addGithubPlaceholder } from '../github/credentials.js';
+import { connectionsWelcome, serveConnections } from './connection-inject.js';
 import { releasableItems, slotOwnerOf } from './launch-release.js';
 import { runAllowance } from './host-prompt-automation-release.js';
 import { signInRejected, withSignIn } from './host-sign-in.js';
@@ -76,7 +76,7 @@ export class HostWorkspaces {
     deps: WorkspaceDeps = {},
   ) {
     this.deps = { preview: true, ...deps };
-    host.launchEnvProvider = withSignIn(host, (machine, req, launchId) => this.releaseLaunchEnv(machine, req, launchId), this.deps.codex);
+    host.launchEnvProvider = serveConnections(host, withSignIn(host, (machine, req, launchId) => this.releaseLaunchEnv(machine, req, launchId), this.deps.codex));
     // An MCP launch ends with its router binding: launch-ended, a dropped connection, revoke, Lock.
     host.router.bearers.onEnd((ended) => {
       for (const b of ended) {
@@ -133,7 +133,7 @@ export class HostWorkspaces {
   }
 
   private releasable(row: WorkspaceRow, owner: string | null, asked: string): { env: Record<string, string>; withheld: string[] } {
-    return releasableItems(this.host.store.vault().items as VaultItem[], row, owner, new Set(this.host.state.revoked), Boolean(this.deps.preview), asked, runAllowance(this.host, row)?.projectKeys);
+    const { items, retiredConnections } = this.host.store.vault(); return releasableItems(items, row, owner, new Set(this.host.state.revoked), Boolean(this.deps.preview), asked, retiredConnections, runAllowance(this.host, row)?.projectKeys);
   }
 
   private readonly kinds = new MachineKinds();
@@ -263,7 +263,7 @@ export class HostWorkspaces {
           workspaceId: m.workspaceId,
           project: m.project,
           machineId: m.machineId,
-          boot: host.boot, maxAskBytes: MAX_ASK_EVENT_BODY,
+          boot: host.boot, maxAskBytes: MAX_ASK_EVENT_BODY, ...connectionsWelcome(host),
           journaled: Object.entries(heads).map(([wgen, lastSeq]) => ({ wgen, lastSeq })),
         });
         host.sendDevices(conn); // before any operation: a signed answer is checked against it

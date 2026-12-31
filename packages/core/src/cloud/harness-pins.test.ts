@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { BRIGHTSY_VERSION, CLAUDE_CODE_VERSION, CODEX_VERSION, COPILOT_VERSION, CURSOR_SDK_VERSION, HARNESS_INSTALL_STEP, HARNESS_PREFIX, OPENCODE_VERSION } from './harness-pins.js';
+import { BRIGHTSY_VERSION, CLAUDE_CODE_VERSION, CODEX_VERSION, CONNECTION_CLI_INSTALL_STEP, CONNECTION_CLI_PREFIX, COPILOT_VERSION, CURSOR_SDK_VERSION, HARNESS_INSTALL_STEP, HARNESS_PREFIX, OPENCODE_VERSION, SUPABASE_CLI_VERSION, VERCEL_CLI_VERSION } from './harness-pins.js';
 import { CLOUD_HARNESS_IDS } from './harnesses.js';
 import { hostSetupScript } from './sprites/host-sprite.js';
 import { bundleDigest, templateSetupScript } from './sprites/template-setup.js';
@@ -88,6 +88,16 @@ describe('SL0 and H0: pinned harness CLIs', () => {
 
 it('the template script still fits in one exec argument', () => {
     expect(Buffer.byteLength(templateSetupScript(bundle))).toBeLessThanOrEqual(EXEC_ARG_MAX);
+  });
+
+  it('workspace machines, and only they, also get the pinned Vercel and Supabase CLIs', () => {
+    expect(templateSetupScript(bundle)).toContain(CONNECTION_CLI_INSTALL_STEP);
+    expect(hostSetupScript(bundle)).not.toContain(CONNECTION_CLI_PREFIX);
+    const workspace = dockerfile('workspace');
+    expect(workspace).toContain(`ARG VERCEL_CLI_VERSION=${VERCEL_CLI_VERSION}\n`);
+    expect(workspace).toContain(`ARG SUPABASE_CLI_VERSION=${SUPABASE_CLI_VERSION}\n`);
+    expect(workspace).toContain('npm install -g --omit=dev "vercel@${VERCEL_CLI_VERSION}" "supabase@${SUPABASE_CLI_VERSION}"');
+    expect(dockerfile('cloud-host')).not.toContain('VERCEL_CLI_VERSION');
   });
 
   it('the cloud host and workspace images install the same pins', () => {

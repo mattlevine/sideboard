@@ -232,6 +232,7 @@ export class WorkspaceHost {
         }
         this.hostBoot = msg.boot;
         this.hostAskLimit = typeof msg.maxAskBytes === 'number' ? msg.maxAskBytes : null;
+        this.opts.onConnections?.(msg.connections === true); // before anything of this connection runs
         this.connected = true;
         this.send({ type: 'ready' });
         this.reportIdle();

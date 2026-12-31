@@ -10,6 +10,7 @@ import { PLACEHOLDER_PREFIX } from './wire.js';
  * No sign-in or token Sideboard holds goes in: no harness credential under any
  * name a harness reads (a project's own key of that name included), no GitHub
  * placeholder, and no MCP or router bearer (the last two are never in `env`).
+ * A connected account's placeholder does (§28): it is good at the host only.
  * The project's other released keys do, as a run script on the Mac has its
  * Settings → Environment.
  */
@@ -21,6 +22,8 @@ export function setupEnv(input: {
   base: Record<string, string>;
   released: Record<string, string>;
   trust: Record<string, string>;
+  /** §28: names in `released` that hold a connected account's placeholder, which setup has as a turn does. */
+  connections?: string[] | undefined;
   checkoutDir: string;
   rootDir: string;
   name: string;
@@ -31,6 +34,7 @@ export function setupEnv(input: {
   const out: Record<string, string> = {
     ...kept(input.base),
     ...kept(input.released),
+    ...Object.fromEntries((input.connections ?? []).flatMap((name) => (input.released[name] === undefined ? [] : [[name, input.released[name]!]]))),
     ...input.trust,
     GIT_TERMINAL_PROMPT: '0',
     // `pnpm` and `yarn` come through corepack, which must not stop to ask before it fetches one.

@@ -310,6 +310,69 @@ describe('S1: connected tokens are shared with a cloud that takes them', { timeo
     expect(mac.status().connections.notice).toBe(false);
   });
 
+  it('holds one connected while the notice is showing until Got it too', async () => {
+    const { mac } = await approved();
+    await connectOptionalService({ id: 'vercel', token: vercel });
+    await mac.syncSecrets();
+    expect(mac.status().connections.notice).toBe(true);
+    await connectOptionalService({ id: 'supabase', token: supabase });
+    await mac.syncSecrets();
+    expect(items()).toEqual([]);
+    expect(inOutbox(mac)).toEqual([]);
+    expect(row(mac, 'supabase')).toEqual({ state: 'pending', reason: 'Waiting for Got it.' });
+    expect(mac.status().connections.title).toBe('Your Vercel and Supabase connections will be shared with your cloud');
+    mac.connections.ackNotice();
+    await until(() => Boolean(onHost('connector:vercel') && onHost('connector:supabase')), 5000, 'sent after Got it');
+  });
+
+  it('holds a token put in the place of one the person shared while the notice shows', async () => {
+    const { mac } = await approved();
+    await connectOptionalService({ id: 'vercel', token: vercel });
+    await mac.syncSecrets();
+    await mac.connections.share('vercel');
+    await until(() => onHost('connector:vercel')?.value === vercel, 5000, 'the person chose this one');
+
+    disconnectOptionalService('vercel');
+    await until(() => !onHost('connector:vercel'), 5000, 'revoked');
+    const next = `made-up-vercel-${canary()}`;
+    await connectOptionalService({ id: 'vercel', token: next });
+    await mac.syncSecrets();
+    expect(onHost('connector:vercel')).toBeUndefined();
+    expect(inOutbox(mac)).toEqual([]);
+    expect(row(mac, 'vercel')).toEqual({ state: 'pending', reason: 'Waiting for Got it.' });
+    expect(mac.status().connections.notice).toBe(true);
+    mac.connections.ackNotice();
+    await until(() => onHost('connector:vercel')?.value === next, 5000, 'sent after Got it');
+  });
+
+  it.each([
+    ['marked This Mac only', () => setConnectionMacOnly('vercel', true)],
+    ['waiting for Got it', () => {}],
+  ])('takes back a key that holds a token %s, once the host takes connections', async (_what, choose) => {
+    connected();
+    setEnvVar({ key: 'VERCEL_COPY', value: `Bearer ${vercel}`, scope: 'account' });
+    setEnvVar({ key: 'OTHER', value: 'plain', scope: 'account' });
+    hosts.listed = false;
+    await approved(['env::VERCEL_COPY', 'env::OTHER']);
+    expect(items().map((i) => i.id).sort()).toEqual(['env::OTHER', 'env::VERCEL_COPY']);
+
+    hosts.listed = true;
+    choose();
+    const mac = await restarted();
+    await mac.syncSecrets();
+    await until(() => !onHost('env::VERCEL_COPY'), 5000, 'taken back');
+    expect(revoked('env::VERCEL_COPY', 1)).toBe(true);
+    // The host never got the connection, so only the Mac could tell.
+    expect(onHost('connector:vercel')).toBeUndefined();
+    expect(onHost('env::OTHER')?.value).toBe('plain');
+    expect(mac.candidates().find((c) => c.key === 'VERCEL_COPY')).toMatchObject({ pushed: false, leftOut: true });
+
+    // Without the token in it, it goes again.
+    setEnvVar({ key: 'VERCEL_COPY', value: 'rotated-away', scope: 'account' });
+    await mac.syncSecrets();
+    await until(() => onHost('env::VERCEL_COPY')?.value === 'rotated-away', 5000, 'sent again');
+  });
+
   it('waits for Got it when the approval had no connection to show', async () => {
     const { mac } = await approved();
     await connectOptionalService({ id: 'vercel', token: vercel });

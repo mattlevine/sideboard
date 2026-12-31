@@ -179,7 +179,7 @@ describe('who a reset and keys are for', () => {
     const items = [key('VERCEL_TOKEN'), key('SUPABASE_ACCESS_TOKEN'), key('WIDGET_TOKEN')];
     // The approval names every one of them, so what is kept back is kept back for another reason.
     const named = items.map((i) => i.name);
-    const names = (over: Partial<WorkspaceRow>) => Object.keys(releasableItems(items, { project: 'proj_1', ...over } as WorkspaceRow, null, new Set(), false, undefined, named).env).sort();
+    const names = (over: Partial<WorkspaceRow>) => Object.keys(releasableItems(items, { project: 'proj_1', ...over } as WorkspaceRow, null, new Set(), false, undefined, undefined, named).env).sort();
     expect(names({ kind: 'automation', promptAutomation: { id: 'p1', macPath: null, sealed: false } })).toEqual(['WIDGET_TOKEN']);
     expect(names({})).toEqual(['SUPABASE_ACCESS_TOKEN', 'VERCEL_TOKEN', 'WIDGET_TOKEN']);
   });
@@ -190,7 +190,7 @@ describe('who a reset and keys are for', () => {
     const row = (over: Partial<WorkspaceRow>) => ({ project: 'proj_1', repo: 'example/widgets', ...over }) as WorkspaceRow;
     // Named by the approval, or a run gets none of them.
     const named = items.map((i) => i.name);
-    const names = (over: Partial<WorkspaceRow>) => Object.keys(releasableItems(items, row(over), null, new Set(), false, undefined, named).env).sort();
+    const names = (over: Partial<WorkspaceRow>) => Object.keys(releasableItems(items, row(over), null, new Set(), false, undefined, undefined, named).env).sort();
     const promptAutomation = { id: 'p1', macPath: null, sealed: false };
     expect(names({ kind: 'automation', promptAutomation })).toEqual(['MINE', 'SHARED']);
     expect(names({ kind: 'orchestration', promptAutomation })).toEqual([]);

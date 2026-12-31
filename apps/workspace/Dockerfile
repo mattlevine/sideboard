@@ -31,6 +31,10 @@ ARG OPENCODE_VERSION=1.19.6
 ARG COPILOT_VERSION=1.0.129
 ARG BRIGHTSY_VERSION=0.1.12
 ARG CURSOR_SDK_VERSION=1.7.0
+# The Vercel and Supabase CLIs a connected account is used through (§28). The test image can have them without the harnesses.
+ARG CONNECTION_CLIS=${HARNESSES}
+ARG VERCEL_CLI_VERSION=69.11.1
+ARG SUPABASE_CLI_VERSION=3.8.0
 # The base image's npm bundles packages with known advisories: a newer npm, plus the tar
 # patch that release does not carry yet (docs/system/dependency-security.md).
 ARG NPM_VERSION=11.21.3
@@ -56,6 +60,7 @@ RUN npm install -g "npm@${NPM_VERSION}" \
  && tar -xzf "tar-${NPM_TAR_VERSION}.tgz" -C /usr/local/lib/node_modules/npm/node_modules/tar --strip-components=1 \
  && rm "tar-${NPM_TAR_VERSION}.tgz" && npm cache clean --force
 RUN if [ "$HARNESSES" = "1" ]; then npm install -g --omit=dev "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" "opencode-ai@${OPENCODE_VERSION}" "@github/copilot@${COPILOT_VERSION}" "@brightsy/cli@${BRIGHTSY_VERSION}" "@cursor/sdk@${CURSOR_SDK_VERSION}" && npm cache clean --force; fi
+RUN if [ "$CONNECTION_CLIS" = "1" ]; then npm install -g --omit=dev "vercel@${VERCEL_CLI_VERSION}" "supabase@${SUPABASE_CLI_VERSION}" && npm cache clean --force; fi
 COPY --from=build /out /app
 # A repo's setup script runs here, and many call pnpm or yarn: corepack's shims fetch the version the repo pins.
 RUN corepack enable

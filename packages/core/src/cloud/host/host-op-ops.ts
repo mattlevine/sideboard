@@ -17,6 +17,7 @@ import { parseCodexAuth } from '../codex-auth.js';
 import { codexSignIns } from './codex-sign-in.js';
 import { keepFirstMessage } from './first-message.js';
 import { dismissUnsent } from './host-chats.js';
+import { retireConnections } from './connection-release.js';
 
 export const NO_WORKSPACES_REASON = 'Your cloud host has no workspaces yet. Run sideboard cloud deploy --workspaces on the Mac that deployed it.';
 
@@ -127,6 +128,8 @@ export function handleOp(host: CloudHost, channel: string, row: HostSessionRow, 
         const i = vault.items.findIndex((v) => v.id === item.id);
         if (i >= 0 && vault.items[i]!.version >= item.version) refused.push({ id: item.id, reason: 'not newer than the stored version' });
         else {
+          // A new token leaves the old one valid at the vendor: it stays withheld from launches.
+          if (i >= 0 && vault.items[i]!.value !== item.value) vault.retiredConnections = retireConnections(vault, [vault.items[i]!]).retiredConnections;
           if (i >= 0) vault.items[i] = item;
           else vault.items.push(item);
           stored.push(item.id);
