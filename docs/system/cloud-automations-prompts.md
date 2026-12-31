@@ -1,6 +1,6 @@
 # Prompt automations in the person's cloud
 
-**Nothing is switched on:** no shipped host lists `prompt-automations` (`PROMPT_AUTOMATIONS_FEATURE`), so no Mac sends anything about a prompt automation and no screen shows the switch; the feature stays off until its last slice. The cloud host's side and the workspace's are built ([The cloud host](#the-cloud-host), [In the workspace](#in-the-workspace)). The Mac can fire and record one that is switched on (below); nothing can switch one on yet.
+**Nothing is switched on:** no shipped host lists `prompt-automations` (`PROMPT_AUTOMATIONS_FEATURE`), so no Mac sends anything about a prompt automation and no screen shows the switch; the feature stays off until its last slice. The cloud host's side, the workspace's and the Mac's are built ([The cloud host](#the-cloud-host), [In the workspace](#in-the-workspace), [cloud-automations-mac.md](cloud-automations-mac.md)). The host cannot post to a chat yet, and makes no [trial run](#the-trial-run), so none would arm.
 
 Command automations can already run in the person's cloud ([cloud-automations-sandbox.md](cloud-automations-sandbox.md)). This is the same choice for prompt automations: the switch **Continue in cloud when the Mac is closed** (`cloud/automation/cloud-switch.ts`), off by default, on both kinds. The cloud is the backup: the Mac runs an automation while it can.
 
@@ -18,7 +18,7 @@ Command automations can already run in the person's cloud ([cloud-automations-sa
 
 ## What a run uses
 
-The Mac works this out ([cloud-automations-inventory.md](cloud-automations-inventory.md), `RunInventory`, `TakeInventory`) and is to show it once, as the approval; nothing calls it yet. `RunUses` is part of the signed spec. `parseRunUses` takes it on every side.
+The Mac works this out ([cloud-automations-inventory.md](cloud-automations-inventory.md), `RunInventory`, `TakeInventory`) and shows it once, as the approval ([cloud-automations-mac.md](cloud-automations-mac.md)). `RunUses` is part of the signed spec. `parseRunUses` takes it on every side.
 
 | Field | What |
 |---|---|
@@ -95,11 +95,11 @@ Ask `hasNoCheckout(kind)`, never whether there is a kind: an `automation` worksp
 - **Recorded when the turn ends**, as every prompt automation is ([Run results](architecture.md#run-results)). `done(true)` only for a run that counts. A restart closes the claim through the gate's own ledger (`unknown`), so only the Mac's run row is left to settle. A run another live process holds is left to it for an hour (the longest a claim lasts), in case its process id was reused.
 - `run.ended` is ignored: a turn is never stopped for it.
 - A claim that moves a firing time calls `changed` (`cloud/automation/mac-wiring.ts`), which arms both kinds.
-- **What is claimed** (`cloud/automation/mac-prompt-source.ts`): an enabled schedule whose `PromptCloudRecord` (`store/schedule-prompt-cloud.ts`, `automation-prompt-cloud.json`) has a `hostSpec`. The sync writes `hostSpec` from the host's rows, only for one that is `ready`, not paused, and matches the spec's hash. `recordedCloudAutomations` sets `claimsPrompts`, so the host fires only for a Mac that asks. Nothing writes an approval yet; whoever does calls `rememberPromptRows` with the host's rows after a command too.
+- **What is claimed** (`cloud/automation/mac-prompt-source.ts`): an enabled schedule whose `PromptCloudRecord` (`store/schedule-prompt-cloud.ts`, `automation-prompt-cloud.json`) has a `hostSpec`. The sync writes `hostSpec` from the host's rows, only for one that is `ready`, not paused, and matches the spec's hash. `recordedCloudAutomations` sets `claimsPrompts`, so the host fires only for a Mac that asks. The sync (`mac-prompt-sync.ts`) calls `rememberPromptRows` with the host's rows after each pass.
 
 **Project:** `ScheduledTask.projectPath`, a registered project's path, or null (`store/schedule-project.ts`). `scheduleProjectPath` gives what a cloud run would check out: the chat's project for a chat target. The app's field (`AutomationProject.tsx`) shows only when the host lists `prompt-automations`; MCP `create_schedule` / `update_schedule` take `project`, and the CLI `schedule add --project`. It does not change the run on the Mac.
 
-A claim on the Mac exists only in the desktop app. `run_schedule` from an agent's MCP process, `sideboard schedule run` and the timers of `sideboard serve` fire with no gate, so whoever adds the approval must hold or route those for a switched-on one. `sideboard serve` runs command automations with no gate too.
+A claim on the Mac exists only in the desktop app. `run_schedule` from an agent's MCP process, `sideboard schedule run` and the timers of `sideboard serve` have no gate, so they do not fire a prompt automation the cloud can run (`heldForCloud`). A command automation needs the seal key to run, so those processes never run one.
 
 ## In the workspace
 
@@ -148,8 +148,30 @@ A `prompt-run` may name the files of its run (`bundle`), sent before it as `run-
 ### Required before switch-on
 
 - **What setup leaves for the command.** Package stores and caches in the volume's home survive a reset and setup, and dependencies installed from them are carried between runs, so an earlier agent can change what the approved command runs. `~/.config/pnpm` is removed with the other startup files; the stores and caches are not.
-- **A chat-only return to the Mac** (below, **Approval and the way home**). Until it is built, a return from a run workspace would carry the files a run laid back as checkout changes.
 - **A real Sprite check** of the root `sudo` rule, the mounts and `strace`. `checkTrace` traces as the agent, but only a real machine shows that it and the turns can. Also of a sealed run: the Sprite's policy with the link to the host under it, the model gate with a signed-in agent, and the vendors' CLIs against the real APIs.
+
+## The trial run
+
+An approval arms only after one run in the cloud showed it can do the job. The Mac's side is built; the host and the workspace make no trial runs yet.
+
+**The message** (`PromptTrialCommand`, sent in `automation-part` as the other prompt commands are):
+
+```
+{ cmd: 'prompt-trial', id, specHash, approvedAt }
+```
+
+The reply is the automation's `HostPromptRow`. **The result** is that row's `trial` (`PromptTrial`): `specHash`, `approvedAt`, `state` (`running`, `passed`, `failed`), `at`, `found` (`exercised`, `not-exercised`) and `why`.
+
+What the host and the workspace have to do:
+
+- `parsePromptCommand` takes `prompt-trial`, for the spec and approval it holds and no other.
+- Every row carries `trial`, `null` before one. A row without the field means the host makes none, and the Mac leaves the automation paused.
+- The trial runs while the automation is paused, and no `prompt-put`, `prompt-pause` or other upload for a paused row stops it (`applyPromptCommand` stops a paused row's run today).
+- It runs the approved prompt once, with the run's files, limits, network and keys, told that this is a trial: it posts nothing, keeps no state, raises no alert and does not count as a run.
+- It takes the path only a finding takes, on made-up data, and says `exercised`; where it cannot, `not-exercised` with `why`, which the person is shown.
+- A change to the spec or a new approval ends it: its result says nothing of the new one.
+
+The Mac asks once for each approval, and looks every 15 seconds while one is owed. A failed trial waits for the person to approve again.
 
 ## The cloud host
 
@@ -216,6 +238,6 @@ The Claude or Codex sign-in stays readable in the run.
 ### Later
 
 - **Posting to a chat**, until which a spec with `postsTo` is not ready, and **remote images** in a sealed run's chat.
-- **Trial run** (Mac and host): before arming, one run in the cloud on made-up data that takes the path only a finding takes, or says it did not. It has no message or result field yet. A source edit that changes the queries is a changed spec, which waits for the person, so it is not sent as a new version under the old one.
-- **Approval and the way home** (Mac): `PromptCloudRecord` in a file of its own, the upload, and what the Mac does with a row that has `promptAutomation`. Until then, such a row is a cloud workspace like any other to the Mac, and its return carries files: a chat-only return needs `noCheckout` for the kind in `cloud/workspace/handover.ts`. A host without `prompt-automations` lists no rows, so the Mac claims none. The upload turns `scheduleProjectPath` into `PromptProject`, and sends `prompt-seen` for the files the Mac has. Nothing yet keeps a return's `missing` paths or its command's record, or raises an alert for files that are behind the Mac's. `prompt-remove` archives the workspace, so chats that should stay reachable there go home first.
+- **The trial run's host side** (below).
+- **What a run did not find.** Nothing yet keeps a return's `missing` paths or its command's record, or raises an alert for files that are behind the Mac's. `prompt-remove` archives the workspace, and a chat the Mac had not brought home by then is read from the archive.
 - **A run already going on the Mac** continuing in the cloud, chat-bound automations (a run sent into a person's workspace has that workspace's keys and servers, so these need their own narrowing), data files, orchestration tools and the ticket trigger.

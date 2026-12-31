@@ -35,6 +35,8 @@ export interface PartsInput {
 
 export interface Parts {
   limits: AutomationLimits | null;
+  /** Null: it uses no Supabase. `open`: its code leaves a project unnamed, so the person says one. */
+  supabase: { named: string[]; open: boolean } | null;
   projectKeys: string[];
   mcp: string[];
   tools: string[];
@@ -133,16 +135,20 @@ export async function runParts(input: PartsInput): Promise<Parts> {
     if (ids.length > VERCEL_PROJECTS_MAX) cannot.add(`It has ${ids.length} Vercel projects and a run takes ${VERCEL_PROJECTS_MAX}: the run cannot read the other ${ids.length - VERCEL_PROJECTS_MAX}`);
     return ids.slice(0, VERCEL_PROJECTS_MAX);
   };
+  let supabase: Parts['supabase'] = null;
   if (needs.supabase) {
     // Only where a word is plainly a project: any 20 letters would not do.
     const flagged = commandText.flatMap((w, i) => {
       const value = /^--project-ref=(.+)$/.exec(w)?.[1] ?? (commandText[i - 1] === '--project-ref' ? w : null);
       return value && SUPABASE_REF.test(value) ? [value] : [];
     });
-    const read = unique([...queries.projects, ...flagged]);
+    const named = unique([...queries.named, ...flagged]).sort();
     const picked = answers.supabaseProject && SUPABASE_REF.test(answers.supabaseProject) ? answers.supabaseProject : null;
-    const projects = unique([...read, ...(picked ? [picked] : [])]).sort();
-    if (!picked && (!projects.length || queries.needProject)) asks.push({ kind: 'supabase-project', why: 'Its code does not name the project a query goes to' });
+    // A pick fills only what the code leaves out: it never adds to what the code names.
+    const open = !named.length || queries.usedTold || queries.needProject;
+    supabase = { named, open };
+    const projects = unique([...queries.projects, ...flagged, ...(open && picked ? [picked] : [])]).sort();
+    if (open && !picked) asks.push({ kind: 'supabase-project', why: 'Its code does not name the project a query goes to' });
     if (!projects.length) blockers.push('It uses Supabase, and no project could be read from its files');
     else if (projects.length > 10) blockers.push('It names more than 10 Supabase projects');
     else limits.supabase = { projects, settingFields: [], maxWindowMinutes: interval };
@@ -274,6 +280,7 @@ export async function runParts(input: PartsInput): Promise<Parts> {
 
   return {
     limits: checked,
+    supabase,
     projectKeys: projectKeys.slice(0, RUN_PROJECT_KEYS_MAX),
     mcp: mcp.slice(0, RUN_MCP_MAX),
     tools: tools.slice(0, RUN_TOOLS_MAX).sort(),

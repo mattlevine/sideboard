@@ -1,6 +1,6 @@
 /** Overlays inside the automation editor that own the next Escape. */
 export const AUTOMATION_NESTED_ESCAPE_SELECTOR =
-  '.composer-picker-backdrop, .composer-ac, .floating-menu, .md-image-overlay, .confirm-modal';
+  '.composer-picker-backdrop, .composer-ac, .floating-menu, .md-image-overlay, .confirm-modal, .cloud-review';
 
 export function automationEditorShouldCloseOnEscape(
   event: { key: string; defaultPrevented: boolean },

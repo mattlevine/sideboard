@@ -19,30 +19,22 @@ import {
   type CloudRunsRecord,
 } from '../../store/schedule-cloud.js';
 import type { CloudClient } from '../client/cloud-client.js';
-import { readMirrorReply, sendInParts } from '../client/mirror-client.js';
+import { sendInParts } from '../client/mirror-client.js';
 import { cloudHostApproved, readMacCloudState } from '../mac-state.js';
 import { MIRROR_PART_CHARS } from '../mirror-wire.js';
 import { grantHash, hashOfFile, signSet, verifyGrant, versionOf } from './grant.js';
 import { asUpload, privateDirs, readGrantFiles } from './mac-grant.js';
 import { rememberPromptRows } from './mac-prompt-source.js';
+import { fetchCloudState } from './mac-state-fetch.js';
 import { MacStateFiles, type MacStateDeps, type StateLink, type StateTurn } from './mac-state-files.js';
 import { namedFileStamp } from './named-files.js';
 import type { HostPromptRow } from './prompt-types.js';
 import { AUTOMATIONS_FEATURE, type AutomationFile, type AutomationGrant } from './types.js';
-import {
-  NEWER_SET,
-  STALE_APPROVAL,
-  UNREADABLE_VERSION,
-  type AutomationCommand,
-  type CloudStateSet,
-  type HostAutomationRow,
-} from './upload-wire.js';
+import { NEWER_SET, STALE_APPROVAL, UNREADABLE_VERSION, type AutomationCommand, type HostAutomationRow } from './upload-wire.js';
 
 export const STILL_MS = 10_000;
 /** How long a run about to start waits for the cloud's state. */
 export const BEFORE_RUN_MS = 30_000;
-/** Far past the largest set, so a host cannot feed parts for ever. */
-const STATE_PARTS_MAX = 100;
 
 export interface MacSyncDeps {
   client: () => CloudClient | null;
@@ -58,7 +50,9 @@ export interface MacSyncDeps {
   changed?: () => void;
   /** What else goes over the same commands, in the same pass (mac-responder-sync.ts). */
   also?: {
-    listed(responders: unknown): void;
+    listed(responders: unknown, prompts: unknown): void;
+    /** Ask the host for its rows again, though nothing was sent. */
+    wantsList?(): boolean;
     /** `manages`: as for {@link MacAutomationSync.removeUnknown}, rows this copy has no record of are its to remove. */
     run(client: CloudClient, held: (id: string) => boolean, manages: boolean): Promise<void>;
     owes(): boolean;
@@ -123,7 +117,8 @@ export class MacAutomationSync {
     return this.newest === null ? null : this.next();
   }
 
-  private next(): number {
+  /** {@link signTime}, once the host has said what it holds: what goes in the same pass signs with it. */
+  next(): number {
     return Math.max(this.now(), (this.newest ?? 0) + 1, (this.deps.also?.newest?.() ?? 0) + 1);
   }
 
@@ -171,14 +166,24 @@ export class MacAutomationSync {
     const client = this.deps.client();
     if (!client?.role || client.hold || !client.hostKey || !client.isOpen() || !client.hostOnline) return Promise.resolve();
     const stop = new AbortController();
-    const work = this.chain.then(async () => {
-      if (stop.signal.aborted || !this.owner()) return;
-      if (this.supported === null) await this.ask(client);
-      const record = cloudRunsRecord(id);
-      const grant = this.supported && record && !record.removed ? this.approved(client, record) : null;
-      if (grant) await this.syncState(client, grant, { claimed: true, signal: stop.signal });
-    });
-    this.chain = work.catch(() => undefined);
+    return this.turn(
+      async (signal) => {
+        if (!this.owner()) return;
+        if (this.supported === null) await this.ask(client);
+        const record = cloudRunsRecord(id);
+        const grant = this.supported && record && !record.removed ? this.approved(client, record) : null;
+        if (grant) await this.syncState(client, grant, { claimed: true, signal });
+      },
+      (err) => this.problems.set(id, err instanceof Error ? err.message : String(err)),
+      waitMs,
+      stop,
+    );
+  }
+
+  /** Work that must not cross a pass, waited for at most `waitMs`: then it is told to stop, and the caller goes on. */
+  turn(work: (signal: AbortSignal) => Promise<void>, failed: (err: unknown) => void, waitMs = BEFORE_RUN_MS, stop = new AbortController()): Promise<void> {
+    const queued = this.chain.then(() => (stop.signal.aborted ? undefined : work(stop.signal)));
+    this.chain = queued.catch(() => undefined);
     return new Promise((resolve) => {
       const done = () => {
         clearTimeout(timer);
@@ -186,8 +191,8 @@ export class MacAutomationSync {
         resolve();
       };
       const timer = setTimeout(done, waitMs);
-      void work.then(done, (err: unknown) => {
-        this.problems.set(id, err instanceof Error ? err.message : String(err));
+      void queued.then(done, (err: unknown) => {
+        failed(err);
         done();
       });
     });
@@ -196,23 +201,12 @@ export class MacAutomationSync {
   private async syncState(client: CloudClient, grant: AutomationGrant, turn: StateTurn = {}): Promise<void> {
     if (!grant.stateFiles.length) return;
     const { id } = grant;
-    const link: StateLink = { send: (command) => this.send(client, id, command), fetch: () => this.fetchState(client, id) };
+    const link: StateLink = { send: (command) => this.send(client, id, command), fetch: () => fetchCloudState(client, id) };
     await this.state.send(grant, link, turn);
     // Before a run the host is asked afresh: its rows may be from before the cloud ran.
     const held = this.rows.get(id)?.cloudState ?? undefined;
     if (turn.claimed) await this.state.takeBack(grant, link, turn);
     else if (held !== undefined) await this.state.takeBack(grant, link, { held });
-  }
-
-  private async fetchState(client: CloudClient, id: string): Promise<CloudStateSet | null> {
-    let text = '';
-    for (let part = 0; part < STATE_PARTS_MAX; part += 1) {
-      const reply = await readMirrorReply(client, { type: 'automation-state', id, part }, 'automation-state');
-      if (reply.id !== id || reply.part !== part || typeof reply.text !== 'string') throw new Error('an answer to another request');
-      text += reply.text;
-      if (reply.last === true) return JSON.parse(text) as CloudStateSet | null;
-    }
-    throw new Error('your cloud host sent a state that does not end');
   }
 
   /** Before a sleep or a quit: what is still goes now, and of what is not, only its hash. */
@@ -287,7 +281,7 @@ export class MacAutomationSync {
     if (setCloudRunsHost(client.hostKey)) this.deps.changed?.(); // the record file may have gone
     // Only the Mac that set up the cloud is answered: another would be refused, and audited, every pass.
     if (!this.owner()) return;
-    if (!this.listed) await this.list(client);
+    if (!this.listed || this.deps.also?.wantsList?.()) await this.list(client);
     const records = readCloudRuns().rows;
     const automations = new Map(listCommandAutomationsStrict().map((row) => [row.id, row]));
     for (const record of records) {
@@ -336,7 +330,7 @@ export class MacAutomationSync {
     if (reply.type === 'held') throw new Error('your cloud host is waiting for one of your devices');
     this.rows = new Map((reply.rows as HostAutomationRow[]).map((row) => [row.id, row]));
     this.saw(Number(reply.newest));
-    this.deps.also?.listed(reply.responders);
+    this.deps.also?.listed(reply.responders, reply.prompts);
     if (this.manages()) rememberPromptRows((reply.prompts ?? []) as HostPromptRow[]);
     this.listed = true;
     this.deps.changed?.();

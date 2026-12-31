@@ -35,6 +35,30 @@ export type MacStateDeps = {
   alertsDelivered?: (id: string) => boolean | Promise<boolean>;
   privateDirs: () => string[];
   changed?: () => void;
+  /** Which kind of automation it keeps; command automations unless said. */
+  subject?: StateSubject;
+};
+
+/** What an approval says of the state: a command grant, or a prompt spec's files. */
+export type StateGrant = Pick<AutomationGrant, 'id' | 'stateFiles' | 'sourceFiles' | 'home'>;
+
+/** What differs between the kinds. */
+export type StateSubject = {
+  /** The state files the automation names now. */
+  named: (id: string) => readonly string[];
+  /** A run of it is claimed on this Mac and not finished. */
+  claimed: (id: string) => boolean;
+  /** It is approved, with state files: a counted run of it has something to send. */
+  counts: (id: string) => boolean;
+};
+
+const commandSubject: StateSubject = {
+  named: (id) => getCommandAutomation(id)?.stateFiles ?? [],
+  claimed: (id) => Boolean(getCommandAutomation(id)?.pendingRun),
+  counts: (id) => {
+    const record = cloudRunsRecord(id);
+    return Boolean(record?.approval && !record.removed && record.approval.grant.stateFiles.length);
+  },
 };
 
 /** The host, as this module needs it. */
@@ -143,10 +167,10 @@ function replaceFiles(id: string, files: readonly Incoming[]): void {
 }
 
 /** The cloud's set checked against this Mac, ready to write; or why it never will be. */
-function checkSet(grant: AutomationGrant, set: CloudStateSet, privateDirs: string[]): Incoming[] | string {
+function checkSet(grant: StateGrant, current: readonly string[], set: CloudStateSet, privateDirs: string[]): Incoming[] | string {
   const named = [...grant.stateFiles].sort().join('\n');
   const paths = (list: ReadonlyArray<{ path: string }>) => list.map((f) => f.path).sort().join('\n');
-  if ([...(getCommandAutomation(grant.id)?.stateFiles ?? [])].sort().join('\n') !== named) {
+  if ([...current].sort().join('\n') !== named) {
     return 'the automation names other state files now';
   }
   if (paths(set.files) !== named || paths(set.base) !== named) return 'it is not the set of files you approved';
@@ -181,8 +205,10 @@ function checkSet(grant: AutomationGrant, set: CloudStateSet, privateDirs: strin
 export class MacStateFiles {
   /** When the poll may next send, or read, each automation's set. A run about to start never waits. */
   private readonly next = new Map<string, number>();
+  private readonly subject: StateSubject;
 
   constructor(private readonly deps: MacStateDeps) {
+    this.subject = deps.subject ?? commandSubject;
     try {
       sweepTemps();
     } catch (err) {
@@ -203,8 +229,7 @@ export class MacStateFiles {
 
   /** A run on this Mac counted and its output is delivered: its set replaces the cloud's. */
   counted(id: string): void {
-    const record = cloudRunsRecord(id);
-    if (!record?.approval || record.removed || !record.approval.grant.stateFiles.length) return;
+    if (!this.subject.counts(id)) return;
     update(id, (row) => {
       row.countedAt = this.deps.now();
       delete row.took;
@@ -233,11 +258,11 @@ export class MacStateFiles {
   /** The state files may be mid-write, or waiting to be put back. */
   private busy(id: string, turn: StateTurn): boolean {
     if (turn.signal?.aborted || (!turn.claimed && this.deps.running?.(id))) return true;
-    return holdsState(id) || Boolean(getCommandAutomation(id)?.pendingRun);
+    return holdsState(id) || this.subject.claimed(id);
   }
 
   /** What the host has yet to hear: a set written here, and the set of a counted run. */
-  async send(grant: AutomationGrant, link: StateLink, turn: StateTurn = {}): Promise<void> {
+  async send(grant: StateGrant, link: StateLink, turn: StateTurn = {}): Promise<void> {
     const { id } = grant;
     await this.confirm(id, link);
     const at = saved(id).countedAt;
@@ -264,7 +289,7 @@ export class MacStateFiles {
   }
 
   /** Write the cloud's set here, if it may be. */
-  async takeBack(grant: AutomationGrant, link: StateLink, turn: StateTurn = {}): Promise<void> {
+  async takeBack(grant: StateGrant, link: StateLink, turn: StateTurn = {}): Promise<void> {
     const { id } = grant;
     const { left, countedAt } = saved(id);
     if (countedAt !== undefined || (turn.held !== undefined && left?.seq === turn.held)) return;
@@ -275,7 +300,7 @@ export class MacStateFiles {
     if (!(await this.delivered(id))) return;
     // Nothing waits from here to the last rename, so no run can start in between.
     if (this.busy(id, turn)) return;
-    const checked = checkSet(grant, set, this.deps.privateDirs());
+    const checked = checkSet(grant, this.subject.named(id), set, this.deps.privateDirs());
     if (typeof checked === 'string') {
       update(id, (row) => void (row.left = { seq: set.seq, why: checked }));
       this.deps.changed?.();

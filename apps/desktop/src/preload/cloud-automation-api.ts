@@ -10,4 +10,9 @@ export const cloudAutomationApi: CloudAutomationApi = {
   getCloudResponder: (id) => ipcRenderer.invoke('getCloudResponder', id),
   approveCloudResponder: (id, draft) => ipcRenderer.invoke('approveCloudResponder', id, draft),
   stopCloudResponder: (id) => ipcRenderer.invoke('stopCloudResponder', id),
+  getCloudPrompt: (id) => ipcRenderer.invoke('getCloudPrompt', id),
+  listCloudPromptLines: () => ipcRenderer.invoke('listCloudPromptLines'),
+  reviewCloudPrompt: (id, answers) => ipcRenderer.invoke('reviewCloudPrompt', id, answers),
+  approveCloudPrompt: (token) => ipcRenderer.invoke('approveCloudPrompt', token),
+  stopCloudPrompt: (id) => ipcRenderer.invoke('stopCloudPrompt', id),
 };

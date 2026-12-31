@@ -46,6 +46,8 @@ export interface Followed {
   shell: Pick<ShellRead, 'commands' | 'partial'> & { env: string[] };
   /** Files the job starts itself. */
   runs: Set<string>;
+  /** The files whose text was read as code or shell: what `sources`, `facts` and `shell` come from. */
+  read: string[];
   /** Path → what was seen there, to tell when it changes. */
   stamps: Record<string, string | null>;
   notes: string[];
@@ -61,6 +63,8 @@ export interface FollowInput {
   projectPath: string | null;
   home: string;
   privateDirs: readonly string[];
+  /** What an approval was worked out from, read again even where no past run names it now. */
+  keep?: Pick<Followed, 'cwd' | 'read'> & { runs: readonly string[] };
 }
 
 export const under = (folder: string, path: string): boolean => path.startsWith(`${folder}/`);
@@ -111,7 +115,7 @@ export function followFiles(input: FollowInput): Followed {
   const named = prompted.words.filter((w) => !w.negated).map((w) => atHome(w.word)).filter((w) => w.startsWith('/') && CODE.test(w) && isFileThere(w));
   const chosen = commonest(folders.filter(usableFolder)) ?? commonest(named.map((p) => posix.dirname(p)).filter(usableFolder));
   const folder = projectPath ? null : chosen;
-  const cwd = projectPath ?? folder ?? (chatCwd && under(home, chatCwd) ? chatCwd : home);
+  const cwd = input.keep?.cwd ?? projectPath ?? folder ?? (chatCwd && under(home, chatCwd) ? chatCwd : home);
   const where: Where = { home, cwd };
 
   // The job's own folder: where the script its runs start first is. Not one a later step is in.
@@ -156,11 +160,13 @@ export function followFiles(input: FollowInput): Followed {
     }
   };
 
-  const runs = new Set<string>();
+  const runs = new Set<string>(input.keep?.runs);
   const queue: string[] = [];
   const follow = (path: string) => {
     if (isFileThere(path) && !queue.includes(path)) queue.push(path);
   };
+  // First, so the limit on files never cuts one of them.
+  for (const path of input.keep?.read ?? []) follow(path);
   /** A script the job starts: it is needed, read and run. */
   const start = (script: string, why: string) => {
     if (!under(home, script)) return;
@@ -220,6 +226,7 @@ export function followFiles(input: FollowInput): Followed {
   if (past.partial) notes.add('Part of some past commands could not be read: what they touch may be missing');
   const texts: string[] = [input.prompt];
   const loaded = new Set<string>();
+  const read: string[] = [];
   let facts: SourceFacts = { paths: [], spawns: [], env: [], hosts: [], programs: [], unread: [] };
   const names = (path: string) => posix.basename(path);
 
@@ -293,6 +300,7 @@ export function followFiles(input: FollowInput): Followed {
         continue;
       }
       texts.push(text);
+      read.push(path);
       const lang = languageOf(path);
       const isShell = !lang && (SHELL.test(path) || /^#!.*\b(ba|z|da)?sh\b/.test(text));
       if (lang) sources.push(new SourceFile(path, text, lang, where));
@@ -309,5 +317,5 @@ export function followFiles(input: FollowInput): Followed {
   for (const [path, note] of skipped) if (!candidates.has(path)) notes.add(note);
   for (const path of banned) if (isFileThere(path) && !candidates.has(path)) notes.add(`The prompt says to leave ${path} alone, so it was not added`);
 
-  return { folder, jobDirs, cwd, candidates, sources, facts, shell, runs, stamps, notes: [...notes], blockers: [...blockers], seenText: texts.join('\n') };
+  return { folder, jobDirs, cwd, candidates, sources, facts, shell, runs, read, stamps, notes: [...notes], blockers: [...blockers], seenText: texts.join('\n') };
 }

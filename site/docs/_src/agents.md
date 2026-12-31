@@ -62,6 +62,21 @@ An automation runs on a schedule while Sideboard is running. Turning one on also
 
 Each automation lists its last 10 runs. History keeps the last 5 archived chats it started.
 
+## Continue in cloud
+
+If your [cloud](/docs/remote/) can run prompt automations, a saved prompt automation has **Continue in cloud when the Mac is closed**. It is off until you turn it on.
+
+Turning it on first tells you that preparing the list of what a run uses sends the job’s prompt and files to Claude, as running a Claude job does, and waits for you to continue. The list shows the prompt, the files and why each one, every database query in full, the sites it may reach, and what cannot follow. Nothing is copied to your cloud until you approve it, in the app. An agent or the command line cannot.
+
+- **What is copied:** the prompt, those files, and your Vercel or Supabase token when the job reads them. A connection set to **This Mac only** is never copied.
+- **Reach:** with a token or a project key it reaches only the sites you approved, plus GitHub and its AI model. Without one it can browse the web.
+- **The main risk:** text someone plants in what it reads, such as a log line, can still mislead it, and copy some of what it reads into the chat or state that comes back.
+- **Trial run:** your cloud makes one before it runs on its own, and says whether it could try what happens when the job finds something.
+- **Keeping current:** edits to the approved files go up on their own. A new query, site, file or setting waits for your approval; your cloud keeps running what you approved until then.
+- **Results:** state files and chats come home when the Mac is back. A run with something to say, and the last 5 runs, keep their chat. A question it asked is answered on your phone.
+
+Turn the switch off to delete your cloud's copy.
+
 ## Assigned tickets
 
 Turn this on under **Settings → Advanced → When a ticket is assigned to me**, or add it under **Automations**. Sideboard polls Linear and GitHub for issues newly assigned to you, and opens a workspace the same way as choosing that issue with an empty prompt. The first turn is “Resolve this issue.”, or the prompt you wrote under Automations. It does not merge.

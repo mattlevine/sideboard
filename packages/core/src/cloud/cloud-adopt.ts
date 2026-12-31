@@ -74,6 +74,8 @@ export function cloudChatOwners(client: CloudClient | null): CloudChatOwner[] {
   const retired = new Set(retiredCloudCopies());
   for (const row of Object.values(client?.state.rows ?? {})) {
     if (!/^ws_[A-Za-z0-9_-]{8,40}$/.test(row.workspaceId) || row.lifecycle === 'archived') continue;
+    // An automation's run is not an agent to list or take over.
+    if (row.promptAutomation || row.kind === 'automation') continue;
     for (const chat of Object.values(row.chats)) {
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(chat.chatId) || chat.archived) continue;
       // A handed-back or stopped copy is not a second agent to list or take over.

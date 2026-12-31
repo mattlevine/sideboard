@@ -1,7 +1,8 @@
 /**
  * This Mac's record of the prompt automations the cloud also runs
  * (docs/system/cloud-automations-prompts.md), in a file of its own beside
- * `automation-cloud.json`. Nothing writes an approval yet.
+ * `automation-cloud.json`. Only the desktop app writes an approval
+ * (cloud/automation/mac-prompt-approval.ts).
  */
 import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
@@ -33,13 +34,24 @@ export function readPromptCloudRecords(): PromptCloudRecord[] {
       seal: typeof row.seal === 'string' ? row.seal : '',
       removed: row.removed === true,
       ...(row.hostSpec ? { hostSpec: row.hostSpec } : {}),
+      ...(row.seen ? { seen: row.seen } : {}),
+      ...(row.answers ? { answers: row.answers } : {}),
     }));
 }
 
-export function putPromptCloudRecord(record: PromptCloudRecord): void {
-  const rows = [...readPromptCloudRecords().filter((row) => row.id !== record.id), record];
+export const promptCloudRecord = (id: string): PromptCloudRecord | null => readPromptCloudRecords().find((row) => row.id === id) ?? null;
+
+function write(rows: PromptCloudRecord[]): void {
   const path = promptCloudPath();
   const tmp = `${path}.${process.pid}.tmp`;
   writePrivateFile(tmp, `${JSON.stringify({ rows }, null, 2)}\n`);
   renameSync(tmp, path);
+}
+
+export function putPromptCloudRecord(record: PromptCloudRecord): void {
+  write([...readPromptCloudRecords().filter((row) => row.id !== record.id), record]);
+}
+
+export function dropPromptCloudRecord(id: string): void {
+  write(readPromptCloudRecords().filter((row) => row.id !== id));
 }
