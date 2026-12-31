@@ -13,7 +13,8 @@ import { takeoverLimits } from '../host/machine-registry.js';
 import { MergeGate } from './merge-gate.js';
 import { gitRequest, pathSegments, REPO_RE, restWriteVerdict, sameRepo, type GitRequest, type MergeCall, type Need } from './policy.js';
 import { readPush } from './push.js';
-import { SEALED_READS_ONLY, sealedRefusal } from './sealed.js';
+import { SEALED_READS_ONLY, sealedRefusal, TRIAL_READS_ONLY } from './sealed.js';
+import { trialHolds } from '../host/host-prompt-automation-trial.js';
 import { TAKEOVER_WAITS, takeoverGraphqlRefusal, takeoverLfsBody, takeoverPullRefusal, takeoverRefusal } from './takeover.js';
 
 /**
@@ -178,7 +179,8 @@ export class GithubProxy {
         this.track(ctx.binding.launchId, abort, res);
       }
       const asked = { method: req.method ?? 'GET', host, segments, git: gitRequest(req.method ?? 'GET', segments, url.searchParams), repo: row.repo };
-      const held = (this.sealed(ctx) ? sealedRefusal(asked) : null) ?? (this.takenOver(ctx) ? takeoverRefusal(asked) : null);
+      const only = this.readsOnly(ctx);
+      const held = (only ? sealedRefusal({ ...asked, ...only }) : null) ?? (this.takenOver(ctx) ? takeoverRefusal(asked) : null);
       if (held) {
         ctx.write = Boolean(ctx.binding);
         throw new Refused(403, held);
@@ -195,9 +197,10 @@ export class GithubProxy {
     }
   }
 
-  /** A sealed prompt run's workspace, for as long as it lives. */
-  private sealed(ctx: Ctx): boolean {
-    return this.cloud.machines.byWorkspace(ctx.machine.workspaceId)?.promptAutomation?.sealed === true;
+  /** A sealed prompt run's workspace, for as long as it lives; and any while a trial run goes there, which writes nothing. */
+  private readsOnly({ machine }: Ctx): { why: string; anyRepo: boolean } | null {
+    if (this.cloud.machines.byWorkspace(machine.workspaceId)?.promptAutomation?.sealed) return { why: SEALED_READS_ONLY, anyRepo: false };
+    return trialHolds(this.cloud, machine.workspaceId) ? { why: TRIAL_READS_ONLY, anyRepo: true } : null;
   }
 
   /** Read from the row each time: it can change while a request is open. */
@@ -351,7 +354,8 @@ export class GithubProxy {
     if (!verdict.ok) throw new Refused(403, verdict.reason);
     // As parsed, never by how the text begins.
     ctx.write = verdict.operation === 'mutation';
-    if (this.sealed(ctx) && ctx.write) throw new Refused(403, SEALED_READS_ONLY);
+    const only = this.readsOnly(ctx);
+    if (only && ctx.write) throw new Refused(403, only.why);
     const held = this.takenOver(ctx) ? takeoverGraphqlRefusal(verdict) : null;
     if (held) throw new Refused(403, held);
     const reason = await this.judge(ctx, verdict);

@@ -9,7 +9,7 @@ import type { AgentProcess } from './agent-spawner.js';
 import type { AskDesk } from './ask-desk.js';
 import { ASK_HOLD_MS } from './ask-desk.js';
 import { withClaudeControl } from './claude-control.js';
-import { cloudDirective, cloudToolServer, ORCHESTRATION_DIRECTIVE, automationWorkspaceDirective, runDirective, type CloudToolsContext } from './cloud-tools.js';
+import { cloudDirective, cloudToolServer, ORCHESTRATION_DIRECTIVE, automationWorkspaceDirective, runDirective, TRIAL_NOBODY, type CloudToolsContext } from './cloud-tools.js';
 import type { PromptRunTurns } from './prompt-run.js';
 import type { PromptAutomationRef } from './wire.js';
 import type { CloudScripts } from './script-sides.js';
@@ -51,7 +51,7 @@ export type TurnToolsDeps = {
   /** A prompt automation runs in this workspace (`boot.promptAutomation`). */
   automation?: PromptAutomationRef | undefined;
   /** The run a chat's turn carries. */
-  runs: Pick<PromptRunTurns, 'isRun' | 'cannot' | 'runOf' | 'post' | 'postsTo'>;
+  runs: Pick<PromptRunTurns, 'isRun' | 'cannot' | 'runOf' | 'post' | 'postsTo' | 'trial'>;
   /** The chat's record as it stands now. */
   thread(chatId: string): Thread | null;
   leavePlanMode(chatId: string): void;
@@ -159,8 +159,19 @@ export class CloudTurnTools implements TurnTools {
     const base = orchestration ? ORCHESTRATION_DIRECTIVE : [cloudDirective(thread.agent), await this.deps.briefing({ notes: !automation })].filter(Boolean).join('\n');
     const checkout = Boolean(automation && this.deps.checkout);
     // The host's own follow-up to a run is no run, and is as unwatched.
-    const unwatched = Boolean(this.deps.runs.runOf(chatId));
-    const about = unwatched ? runDirective({ checkout, macPath: automation?.macPath ?? null, own, postsTo }) : checkout ? automationWorkspaceDirective : '';
+    const unwatched = this.deps.runs.runOf(chatId);
+    const trial = Boolean(unwatched?.trial);
+    if (trial) {
+      // Nobody is asked anything of a trial run.
+      ctx.desk = {
+        ask: async () => {
+          this.deps.runs.trial(chatId, { asked: true });
+          return { kind: 'unavailable', message: TRIAL_NOBODY };
+        },
+      };
+      ctx.trial = (tried, why) => this.deps.runs.trial(chatId, { tried, ...(why ? { why } : {}) });
+    }
+    const about = unwatched ? runDirective({ checkout, macPath: automation?.macPath ?? null, own, postsTo, trial }) : checkout ? automationWorkspaceDirective : '';
     const directive = about ? `${base}\n${about}` : base;
     const shared = { directive, close: () => void this.launches.delete(bearer) };
     if (codex) {

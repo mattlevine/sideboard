@@ -271,6 +271,12 @@ describe('chats of cloud runs', () => {
     expect(texts('resp_made0002')).toHaveLength(4);
   });
 
+  it('leaves a trial’s chat where it is, in a retired workspace’s copy too', async () => {
+    keep('ws_tried', 'auto_trial-madeup01', 't', [{ role: 'agent', text: 'A made up finding.', ts: ts(1) }]);
+    await chats().pass();
+    expect(here()).toEqual([]);
+  });
+
   it('reads a kept copy until its chats are here, and not again', async () => {
     keep('ws_retired', 'auto_done', 'd', [{ role: 'agent', text: 'Bed 4 is dry.', ts: ts(1) }]);
     keep('ws_elsewhere', 'auto_other', 'o', [{ role: 'agent', text: 'Not ours.', ts: ts(1) }], 'another-automation');

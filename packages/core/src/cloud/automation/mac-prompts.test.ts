@@ -34,9 +34,11 @@ let tokens: { supabase?: string; vercel?: string } = {};
 let vaultUnreadable = false;
 let macOnly: Array<'supabase' | 'vercel'> = [];
 const sent: string[] = [];
-/** What the host will add: trial runs. */
+/** Stand-in trial results, so these tests decide how one ends. */
 const trials = new Map<string, PromptTrial>();
 let hostTrials = false;
+/** A host from before trial runs: its rows carry no `trial`. */
+let oldHost = false;
 let trialResult: 'passed' | 'failed' = 'passed';
 /** A run's chat as the host would read it from the stand-in workspace, which keeps none. */
 let page: ThreadMessage[] | null = null;
@@ -62,6 +64,8 @@ function accountAnswer(url: string): unknown {
 }
 
 const addTrial = (row: HostPromptRow): HostPromptRow => ({ ...row, trial: trials.get(`${row.id} ${row.approvedAt}`) ?? null });
+
+const withoutTrial = ({ trial: _trial, ...row }: HostPromptRow): HostPromptRow => row;
 
 /** Keeps every message the Mac sends, and stands in for the host's trial runs where `hostTrials`. */
 function tap(): void {
@@ -99,6 +103,10 @@ function tap(): void {
     if (command?.cmd === 'prompt-pause' && command.paused === false) onUnpause?.(command.id!, () => (lost = true));
     const reply = await request(message, replyTypes, timeoutMs);
     if (lost) throw new Error('the answer was lost');
+    if (oldHost) {
+      if (Array.isArray(reply.prompts)) return { ...reply, prompts: (reply.prompts as HostPromptRow[]).map(withoutTrial) };
+      return reply.result && (reply.result as HostPromptRow).specHash ? { ...reply, result: withoutTrial(reply.result as HostPromptRow) } : reply;
+    }
     if (!hostTrials) return reply;
     if (reply.type === 'automation-rows' && Array.isArray(reply.prompts)) {
       const prompts = (reply.prompts as HostPromptRow[]).map((row) => (rows.set(row.id, row), addTrial(row)));
@@ -206,6 +214,7 @@ beforeEach(async () => {
   sent.length = 0;
   trials.clear();
   hostTrials = false;
+  oldHost = false;
   trialResult = 'passed';
   page = null;
   onPauseLookup = null;
@@ -274,6 +283,7 @@ describe('switched off', () => {
 
 describe('switching on', () => {
   it('sends the signed spec and its files, paused until a trial run passes', async () => {
+    oldHost = true;
     const job = notesJob();
     const review = await approve(job.id);
     expect(review.open).toBe(true);
@@ -301,6 +311,23 @@ describe('switching on', () => {
     expect(cloud.prompts.lines()).toEqual({ [job.id]: 'continues in cloud' });
     // Now this Mac asks the cloud before it fires it.
     expect(promptCloudRecord(job.id)!.hostSpec?.id).toBe(job.id);
+  });
+
+  it('arms on the trial run the host itself makes', async () => {
+    rig.returns = (bundle) => ({ v: 2, run: bundle.run, state: bundle.files.filter((f) => f.role === 'state'), command: { attempts: [{ status: 'success', output: 'OK' }], quiet: true, counted: true }, missing: [] });
+    const job = notesJob();
+    await approve(job.id);
+    // The host's own timer, which this rig leaves out.
+    await until(() => (rig.tick(), rig.ops().length === 1), 5000, 'the trial asked for');
+    await until(() => rig.stack.host.machines.all().some((r) => r.state === 'stopped'), 5000, 'the trial over');
+    clockSkew += 16_000;
+    await cloud.pass();
+    await cloud.pass();
+    expect(promptStore(rig.stack.host).rows()).toMatchObject([{ paused: false, trial: { state: 'passed', found: 'not-exercised' } }]);
+    expect(cloud.prompts.view(job.id)).toMatchObject({ state: 'ready' });
+    expect(cloud.prompts.view(job.id)!.status).toContain('The trial did not try what happens when it finds something');
+    expect(rig.ops()).toHaveLength(1);
+    expect(rig.runsOf(job.id)).toEqual([]);
   });
 
   it('leaves it paused when the trial run fails', async () => {

@@ -26,6 +26,7 @@ import type { ThreadMessage } from '../../types/thread.js';
 import type { CloudClient } from '../client/cloud-client.js';
 import { CLOUD_HARNESSES } from '../harnesses.js';
 import { readWorkspacePage } from '../client/queue-client.js';
+import { PROMPT_TRIAL_RUN_PREFIX } from './prompt-types.js';
 import type { CloudNotice } from '../client/mcp-asks.js';
 import { visibleRows, type CloudChatView, type CloudRow } from '../workspace-rows.js';
 import { quietRun, RESPONSE_CHAT_PREFIX } from '../workspace/prompt-run-wire.js';
@@ -103,6 +104,9 @@ type RunRead = { messages: ThreadMessage[]; status: string; lastError: string | 
 
 /** The chat a run's posts go to: used again and again, and never a quiet run. */
 const isPosts = (chatId: string) => chatId.startsWith(RESPONSE_CHAT_PREFIX);
+
+/** A trial run is no run of the automation: it stays in the cloud, and its result is on the host's row. */
+const isTrial = (chatId: string) => chatId.startsWith(`auto_${PROMPT_TRIAL_RUN_PREFIX}`);
 
 /** A later workspace's chat of posts has the same id and none of the earlier one's words. */
 const keyOf = (chatId: string, workspaceId: string) => (isPosts(chatId) ? `${chatId}@${workspaceId}` : chatId);
@@ -206,7 +210,8 @@ export function macRunChats(deps: RunChatsDeps) {
   /** Whether every ended run of this automation is here or left there. */
   async function collect(client: CloudClient, row: CloudRow): Promise<boolean> {
     const automationId = row.promptAutomation!;
-    const chats = Object.values(row.chats);
+    // A trial run is no run of the automation: it stays in the cloud, and its result is on the host's row.
+    const chats = Object.values(row.chats).filter((chat) => !isTrial(chat.chatId));
     const lastFive = lastFiveOf(chats.map((c) => c.chatId));
     const ledger = readLedger();
     let all = true;
@@ -229,7 +234,7 @@ export function macRunChats(deps: RunChatsDeps) {
 
   /** The chats of a retired workspace that had not come home, from the copy kept of it. */
   function fromCopy(copy: KeptCopy): void {
-    const records = copy.records!.filter((r) => typeof r?.chat?.chatId === 'string' && CHAT_ID.test(r.chat.chatId) && Array.isArray(r.transcript));
+    const records = copy.records!.filter((r) => typeof r?.chat?.chatId === 'string' && CHAT_ID.test(r.chat.chatId) && !isTrial(r.chat.chatId) && Array.isArray(r.transcript));
     const lastFive = lastFiveOf(records.map((r) => r.chat!.chatId!));
     for (const { chat, transcript } of records) {
       const turn = chat!.turns?.at(-1);

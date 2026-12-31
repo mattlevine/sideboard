@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { ALERT_MESSAGES, alertReplyType } from '../automation/alert-wire.js';
+import { promptSpecHash } from '../automation/prompt-spec.js';
 import { UNAPPROVED_VERSION } from '../automation/upload-wire.js';
 import { until } from '../testing/cloud-stack.js';
 import { HOUR, MIN, promptRig, type PromptRig } from '../testing/prompt-run-rig.js';
@@ -369,6 +370,54 @@ describe('the post of a run that was cut off', () => {
     expect(post.run).toBe(`${r.ops()[0]!.payload.run}-post`);
     expect(post.text).toContain('Two widgets are out of stock.');
     expect(r.runsOf()[0]!.ok).toBe(false);
+  });
+});
+
+describe('a trial run', () => {
+  const USES = { ...CHECKS, postsTo: POSTS.postsTo };
+  const trial = (r: PromptRig) => promptStore(r.stack.host).trialRecord('morning-notes')?.trial;
+
+  /** Uploaded paused and its trial asked for, of a run that has something of every kind to tell. */
+  async function loud(r: PromptRig) {
+    leaves(r, { posted: 'Two widgets are out of stock.', command: printed('LOW: 2 widgets left') });
+    r.says = 'Two widgets are left.';
+    const spec = r.spec({ uses: USES });
+    await r.put(spec, true);
+    const { approvedAt } = promptStore(r.stack.host).rows()[0]!;
+    await r.send({ cmd: 'prompt-trial', id: spec.id, specHash: promptSpecHash(spec), approvedAt });
+    await until(() => (r.tick(), r.ops().length === 1), 8000, 'the trial sent');
+  }
+  const nothingTold = (r: PromptRig) => {
+    expect(r.ops()).toHaveLength(1);
+    expect(r.ops()[0]!.payload.trial).toBe(true);
+    expect(r.ops()[0]!.payload.postsTo).toBeUndefined();
+    expect(r.alerts()).toEqual([]);
+    expect(r.pushed).toEqual([]);
+    expect(r.runsOf()).toEqual([]);
+  };
+
+  it('raises no alert, push or post, however much it has to say', async () => {
+    const r = await rig();
+    r.behave = (stand, op) => stand.turn(op, 'done', undefined, { tried: true });
+    await loud(r);
+    await until(() => (r.tick(), trial(r)!.state !== 'running'), 8000, 'the trial judged');
+    await rested(r);
+    await settle();
+    expect(trial(r)).toMatchObject({ state: 'passed', found: 'exercised' });
+    nothingTold(r);
+  });
+
+  it('posts and tells nothing of one that ran past its time', async () => {
+    const r = await rig();
+    r.behave = (stand, op) => stand.turn(op, 'running');
+    await loud(r);
+    await settle();
+    r.pass(61 * MIN);
+    await until(() => (r.tick(), trial(r)!.state !== 'running'), 8000, 'the trial judged');
+    await rested(r);
+    await settle();
+    expect(trial(r)).toMatchObject({ state: 'failed' });
+    nothingTold(r);
   });
 });
 

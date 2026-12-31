@@ -265,7 +265,16 @@ export class CloudHostStore {
   }
 
   appendAudit(last: AuditHead | null, event: string, data: AuditEntry['data'], time: number): AuditEntry {
-    return this.auditLog.append(last, event, data, time);
+    const entry = this.auditLog.append(last, event, data, time);
+    this.tell(event, data);
+    return entry;
+  }
+
+  /** Told of each audit record as it is written, and of a refusal its budget leaves unwritten. */
+  readonly heard = new Set<(event: string, data: AuditEntry['data']) => void>();
+
+  tell(event: string, data: AuditEntry['data']): void {
+    for (const listener of this.heard) listener(event, data);
   }
 
   /** fsync the bodies, then write and fsync their spine rows (one of each per burst). */

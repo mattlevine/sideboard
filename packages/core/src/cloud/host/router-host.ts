@@ -15,6 +15,7 @@ export function createHostRouter(host: CloudHost): WorkspaceRouter {
     identity: host.identity,
     now: () => host.now(),
     audit: (event, data) => host.audit(event, data),
+    refused: (event, data) => host.store.tell(event, data),
     admission: (kind) => host.admission(kind),
     machineByTokenHash: (h): MachineRecord | null => {
       const automation = automationMachineByToken(host, h);

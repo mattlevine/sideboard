@@ -71,6 +71,6 @@ A pause from the phone turns the automation off on the Mac, and the Mac reads th
 
 ## Before switch-on
 
-- The host has to make [trial runs](cloud-automations-prompts.md#the-trial-run).
+- The host makes [trial runs](cloud-automations-prompts.md#the-trial-run). A trial's chat never comes to the Mac, from a live workspace or a retired one's copy.
 - A **command** automation's host record still lets a paused upload drop a phone's pause made between the Mac's read and the send. A prompt automation's does not.
 - Approving **again** reads the history as it stands. Cloud run chats take places among the five History keeps, so once a job's own run chats are gone the screen says to run it on this Mac first. Automatic updates are not affected (`seen.analyzed`).

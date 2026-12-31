@@ -14,7 +14,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { claimedPrompt, parsePromptCommand, promptSpecHash, verifyPromptSpec } from '../automation/prompt-spec.js';
-import type { HostPromptRecord, HostPromptRow, PromptAutomationCommand, PromptAutomationSpec } from '../automation/prompt-types.js';
+import type { HostPromptRecord, HostPromptRow, PromptAutomationCommand, PromptAutomationSpec, PromptTrial, PromptTrialCommand } from '../automation/prompt-types.js';
 import { connectionsOf, isSealedRun } from '../automation/run-uses.js';
 import { runKeysProblem } from '../automation/run-uses-spec.js';
 import { CLOUD_KEY_FOR } from '../automation/grant.js';
@@ -44,6 +44,9 @@ export type WatchedPrompt = { spec: PromptAutomationSpec; paused: boolean; phone
  * sent, where it was sent any.
  */
 export type PromptRunNote = { run: string; deadline: number; workspaceId: string | null; sentAs?: string; files?: SentFiles };
+
+/** The newest trial run of one automation. `run`, `workspaceId`: the one going, or that went. */
+export type TrialRecord = { trial: PromptTrial; run?: string; workspaceId?: string; starts: number };
 
 /**
  * What a run of this spec needs that the host cannot give it, so it never runs
@@ -84,6 +87,38 @@ export class HostPromptStore {
 
   clearRunNote(id: string): void {
     if (!this.host.locked && !this.host.store.stopped) automationStore(this.host).setNote(this.runName(id), null);
+  }
+
+  trialRecord(id: string): TrialRecord | null {
+    return this.host.locked ? null : automationStore(this.host).note<TrialRecord>(this.trialName(id));
+  }
+
+  setTrialRecord(id: string, record: TrialRecord | null): void {
+    if (!this.host.locked && !this.host.store.stopped) automationStore(this.host).setNote(this.trialName(id), record);
+  }
+
+  private trialName(id: string): string {
+    return `ptr/${hashName(id)}`;
+  }
+
+  /** The automations with a trial run owed or going. */
+  owedTrials(): string[] {
+    return this.all().flatMap(({ record }) => (this.trialRecord(record.approval.spec.id)?.trial.state === 'running' ? [record.approval.spec.id] : []));
+  }
+
+  /**
+   * The approval, where a trial run of it can be made: as `ready`, but paused by
+   * the Mac or not, as it is until one passes. A phone's stop still holds.
+   */
+  trialReady(id: string): { spec: PromptAutomationSpec; approvedAt: number } | null {
+    const held = this.at(id);
+    if (!held?.spec || held.record.phonePaused || this.rowOf(held).missing.length > 0) return null;
+    return { spec: held.spec, approvedAt: held.record.approval.at };
+  }
+
+  /** The approval a run going now is under. `trial`: it is a trial run. */
+  runnable(id: string, trial: boolean): PromptAutomationSpec | null {
+    return trial ? (this.trialReady(id)?.spec ?? null) : this.ready(id);
   }
 
   /** Turned off, from the Mac or a phone. */
@@ -148,6 +183,7 @@ export class HostPromptStore {
       version: this.files.set(id)?.version ?? null,
       macVersion: record.macVersion ?? null,
       cloudState: state?.from === 'cloud' ? state.seq : null,
+      trial: this.trialRecord(id)?.trial ?? null,
     };
   }
 
@@ -237,11 +273,12 @@ export class HostPromptStore {
   /**
    * A connection's token, for putting into a run's request on this host. Null
    * unless the host serves, the approval names it and the automation may run
-   * now: not paused, complete, and not since taken over by a command automation.
+   * now: not paused (a `trial` run may be), complete, and not since taken over
+   * by a command automation.
    */
-  keyValue(id: string, name: string): string | null {
+  keyValue(id: string, name: string, trial = false): string | null {
     if (this.host.hostState !== 'serving') return null;
-    const spec = this.ready(id);
+    const spec = this.runnable(id, trial);
     if (!spec || !connectionsOf(spec.uses).some((service) => CLOUD_KEY_FOR[service] === name)) return null;
     return this.files.key(id, name);
   }
@@ -258,6 +295,7 @@ export class HostPromptStore {
       this.setFloor(id, { ...floor, at: Math.max(floor?.at ?? 0, command.at), removed: true });
       automationStore(this.host).setNote(this.noteName(id), null);
       automationStore(this.host).setNote(this.chatName(id), null);
+      this.setTrialRecord(id, null);
       this.files.remove(id);
       this.host.audit('automation-removed', { id });
       return null;
@@ -271,12 +309,13 @@ export class HostPromptStore {
       return this.row(id);
     }
     if (!held.spec) throw new AutomationRefusal('this approval is not the owner Mac’s: approve it again');
+    if (command.cmd === 'prompt-trial') return this.oweTrial(command, held.record);
     this.change(command, held.record, held.spec);
     return this.row(id);
   }
 
   /** What changes under the approval held. A change to the approval itself only comes as `prompt-put`. */
-  private change(command: Exclude<PromptAutomationCommand, { cmd: 'prompt-put' | 'prompt-pause' | 'prompt-remove' }>, record: Stored, spec: PromptAutomationSpec): void {
+  private change(command: Exclude<PromptAutomationCommand, { cmd: 'prompt-put' | 'prompt-pause' | 'prompt-remove' | 'prompt-trial' }>, record: Stored, spec: PromptAutomationSpec): void {
     const { id } = command;
     if (command.cmd === 'prompt-seen') {
       if (command.version !== UNREADABLE_VERSION && command.version !== UNAPPROVED_VERSION && !/^[A-Za-z0-9_-]{43}$/.test(command.version)) throw new AutomationRefusal('not a version');
@@ -300,6 +339,18 @@ export class HostPromptStore {
     }
   }
 
+  /** One trial run for one approval: asked again, the answer is the one there is. */
+  private oweTrial({ id, specHash, approvedAt }: PromptTrialCommand, record: Stored): HostPromptRow | null {
+    if (specHash !== promptSpecHash(record.approval.spec) || approvedAt !== record.approval.at) {
+      throw new AutomationRefusal('that is not the approval your cloud holds');
+    }
+    const made = this.trialRecord(id)?.trial;
+    if (made?.specHash !== specHash || made.approvedAt !== approvedAt) {
+      this.setTrialRecord(id, { trial: { specHash, approvedAt, state: 'running', at: this.host.now(), found: 'not-exercised', why: null }, starts: 0 });
+    }
+    return this.row(id);
+  }
+
   private put({ approval, set, files, keys, paused }: Extract<PromptAutomationCommand, { cmd: 'prompt-put' }>): HostPromptRow | null {
     const owner = { signer: this.host.state.owner ?? '', host: this.host.identity.publicKey };
     const spec = verifyPromptSpec(approval, owner);
@@ -316,6 +367,9 @@ export class HostPromptStore {
     if (connectionsOf(spec.uses).some((service) => !held[CLOUD_KEY_FOR[service]])) throw new AutomationRefusal('a key has no value');
     // First, so a stop partway never leaves an older approval or set acceptable.
     this.setFloor(spec.id, { at: approval.at, removed: false, setAt });
+    // A new approval ends the trial of the one before: its result says nothing of this one.
+    const tried = this.trialRecord(spec.id)?.trial;
+    if (tried && (tried.approvedAt !== approval.at || tried.specHash !== promptSpecHash(spec))) this.setTrialRecord(spec.id, null);
     this.files.putKeys(spec.id, held);
     this.files.putApprovedState(spec.id, before?.record.approval.spec.uses.state ?? null, spec, checked);
     this.files.putSet(spec.id, made);

@@ -34,6 +34,8 @@ export type PromptRunPayload = {
   reset: boolean;
   /** The title of the chat the run posts to: it has `send_to_chat` for it. Unset: it posts nowhere. */
   postsTo?: string;
+  /** A trial run: it acts for nobody (host-prompt-automation-trial.ts). */
+  trial?: boolean;
 };
 
 /** The chats a cloud starts for runs that post to one it does not have. A Mac brings these home as they grow. */
@@ -63,6 +65,17 @@ export type PromptRunEnd = {
   loud?: RunLoud;
   /** `automation_cannot_run`: why the run could not do its work. It does not count. */
   cannot?: string;
+  /** Set for a trial run, and only by a workspace that ran it as one. */
+  trial?: PromptRunTrial;
+};
+
+export type PromptRunTrial = {
+  /** `automation_trial_found`: it went through what the job does on a finding, with a made-up one. */
+  tried?: boolean;
+  /** Why it did not, in the model's words. */
+  why?: string;
+  /** It tried to ask the person something, which nobody was asked. */
+  asked?: true;
 };
 
 export const CANNOT_RUN_MAX_CHARS = 500;
