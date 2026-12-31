@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import type { RemoteSocket } from '../remote/hub.js';
+import type { AccountEventSink } from './account-events.js';
 import { CloudEvidenceReads } from './cloud-evidence.js';
+import { LOCK_NOTICE_MS } from './cloud-push.js';
 import {
   CLOUD_BUSY,
   CLOUD_NOT_ATTACHED,
@@ -84,6 +86,7 @@ export class CloudRelayHub {
       edgeExpiry?: import('./edge-expiry.js').EdgeExpiry;
       /** Pushes a host asks for and the phones that want them (cloud-push.ts). */
       push?: import('./cloud-push.js').CloudPush;
+      onEvent?: AccountEventSink;
       /** Tests make these small. */
       timings?: { sweepMs?: number; windowMs?: number; costlyPerWindow?: number; hostCostlyPerWindow?: number; frameBytesPerWindow?: number; hostQueueLimit?: number };
     } = {},
@@ -111,7 +114,13 @@ export class CloudRelayHub {
     };
     this.sweep = setInterval(() => {
       for (const row of [...this.attachments.values()]) guarded(() => this.authorized(row));
-      for (const deviceId of [...this.hosts.keys()]) guarded(() => (this.store.device(deviceId) ? undefined : this.forgotten(deviceId, 'This cloud host was removed from the account.')));
+      for (const host of [...this.hosts.values()]) {
+        guarded(() => {
+          if (this.store.device(host.deviceId)) return;
+          if (this.store.hasAccount(host.accountId)) this.announceRemoval(host.deviceId, host.accountId, 'relay'); // not a deleted one
+          this.forgotten(host.deviceId, 'This cloud host was removed from the account.');
+        });
+      }
       guarded(() => this.store.tombstones.purge(this.now()));
     }, opts.timings?.sweepMs ?? SWEEP_MS);
     this.sweep.unref?.();
@@ -230,6 +239,19 @@ export class CloudRelayHub {
     }));
   }
 
+  /**
+   * Call before forgetting a cloud host: the account's phones are told, and the
+   * event recorded. A failure here never stops the forget.
+   */
+  announceRemoval(deviceId: string, accountId: string, reason: 'account' | 'lock' | 'relay'): void {
+    try {
+      this.opts.push?.notice('removed', deviceId, accountId);
+    } catch (err) {
+      this.opts.onLog?.(`cloud relay error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    this.opts.onEvent?.('cloud_forgotten', { accountId, deviceId, reason });
+  }
+
   /** Drop every socket for a cloud host the relay just forgot. */
   forgotten(deviceId: string, reason: string): void {
     this.opts.push?.forget(deviceId);
@@ -301,7 +323,9 @@ export class CloudRelayHub {
         return;
       case 'cloud_log_append': {
         const result = this.store.appendLog(deviceId, msg.entries);
-        if (result) send(socket, { type: 'cloud_log_ack', accepted: result.accepted, refused: result.refused, committed: result.committed });
+        if (!result) return;
+        send(socket, { type: 'cloud_log_ack', accepted: result.accepted, refused: result.refused, committed: result.committed });
+        this.noteLock(deviceId, result.added);
         return;
       }
       case 'cloud_ledger_put':
@@ -395,9 +419,18 @@ export class CloudRelayHub {
         // The host merges new revocations at once, even before the client's session is up.
         // Only entries the relay checked and newly stored, never the raw message.
         if (host && result.added.length > 0) send(host.socket, { type: 'cloud_log_added', entries: result.added });
+        this.noteLock(attachment.deviceId, result.added);
         return;
       }
     }
+  }
+
+  /** A Lock just stored. The account's phones hear of it if no `cloud_forget` follows. */
+  private noteLock(deviceId: string, added: { kind: string }[]): void {
+    const accountId = added.some((entry) => entry.kind === 'lock') ? this.store.device(deviceId)?.accountId : undefined;
+    if (!accountId) return;
+    this.opts.onEvent?.('cloud_locked', { accountId, deviceId });
+    this.opts.push?.notice('locked', deviceId, accountId, { after: LOCK_NOTICE_MS });
   }
 
   /**
@@ -422,6 +455,7 @@ export class CloudRelayHub {
     const until = this.opts.edgeExpiry?.reachableUntil(deviceId, this.now()) ?? null;
     // Unknown only matters for a host that has an assistant address at all.
     const edgeReachableUntil = until === 'unknown' && !this.store.hasAssistantAddress(deviceId) ? null : until;
+    this.announceRemoval(deviceId, accountId, 'lock');
     this.store.forget(deviceId, this.now());
     this.opts.onLog?.(`cloud host ${deviceId} forgotten by lock; evidence kept as a tombstone`);
     send(socket, { type: 'cloud_forgotten', deviceId, edgeReachableUntil });
