@@ -19,6 +19,8 @@ export interface Frame {
   file: SourceFile | null;
   scope: number;
   bound: ReadonlyMap<string, Bound>;
+  /** Names a comprehension gives, its own: no statement writes them. */
+  own?: ReadonlySet<string>;
   /** The call that gave the values, to report it. */
   site: { file: string; line: number } | null;
 }

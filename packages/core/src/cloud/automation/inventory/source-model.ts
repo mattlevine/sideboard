@@ -7,6 +7,7 @@
 import { posix } from 'node:path';
 import { braceFormat, percentFormat } from './source-format.js';
 import { PLAIN, type Bound, type Frame } from './source-frames.js';
+import { embedded, joinParts } from './source-helpers.js';
 import { memberOf, type SourceLanguage, type StringPiece } from './source-lex.js';
 import { isName, OPEN, punct, SourceShape, type Call, type Loop, type SourceFunction, type Span } from './source-shape.js';
 import { findGiven, sentText, type Given } from './source-values.js';
@@ -183,7 +184,7 @@ export class SourceFile extends SourceShape {
     if (name === '__dirname') return posix.dirname(this.path);
     if (this.binds(frame, name, at)) {
       const value = textOf(frame.bound.get(name) ?? null);
-      return value === null || !strict ? value : sentText(this.given, frame.scope, name, value);
+      return value === null || !strict || frame.own?.has(name) ? value : sentText(this.given, frame.scope, name, value);
     }
     if (strict && this.isChanged(name, at)) return null;
     const plain = frame.bound.size === 0;
@@ -262,7 +263,8 @@ export class SourceFile extends SourceShape {
     if ('text' in piece) return piece.text;
     if (piece.name !== null) return this.lookup(piece.name, at, frame);
     const member = piece.expr ? memberOf(piece.expr) : null;
-    return member ? this.member(member.name, member.key, at, frame) : null;
+    if (member) return this.member(member.name, member.key, at, frame);
+    return piece.expr?.includes('.join(') ? embedded(this, piece.expr, at, frame) : null;
   }
 
   private operand(from: number, limit: number, frame: Frame): Read {
@@ -445,9 +447,8 @@ export class SourceFile extends SourceShape {
         if (formatted === null) return null;
         value = formatted;
       } else if (method === 'join' && this.lang === 'py' && args.length === 1) {
-        const list = this.containerAt(args[0]!, frame);
-        const parts = list && list.file.items(list.open).map((s) => list.file.text(s, list.frame));
-        if (!parts?.every((p): p is string => p !== null)) return null;
+        const parts = joinParts(this, args[0]!, frame);
+        if (!parts) return null;
         value = parts.join(value);
       } else if (method === 'joinpath' || method === 'with_name') {
         const parts = args.map((a) => this.text(a, frame));

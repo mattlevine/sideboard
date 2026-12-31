@@ -57,7 +57,7 @@ A command whose arguments may hold a key is not fixed, a query holding one is no
 
 ## Queries
 
-Read as the exact text sent: literals, joined literals, constants of this file or an imported one, f-strings, templates, `.format`, `%` and `join` of values that are written out, once for each call of a helper and each item of a loop over a written-out list or dict. So one sent only on a finding is listed. Only a single statement that reads is listed: the Management API's `read_only` leaves the transaction writable. A query built while the job runs, a part of a longer text, one kept under a name nothing uses, a write, or one whose project cannot be told is in `notCovered`, and the cloud refuses it.
+Read as the exact text sent: literals, joined literals, constants of this file or an imported one, f-strings, templates, `.format`, `%` and `join` of a list written out or of a generator over one (with no condition, and not a set, whose order changes), once for each call of a helper and each item of a loop over a written-out list or dict. So one sent only on a finding is listed. Only a single statement that reads is listed: the Management API's `read_only` leaves the transaction writable. A query built while the job runs, a part of a longer text, one kept under a name nothing uses, a write, or one whose project cannot be told is in `notCovered`, and the cloud refuses it.
 
 A query is listed only as it is sent. A parameter, loop item or name that is written again after it was given (`sql = sql + …`, `sql += …`, `sql = rewrite(sql)`, `body['query'] += …`, a list that is added to) is not told, whatever it first held; a trim that changes nothing is the exception (`source-values.ts`). Following files keeps the first value, so a tidied path still follows.
 

@@ -80,6 +80,42 @@ describe('a query changed before it is sent', () => {
   });
 });
 
+describe('a join over a generator', () => {
+  const joined = `','.join("'%s'" % i for i in IPS)`;
+  const run = (body: string) => check({ 'a/db.py': DB, 'a/check.py': `${HEAD}IPS = ('10.0.0.1', '10.0.0.2')\ni = 0\ni += 1\n${body}\n` }).take();
+  const sent = "select id from pots where ip in ('10.0.0.1','10.0.0.2')";
+
+  it.each([
+    ['filled in with %', `db.query(REF, "select id from pots where ip in (%s)" % ${joined})`],
+    ['put in by format', `db.query(REF, "select id from pots where ip in ({})".format(${joined}))`],
+    ['added', `db.query(REF, "select id from pots where ip in (" + ${joined} + ")")`],
+    ['kept under a name', `LIST = ${joined}\ndb.query(REF, f"select id from pots where ip in ({LIST})")`],
+    ['inside an f-string', `db.query(REF, f"select id from pots where ip in ({${joined}})")`],
+    ['a list inside an f-string', `db.query(REF, f"select id from pots where ip in ({','.join([f"'{a}'" for a in IPS])})")`],
+    ['in a function', `def look():\n    db.query(REF, "select id from pots where ip in (%s)" % ${joined})\nlook()`],
+  ])('is listed as sent when %s', async (_how, body) => {
+    const inventory = await run(body);
+    expect(texts(inventory)).toEqual([sent]);
+    expect(inventory.unchecked).toEqual([]);
+  });
+
+  it.each([
+    ['only some items come out', `','.join(i for i in IPS if keep(i))`],
+    ['the items are not written out', `','.join(i for i in addresses())`],
+    ['it is a set, whose order changes', `','.join({'a', 'b'})`],
+    ['the list is added to', `','.join(i for i in MORE)`],
+  ])('is not listed when %s', async (_how, expression) => {
+    const inventory = await run(`MORE = ['a']\nMORE.append(extra())\ndb.query(REF, "select id from pots where ip in (%s)" % ${expression})`);
+    expect(texts(inventory)).toEqual([]);
+    expect(inventory.unchecked).toHaveLength(1);
+  });
+
+  it('takes whole numbers, and names inside a helper’s argument', async () => {
+    const inventory = await run("def look(column):\n    db.query(REF, f\"select {column} from pots where bed in ({','.join(str(n) for n in (3, 4))})\")\nlook('id')");
+    expect(texts(inventory)).toEqual(['select id from pots where bed in (3,4)']);
+  });
+});
+
 describe('queries the run would go without', () => {
   const body = `${HEAD}from datetime import date\ndb.query(REF, '${OFFSET}')\ndb.query(REF, f"select id from visits where day = '{date.today()}'")\n`;
 

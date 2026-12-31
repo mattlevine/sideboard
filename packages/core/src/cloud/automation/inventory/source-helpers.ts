@@ -105,6 +105,64 @@ function partOf(row: Bound, key: number | string | null): Bound {
   return span ? { file, span, frame: container.frame } : null;
 }
 
+/** `element for x in over`, one text for each item; undefined when `span` is no comprehension. */
+function comprehended(file: SourceFile, span: Span, frame: Frame): Array<string | null> | null | undefined {
+  const t = file.tokens;
+  let { from, to } = span;
+  if (t[from]?.text === '[' && file.pairOf(from) === to - 1) [from, to] = [from + 1, to - 1];
+  const fors: number[] = [];
+  for (let i = from; i < to; i += 1) {
+    if (t[i]!.kind === 'punct' && ['(', '[', '{'].includes(t[i]!.text)) i = file.pairOf(i);
+    else if (t[i]!.kind === 'name' && t[i]!.text === 'for') fors.push(i);
+  }
+  if (!fors.length) return undefined;
+  // With a condition or a second `for`, which items come out cannot be told.
+  const loop = fors.length === 1 ? file.loops.find((l) => l.body.from === from && l.over.to === to) : undefined;
+  const items = loop && rows(file, loop, frame);
+  if (!loop || !items || items.length > WAYS_MAX) return null;
+  const element = { from, to: fors[0]! };
+  const scope = file.scopeAt(fors[0]!);
+  const inside = frame.file === file && frame.scope === scope;
+  const own = new Set([...(inside ? (frame.own ?? []) : []), ...loop.names.map((n) => n.name)]);
+  /** A whole number is put into a text as it is written. */
+  const written = (bound: Bound): Bound => {
+    if (!bound || !('span' in bound) || bound.span.to !== bound.span.from + 1) return bound;
+    const token = bound.file.tokens[bound.span.from]!;
+    return token.kind === 'num' && /^\d+$/.test(token.text) ? { text: token.text } : bound;
+  };
+  return items.map((row) => {
+    const given = loop.names.map((n) => [n.name, written(partOf(row, n.key))] as const);
+    return file.text(element, { file, scope, bound: new Map([...(inside ? frame.bound : []), ...given]), own, site: frame.site });
+  });
+}
+
+/** What `'…'.join(…)` joins, when every part is told. A set is not: its order is its own each run. */
+export function joinParts(file: SourceFile, span: Span, frame: Frame): string[] | null {
+  let parts = comprehended(file, span, frame);
+  if (parts === undefined) {
+    const list = file.containerAt(span, frame);
+    parts = list && list.file.tokens[list.open]!.text !== '{' ? list.file.items(list.open).map((s) => list.file.text(s, list.frame)) : null;
+  }
+  return parts?.every((p): p is string => p !== null) ? parts : null;
+}
+
+/**
+ * A join written inside an f-string's braces, read as code of its own with the
+ * names it uses given what they stand for at `at`.
+ */
+export function embedded(parent: SourceFile, expr: string, at: number, frame: Frame): string | null {
+  const code = new (parent.constructor as typeof SourceFile)(parent.path, `(${expr})`, parent.lang, parent.where);
+  const bound = new Map<string, Bound>();
+  for (const [i, token] of code.tokens.entries()) {
+    if (token.kind !== 'name' || code.tokens[i - 1]?.text === '.') continue;
+    const list = parent.containerOf(token.text, at, frame);
+    const text = list ? null : parent.lookup(token.text, at, frame);
+    if (list) bound.set(token.text, { file: list.file, span: { from: list.open, to: list.file.pairOf(list.open) + 1 }, frame: list.frame });
+    else if (text !== null) bound.set(token.text, { text });
+  }
+  return code.text({ from: 0, to: code.tokens.length - 1 }, { file: code, scope: -1, bound, own: new Set(bound.keys()), site: frame.site });
+}
+
 /** `never`: whether a token is in code the job does not run. */
 export function waysIn(files: readonly SourceFile[], never: (file: SourceFile, at: number) => boolean = () => false) {
   const functions = new Map<SourceFunction, Ways | null>();
