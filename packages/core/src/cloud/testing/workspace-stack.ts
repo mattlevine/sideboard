@@ -129,6 +129,7 @@ export async function startWorkspaces(stack: CloudStack, deps: WorkspaceDeps & {
           ...(opts.setupTimeoutMs ? { setupTimeoutMs: opts.setupTimeoutMs } : {}),
           ...(opts.gitDir ? { gitBase: `${join(dir, opts.gitDir)}/` } : {}),
           ...(opts.runFolder ? { runFolder: opts.runFolder(dir) } : {}),
+          signInsFile: join(dir, 'sign-ins'),
           writeLease: (lease) => {
             leases.push(JSON.stringify(lease));
             writeFileSync(join(dir, 'lease.json'), JSON.stringify(lease));

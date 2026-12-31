@@ -30,21 +30,13 @@ export function githubIntercept(opts: InterceptOptions): Intercept {
   return carryIntercept(opts, { matches: isGithubHost, fallback: 'github.com', refused: 'not a GitHub host' });
 }
 
-/** End TLS for the names `matches` takes, and carry each request to the host's `/inject/` route. */
-export function carryIntercept(opts: InterceptOptions, names: { matches(host: string): boolean; fallback: string; refused: string }): Intercept {
-  const fail = (res: ServerResponse, status: number, reason: string) => {
-    opts.onError?.(reason);
-    if (res.headersSent) return void res.destroy();
-    res.writeHead(status, { 'content-type': 'text/plain', connection: 'close' });
-    res.end(`Sideboard: ${reason}\n`);
-  };
+type Names = { matches(host: string): boolean; fallback: string; refused: string };
 
-  const forward = async (req: IncomingMessage, res: ServerResponse) => {
-    const sni = hostName((req.socket as TLSSocket & { servername?: string }).servername ?? '');
-    const host = hostName((req.headers.host ?? '').replace(/:443$/, ''));
-    // One connection, one name: a request for another host on it is not carried (§2.5).
-    if (host !== sni || !names.matches(host)) return fail(res, 421, 'the request is for another host than the connection');
-    if (!req.url?.startsWith('/')) return fail(res, 400, 'not a path');
+export type Answer = (res: ServerResponse, status: number, reason: string) => void;
+
+/** End TLS for the names `matches` takes, and carry each request to the host's `/inject/` route. */
+export function carryIntercept(opts: InterceptOptions, names: Names): Intercept {
+  return terminate(opts, names, async (req, res, host, fail) => {
     let socket: TLSSocket;
     try {
       socket = await pinnedSocket(opts.router);
@@ -67,6 +59,32 @@ export function carryIntercept(opts: InterceptOptions, names: { matches(host: st
       if (!res.writableFinished) upstream.destroy();
     });
     req.pipe(upstream);
+  });
+}
+
+/**
+ * End TLS for the names `matches` takes, one name to a connection, and give
+ * each request to `handle`. `fail` answers it with Sideboard's reason.
+ */
+export function terminate(
+  opts: Pick<InterceptOptions, 'tls' | 'onError'>,
+  names: Names,
+  handle: (req: IncomingMessage, res: ServerResponse, host: string, fail: Answer) => Promise<void>,
+): Intercept {
+  const fail: Answer = (res, status, reason) => {
+    opts.onError?.(reason);
+    if (res.headersSent) return void res.destroy();
+    res.writeHead(status, { 'content-type': 'text/plain', connection: 'close' });
+    res.end(`Sideboard: ${reason}\n`);
+  };
+
+  const forward = async (req: IncomingMessage, res: ServerResponse) => {
+    const sni = hostName((req.socket as TLSSocket & { servername?: string }).servername ?? '');
+    const host = hostName((req.headers.host ?? '').replace(/:443$/, ''));
+    // One connection, one name: a request for another host on it is not carried (§2.5).
+    if (host !== sni || !names.matches(host)) return fail(res, 421, 'the request is for another host than the connection');
+    if (!req.url?.startsWith('/')) return fail(res, 400, 'not a path');
+    await handle(req, res, host, fail);
   };
 
   const contexts = new Map<string, SecureContext>();

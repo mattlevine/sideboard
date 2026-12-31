@@ -63,7 +63,7 @@ function canonicalQuery(body: Record<string, unknown>, ctx: RuleContext, maxMinu
 }
 
 /** The scope names the approved team and, at most, a list of its approved projects. None: the whole team. */
-function scopeProjects(scope: unknown, teamId: string, approved: readonly string[]): { projects: string[] } | { reason: string } {
+function scopeProjects(scope: unknown, teamId: string, approved: (id: string) => boolean): { projects: string[] } | { reason: string } {
   if (!isObject(scope)) return { reason: 'a metrics query has a scope' };
   const extra = extraKey(scope, ['type', 'ownerId', 'projectIds']);
   if (extra) return { reason: `${extra.slice(0, 40)} is not allowed in a scope` };
@@ -71,7 +71,7 @@ function scopeProjects(scope: unknown, teamId: string, approved: readonly string
   const ids = scope.projectIds;
   if (ids === undefined) return { projects: [] };
   if (!Array.isArray(ids) || ids.length === 0 || ids.length > 50 || !ids.every(plainId)) return { reason: 'the scope’s projects are not a list of ids' };
-  if (!ids.every((id) => approved.includes(id))) return { reason: 'that is not an approved project' };
+  if (!ids.every(approved)) return { reason: 'that is not an approved project' };
   return { projects: ids };
 }
 
@@ -80,7 +80,7 @@ export function judgeVercel(req: VendorRequest, ctx: RuleContext): Verdict {
   if (!limits) return refuse('no Vercel team is approved for this automation');
   const teamId = limits.teamId;
   if (!plainId(teamId)) return refuse('the approved team is not a team id');
-  const projects: readonly string[] = limits.projects ?? [];
+  const approved = (id: string): boolean => limits.allProjects === true || (limits.projects ?? []).includes(id);
   const team = req.query.getAll('teamId');
   if (team.some((t) => t !== teamId) || team.length > 1) return refuse('that is not the approved team');
   const scoped = team.length === 1;
@@ -131,7 +131,7 @@ export function judgeVercel(req: VendorRequest, ctx: RuleContext): Verdict {
       ok: true,
       send: send(req.path, read.values),
       // The full record holds environment variables and bypass secrets. One that is not approved gives nothing.
-      cut: (answer) => (isObject(answer) && answer.accountId === teamId && typeof answer.id === 'string' && projects.includes(answer.id) ? { id: answer.id, name: answer.name, accountId: answer.accountId } : null),
+      cut: (answer) => (isObject(answer) && answer.accountId === teamId && typeof answer.id === 'string' && approved(answer.id) ? { id: answer.id, name: answer.name, accountId: answer.accountId } : null),
     };
   }
 
@@ -150,7 +150,7 @@ export function judgeVercel(req: VendorRequest, ctx: RuleContext): Verdict {
     if (!scoped) return refuse('a metrics query runs in the approved team');
     const body = jsonBody(req.body);
     if (!body) return refuse('the body is not a JSON object');
-    const scope = scopeProjects(body.scope, teamId, projects);
+    const scope = scopeProjects(body.scope, teamId, approved);
     if ('reason' in scope) return refuse(scope.reason);
     const judged = (legacy ? legacyQuery : canonicalQuery)(body, ctx, limits.maxWindowMinutes);
     if ('reason' in judged) return refuse(judged.reason);

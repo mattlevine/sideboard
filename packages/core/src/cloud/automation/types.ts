@@ -21,8 +21,12 @@ export interface AutomationFile {
 /** What a run may ask a vendor for. */
 export interface AutomationLimits {
   supabase?: { projects: string[]; settingFields: string[]; maxWindowMinutes: number };
-  /** `projects`: project ids. A metrics query over the whole team covers every project all the same. */
-  vercel?: { teamId: string; projects: string[]; maxWindowMinutes: number };
+  /**
+   * `projects`: project ids. A command automation's metrics query over the whole
+   * team covers every project all the same. `allProjects`: every project of the
+   * team is approved, which a prompt run needs for such a query.
+   */
+  vercel?: { teamId: string; projects: string[]; allProjects?: true; maxWindowMinutes: number };
   maxRequestsPerRun: number;
 }
 

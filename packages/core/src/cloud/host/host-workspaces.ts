@@ -15,7 +15,7 @@ import { signLease } from './launch-bearers.js';
 import { addGithubPlaceholder } from '../github/credentials.js';
 import { connectionsWelcome, serveConnections } from './connection-inject.js';
 import { releasableItems, slotOwnerOf } from './launch-release.js';
-import { runAllowance } from './host-prompt-automation-release.js';
+import { runAllowance, serveRunKeys } from './host-prompt-automation-release.js';
 import { signInRejected, withSignIn } from './host-sign-in.js';
 import { codexSignIns } from './codex-sign-in.js';
 import type { WorkspaceHooks } from './workspace-hooks.js';
@@ -76,7 +76,7 @@ export class HostWorkspaces {
     deps: WorkspaceDeps = {},
   ) {
     this.deps = { preview: true, ...deps };
-    host.launchEnvProvider = serveConnections(host, withSignIn(host, (machine, req, launchId) => this.releaseLaunchEnv(machine, req, launchId), this.deps.codex));
+    host.launchEnvProvider = serveRunKeys(host, serveConnections(host, withSignIn(host, (machine, req, launchId) => this.releaseLaunchEnv(machine, req, launchId), this.deps.codex)));
     // An MCP launch ends with its router binding: launch-ended, a dropped connection, revoke, Lock.
     host.router.bearers.onEnd((ended) => {
       for (const b of ended) {
@@ -133,7 +133,7 @@ export class HostWorkspaces {
   }
 
   private releasable(row: WorkspaceRow, owner: string | null, asked: string): { env: Record<string, string>; withheld: string[] } {
-    const { items, retiredConnections } = this.host.store.vault(); return releasableItems(items, row, owner, new Set(this.host.state.revoked), Boolean(this.deps.preview), asked, retiredConnections, runAllowance(this.host, row)?.projectKeys);
+    const { items, retiredConnections } = this.host.store.vault(); const run = runAllowance(this.host, row); return releasableItems(items, row, owner, new Set(this.host.state.revoked), Boolean(this.deps.preview), asked, retiredConnections, run?.projectKeys, run?.holdsToken);
   }
 
   private readonly kinds = new MachineKinds();

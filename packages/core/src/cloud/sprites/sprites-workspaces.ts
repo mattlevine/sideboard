@@ -144,7 +144,7 @@ export class SpritesWorkspaceApi implements WorkspaceFlyApi {
     if (!existing) this.o.meta.event(name, { type: 'launch', status: 'created', timestamp: this.now() });
     await this.writeBootFiles(name, spec.files);
     // The outer egress layer, before the first start: the template it forked from is deny-all (§21.5).
-    await this.o.host.setPolicy(name, workspacePolicy());
+    await this.o.host.setPolicy(name, workspacePolicy(spec.egressDomains));
     await this.startMachine('', name);
     const s = await this.o.host.getSprite(name);
     return this.machineOf(s ?? { ...(existing as Sprite), name, status: 'running' });

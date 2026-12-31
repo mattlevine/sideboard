@@ -23,14 +23,15 @@ export function heldConnections(items: readonly VaultItem[], revoked: ReadonlySe
   return held;
 }
 
-const hash = (value: string) => createHash('sha256').update(value).digest('base64url');
+/** How a token that is no longer held is remembered: never the token itself. */
+export const tokenHash = (value: string) => createHash('sha256').update(value.trim()).digest('base64url');
 
 /** The value, and each run a token could be inside it (a URL, `Bearer …`). */
 const runsOf = (value: string): string[] => [value.trim(), ...value.split(/[^A-Za-z0-9_-]+/)].filter((run) => run.length >= 8);
 
 /** `vault` with the values of the connections in `gone` remembered as withheld. */
 export function retireConnections(vault: Vault, gone: readonly VaultItem[]): Vault {
-  const added = gone.filter((i) => i.kind === 'connector' && connectionServiceOf(i.id)).map((i) => hash(i.value.trim()));
+  const added = gone.filter((i) => i.kind === 'connector' && connectionServiceOf(i.id)).map((i) => tokenHash(i.value));
   if (added.length === 0) return vault;
   return { ...vault, retiredConnections: [...new Set([...(vault.retiredConnections ?? []), ...added])].slice(-MAX_RETIRED) };
 }
@@ -40,7 +41,7 @@ export function holdsConnectionToken(value: string, held: ReadonlyMap<OptionalSe
   if ([...held.values()].some((token) => value.includes(token))) return true;
   if (retired.length === 0) return false;
   const gone = new Set(retired);
-  return runsOf(value).some((run) => gone.has(hash(run)));
+  return runsOf(value).some((run) => gone.has(tokenHash(run)));
 }
 
 /** Whether this key may not be released: a connection's own name while it is held, or a connected token inside. */

@@ -1,9 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ALERT_MESSAGES, alertReplyType } from '../automation/alert-wire.js';
-import { signGrant, signSet, sourceHashes, versionOf } from '../automation/grant.js';
-import type { AutomationFile, AutomationGrant } from '../automation/types.js';
 import { until } from '../testing/cloud-stack.js';
-import { HOUR, MIN, promptRig, type Behave, type PromptRig, type RigOptions } from '../testing/prompt-run-rig.js';
+import { HOUR, MIN, promptRig, takeOverByCommand, type Behave, type PromptRig, type RigOptions } from '../testing/prompt-run-rig.js';
 import { onPromptRunEnded } from './host-automation-alerts.js';
 import { automationStore } from './host-automation-store.js';
 import { promptRunsOf, STILL_WAITING } from './host-prompt-automation-run.js';
@@ -72,34 +70,8 @@ describe('a command automation under a prompt approval’s id', () => {
   it('runs as the command it now is, even with the approval held paused', async () => {
     const r = await rig();
     await r.put(r.spec(), true);
-    const script = '/Users/alex/code/widgets/check.py';
-    const files: AutomationFile[] = [{ path: script, role: 'source', mtimeMs: 1, bytes: Buffer.from('print("OK")\n').toString('base64url') }];
-    const grant: AutomationGrant = {
-      id: 'morning-notes',
-      name: 'Morning notes',
-      when: { kind: 'every', every: '2h' },
-      chatId: 'chat-1',
-      command: `python3 ${script}`,
-      cwd: '/Users/alex/code/widgets',
-      home: '/Users/alex',
-      variables: {},
-      keyNames: [],
-      timeoutMinutes: 5,
-      sourceFiles: [script],
-      stateFiles: [],
-      limits: { maxRequestsPerRun: 10 },
-      safeToRunTwice: false,
-    };
-    const host = r.stack.host.identity.publicKey;
     const bundled = vi.spyOn(automationStore(r.stack.host), 'bundle');
-    await r.send({
-      cmd: 'put',
-      approval: signGrant(r.mac.device, { grant, host, at: r.now() }),
-      set: signSet(r.mac.device, { id: grant.id, version: versionOf(grant, sourceHashes(files)), host, at: r.now() }),
-      files,
-      keys: {},
-      paused: false,
-    });
+    await takeOverByCommand(r, 'morning-notes');
     const list = await r.mac.request({ type: 'automation-list' }, ['automation-rows'], 5000);
     expect(list.prompts).toMatchObject([{ id: 'morning-notes', ready: false, missing: ['it is a command automation now'] }]);
     r.tick();

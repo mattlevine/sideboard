@@ -77,7 +77,8 @@ export function isolatedCodexTurn(thread: Thread, input: AgentTurnInput, launch:
         ...(baseUrl && isConnectorRoute('openai', baseUrl) ? ['-c', `openai_base_url=${JSON.stringify(baseUrl)}`] : []),
         ...launch.mcpArgs,
         ...(launch.directive ? ['-c', `developer_instructions=${JSON.stringify(launch.directive)}`] : []),
-        ...(launch.noWeb ? ['-c', 'web_search="disabled"'] : []),
+        // A sealed run's model calls are checked on the way out, so they go uncompressed.
+        ...(launch.noWeb ? ['-c', 'web_search="disabled"', '-c', 'features.enable_request_compression=false'] : []),
       ],
       sessionId: thread.sessionId,
       promptArg: useStdin ? '-' : prompt,

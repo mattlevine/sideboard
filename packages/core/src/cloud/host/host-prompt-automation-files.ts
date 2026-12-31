@@ -14,11 +14,16 @@ import type { AutomationFile } from '../automation/types.js';
 import { NEWER_SET, type CloudStateSet } from '../automation/upload-wire.js';
 import { runDigest, runParts, type RunReturn } from '../workspace/run-folder-wire.js';
 import type { CloudHost } from './cloud-host.js';
+import { holdsConnectionToken, tokenHash } from './connection-release.js';
 import { cloudState, macState, takenState, type HostStateRecord } from './host-automation-state.js';
 import { AutomationRefusal, automationStore } from './host-automation-store.js';
 import { hashName } from './host-mirror-store.js';
 
 type SetRecord = { version: string; files: AutomationFile[] };
+
+/** Hashes of run tokens since replaced or removed: one list for the host, so a copy stays withheld. */
+const RETIRED = 'pr/retired';
+const MAX_RETIRED = 100;
 
 /** What a run was sent: kept with its note, so the same is sent again and only its own state comes back. */
 export type SentFiles = {
@@ -73,7 +78,23 @@ export class HostPromptFiles {
     return this.note<Record<string, string>>('pk', id)?.[name] ?? null;
   }
 
+  /** Whether `value` holds a token kept for any automation's runs, now or once. */
+  holdsToken(value: string): boolean {
+    const notes = automationStore(this.host);
+    const held = notes.noteNames('pk').flatMap((name) => Object.values(notes.note<Record<string, string>>(name) ?? {}));
+    return held.some((token) => value.includes(token)) || holdsConnectionToken(value, new Map(), notes.note<string[]>(RETIRED) ?? []);
+  }
+
+  /** Remember the tokens of `id` that `keep` no longer holds. Written before they go. */
+  private retire(id: string, keep: Record<string, string>): void {
+    const gone = Object.entries(this.note<Record<string, string>>('pk', id) ?? {}).flatMap(([name, value]) => (keep[name] === value ? [] : [tokenHash(value)]));
+    if (gone.length === 0) return;
+    const notes = automationStore(this.host);
+    notes.setNote(RETIRED, [...new Set([...(notes.note<string[]>(RETIRED) ?? []), ...gone])].slice(-MAX_RETIRED));
+  }
+
   remove(id: string): void {
+    this.retire(id, {});
     for (const folder of ['ps', 'pt', 'pk'] as const) this.keep(folder, id, null);
   }
 
@@ -118,6 +139,7 @@ export class HostPromptFiles {
   }
 
   putKeys(id: string, keys: Record<string, string>): void {
+    this.retire(id, keys);
     this.keep('pk', id, keys);
   }
 

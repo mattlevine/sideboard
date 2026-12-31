@@ -13,6 +13,7 @@ import { takeoverLimits } from '../host/machine-registry.js';
 import { MergeGate } from './merge-gate.js';
 import { gitRequest, pathSegments, REPO_RE, restWriteVerdict, sameRepo, type GitRequest, type MergeCall, type Need } from './policy.js';
 import { readPush } from './push.js';
+import { SEALED_READS_ONLY, sealedRefusal } from './sealed.js';
 import { TAKEOVER_WAITS, takeoverGraphqlRefusal, takeoverLfsBody, takeoverPullRefusal, takeoverRefusal } from './takeover.js';
 
 /**
@@ -176,7 +177,8 @@ export class GithubProxy {
         if (!ctx.binding) throw new Refused(401, 'that is not a credential of this launch. Cloud agents reach GitHub with $GH_TOKEN, which the host swaps (an env file that sets GH_TOKEN or GITHUB_TOKEN overrides it)');
         this.track(ctx.binding.launchId, abort, res);
       }
-      const held = this.takenOver(ctx) ? takeoverRefusal({ method: req.method ?? 'GET', host, segments, git: gitRequest(req.method ?? 'GET', segments, url.searchParams), repo: row.repo }) : null;
+      const asked = { method: req.method ?? 'GET', host, segments, git: gitRequest(req.method ?? 'GET', segments, url.searchParams), repo: row.repo };
+      const held = (this.sealed(ctx) ? sealedRefusal(asked) : null) ?? (this.takenOver(ctx) ? takeoverRefusal(asked) : null);
       if (held) {
         ctx.write = Boolean(ctx.binding);
         throw new Refused(403, held);
@@ -191,6 +193,11 @@ export class GithubProxy {
       this.cloud.audit('github-failed', { machine: input.machine.machineId, workspace: input.machine.workspaceId, path: rawPath.slice(0, 200), error: (err as Error).message.slice(0, 200) });
       this.reply(ctx, 502, `GitHub could not be reached: ${(err as Error).message}`);
     }
+  }
+
+  /** A sealed prompt run's workspace, for as long as it lives. */
+  private sealed(ctx: Ctx): boolean {
+    return this.cloud.machines.byWorkspace(ctx.machine.workspaceId)?.promptAutomation?.sealed === true;
   }
 
   /** Read from the row each time: it can change while a request is open. */
@@ -342,6 +349,9 @@ export class GithubProxy {
     ctx.write = typeof text === 'string' && /^\s*mutation\b/.test(text);
     const verdict = graphqlVerdict(body);
     if (!verdict.ok) throw new Refused(403, verdict.reason);
+    // As parsed, never by how the text begins.
+    ctx.write = verdict.operation === 'mutation';
+    if (this.sealed(ctx) && ctx.write) throw new Refused(403, SEALED_READS_ONLY);
     const held = this.takenOver(ctx) ? takeoverGraphqlRefusal(verdict) : null;
     if (held) throw new Refused(403, held);
     const reason = await this.judge(ctx, verdict);
@@ -349,7 +359,7 @@ export class GithubProxy {
     const token = (await this.token(ctx, true))!;
     const out = { origin: this.upstream.api, authorization: `Bearer ${token}`, body: Buffer.from(JSON.stringify(verdict.body)), query: '' };
     if (verdict.merge) return this.merge(ctx, verdict.merge, out);
-    if (/^\s*mutation\b/.test(verdict.body.query)) this.cloud.audit('github-write', { machine: ctx.machine.machineId, workspace: ctx.machine.workspaceId, repo: ctx.repo, method: 'POST', path: `/graphql ${verdict.fields.join(',')}`.slice(0, 200) });
+    if (ctx.write) this.cloud.audit('github-write', { machine: ctx.machine.machineId, workspace: ctx.machine.workspaceId, repo: ctx.repo, method: 'POST', path: `/graphql ${verdict.fields.join(',')}`.slice(0, 200) });
     return this.forward(ctx, out);
   }
 
