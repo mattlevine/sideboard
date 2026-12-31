@@ -61,7 +61,7 @@ export async function fetchLaunchEnv(target: HostTarget, machineToken: string, r
     method: 'POST',
     path: ROUTES.launchEnv,
     headers: { ...machineAuth(machineToken), 'content-type': 'application/json' },
-    body: JSON.stringify(req),
+    body: JSON.stringify({ ...req, connections: true } satisfies LaunchEnvRequest),
   });
   const parsed = JSON.parse(res.body.toString('utf8') || '{}') as LaunchEnvResponse & { error?: string };
   if (res.status !== 200) throw Object.assign(new Error(parsed.error ?? `launch env refused (${res.status})`), { status: res.status });

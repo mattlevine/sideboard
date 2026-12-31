@@ -6,7 +6,8 @@ import type { GithubTls } from './github-ca.js';
 import { githubIntercept } from './github-intercept.js';
 import { pinnedSocket, type HostTarget } from './host-link.js';
 import { automationIntercept } from './automation-intercept.js';
-import { isGithubHost, isVendorHost, MACHINE_HEADER, MCP_HOSTNAME, ROUTES } from './wire.js';
+import { connectionIntercept, type ConnectionsCarry } from './connection-intercept.js';
+import { connectionServiceOf, isGithubHost, isVendorHost, MACHINE_HEADER, MCP_HOSTNAME, ROUTES } from './wire.js';
 
 /**
  * The transparent egress proxy (docs/system/self-hosted-cloud.md §2.5), run
@@ -21,7 +22,8 @@ import { isGithubHost, isVendorHost, MACHINE_HEADER, MCP_HOSTNAME, ROUTES } from
  *   The exception is GitHub's hosts (S4): TLS ends here, with this boot's own
  *   CA, and each request goes to the cloud host, which decides what reaches
  *   GitHub (github-intercept.ts). On an automation machine the vendor hosts
- *   are ended and carried the same way (automation-intercept.ts).
+ *   are ended and carried the same way (automation-intercept.ts), and on any
+ *   other while a connected account covers them (§28).
  * - **80:** reads the request head's `Host`. `mcp.sideboard.internal` is
  *   never resolved: the request goes over a pinned TLS connection to 8791
  *   with this machine's token added (and any the agent sent removed), and
@@ -49,6 +51,8 @@ export type SniProxyOptions = {
   github?: GithubTls;
   /** An automation machine: its certificate for the vendor hosts. Unset everywhere else, where they are spliced. */
   vendor?: GithubTls;
+  /** §28: every other machine's, for the connected vendors' names, used while the cloud host lists them (connection-intercept.ts). */
+  connections?: ConnectionsCarry;
   /** Upstream ports (tests point them elsewhere). */
   upstreamTlsPort?: number;
   upstreamHttpPort?: number;
@@ -152,10 +156,14 @@ export async function startSniProxy(opts: SniProxyOptions): Promise<SniProxy> {
       ? githubIntercept({ tls: opts.github, router: opts.router, machineToken: opts.machineToken, onError: (reason) => decide({ port: opts.tlsPort, host: 'github.com', allowed: false, reason }) })
       : null;
 
-  const vendor =
-    opts.vendor && opts.router && opts.machineToken
-      ? automationIntercept({ tls: opts.vendor, router: opts.router, machineToken: opts.machineToken, onError: (reason) => decide({ port: opts.tlsPort, host: 'vendor', allowed: false, reason }) })
+  const carrier = (certificate: GithubTls | undefined, intercept: typeof automationIntercept) =>
+    certificate && opts.router && opts.machineToken
+      ? intercept({ tls: certificate, router: opts.router, machineToken: opts.machineToken, onError: (reason) => decide({ port: opts.tlsPort, host: 'vendor', allowed: false, reason }) })
       : null;
+  const vendor = carrier(opts.vendor, automationIntercept);
+  const connected = opts.vendor ? null : carrier(opts.connections?.tls, connectionIntercept);
+  /** A connected vendor's name, on a machine whose cloud host lists them. */
+  const isConnection = (host: string) => connected !== null && connectionServiceOf(host) !== null && opts.connections!.listed();
 
   const tls = net.createServer({ pauseOnConnect: false }, (client) => {
     track(client);
@@ -199,6 +207,12 @@ export async function startSniProxy(opts: SniProxyOptions): Promise<SniProxy> {
         else client.destroy();
         return;
       }
+      // §28: the vendors' rules hold at the host, so nothing of theirs goes around it.
+      if (isConnection(sni.host)) {
+        decide({ port: opts.tlsPort, host: sni.host, allowed: true, reason: 'cloud host (connections)' });
+        connected!.take(client, buf);
+        return;
+      }
       void splice(client, buf, sni.host, opts.tlsPort, opts.upstreamTlsPort ?? 443);
     };
     client.on('data', onData);
@@ -239,6 +253,11 @@ export async function startSniProxy(opts: SniProxyOptions): Promise<SniProxy> {
       }
       if (opts.vendor && isVendorHost(host)) {
         decide({ port: opts.httpPort, host, allowed: false, reason: 'a vendor with a key is reached by HTTPS only' });
+        client.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
+        return;
+      }
+      if (isConnection(host)) {
+        decide({ port: opts.httpPort, host, allowed: false, reason: 'Vercel and Supabase are reached by HTTPS only' });
         client.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
         return;
       }

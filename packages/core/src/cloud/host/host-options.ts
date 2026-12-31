@@ -39,6 +39,8 @@ export type CloudHostOptions = {
   leadTickMs?: number;
   /** When a push is retried and a held host says it is waiting (host-push.ts; tests shorten them). */
   pushTimes?: Partial<import('./host-push.js').PushTimes>;
+  /** §28: the route for connected accounts, on a host that lists `connections` (tests point at fake vendors). */
+  connections?: import('./connection-inject.js').ConnectionOptions;
   /** S4: where GitHub is and how long a merge waits (tests point at a fake). */
   github?: import('../github/proxy.js').GithubProxyOptions;
   /** F17: what runs automations, instead of the Sprites path (host-automation-path.ts). Nothing without the switch. */

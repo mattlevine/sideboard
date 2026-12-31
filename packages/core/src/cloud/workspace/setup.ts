@@ -227,7 +227,7 @@ export class CloudSetup {
       await this.deps.placeEnvFiles(launch.envFiles).catch((err: unknown) => note(`Env files: ${(err as Error).message}`));
       const rootDir = join(this.deps.baseEnv.HOME ?? dirname(this.deps.checkoutDir), '.sideboard-root');
       await copyRootFiles(this.as, rootDir, launch.envFiles?.files.map((f) => f.path) ?? []);
-      const env = setupEnv({ base: this.deps.baseEnv, released: launch.env, trust: await this.deps.githubTrust(), checkoutDir: this.deps.checkoutDir, rootDir, name: this.deps.name });
+      const env = setupEnv({ base: this.deps.baseEnv, released: launch.env, connections: launch.connections, trust: await this.deps.githubTrust(), checkoutDir: this.deps.checkoutDir, rootDir, name: this.deps.name });
       if (this.deps.dead()) return;
       const proc = this.deps.spawner.spawn({ argv: ['/bin/bash', '-lc', command], env, cwd: this.deps.checkoutDir });
       this.proc = proc;

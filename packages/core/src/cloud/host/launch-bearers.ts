@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import type { OptionalServiceId } from '../../integrations/optional-services.js';
 import { canonicalJson, toB64url, utf8 } from '../encoding.js';
 import { SIGN_DOMAIN, signWith, verifySignature } from '../keys.js';
 import { BEARER_PREFIX, MACHINE_TOKEN_PREFIX, PLACEHOLDER_PREFIX, type Lease, type LaunchBinding, type SignedLease } from '../workspace/wire.js';
@@ -20,9 +21,20 @@ import { BEARER_PREFIX, MACHINE_TOKEN_PREFIX, PLACEHOLDER_PREFIX, type Lease, ty
 
 const hash = (token: string) => createHash('sha256').update(token).digest();
 
+/**
+ * What a connected account's placeholder starts with (§28.4), so one that has
+ * ended is told apart from a token of the project's own. The Supabase CLI
+ * takes only `sbp_` and 40 hex; Vercel's only word characters.
+ */
+const CONNECTION_PREFIX: Record<OptionalServiceId, string> = { vercel: `${PLACEHOLDER_PREFIX}c0`, supabase: 'sbp_c10dc10d' };
+export const looksLikeConnectionPlaceholder = (value: string): boolean => Object.values(CONNECTION_PREFIX).some((p) => value.startsWith(p));
+/** One anywhere in a header value, after any scheme. */
+export const carriesConnectionPlaceholder = (header: string): boolean => header.split(/\s+/).some(looksLikeConnectionPlaceholder);
+
 export class LaunchBearers {
   private readonly byHash = new Map<string, LaunchBinding>();
   private readonly placeholders = new Map<string, LaunchBinding>();
+  private readonly connections = new Map<string, { binding: LaunchBinding; service: OptionalServiceId }>();
   private readonly listeners = new Set<(ended: LaunchBinding[], reason: string) => void>();
 
   constructor(private readonly now: () => number = Date.now) {}
@@ -60,6 +72,25 @@ export class LaunchBearers {
     return binding && binding.machineId === machineId ? binding : null;
   }
 
+  /**
+   * A connected account's token stand-in for this launch: good for nothing but
+   * the host's route to that vendor, from this machine, while the launch lives.
+   */
+  issueConnection(launchId: string, service: OptionalServiceId): string | null {
+    const binding = this.active().find((b) => b.launchId === launchId);
+    if (!binding) return null;
+    const random = service === 'supabase' ? randomBytes(16).toString('hex') : randomBytes(24).toString('hex');
+    const value = `${CONNECTION_PREFIX[service]}${random}`;
+    this.connections.set(hash(value).toString('base64url'), { binding, service });
+    return value;
+  }
+
+  resolveConnection(value: string, machineId: string): { binding: LaunchBinding; service: OptionalServiceId } | null {
+    if (value.length > 200 || !looksLikeConnectionPlaceholder(value)) return null;
+    const found = this.connections.get(hash(value).toString('base64url'));
+    return found && found.binding.machineId === machineId ? found : null;
+  }
+
   /** Called with every binding that ends, so S3 can abort live streams (§6.3: revoke reaches running machines). */
   onEnd(listener: (ended: LaunchBinding[], reason: string) => void): () => void {
     this.listeners.add(listener);
@@ -75,6 +106,7 @@ export class LaunchBearers {
       }
     }
     for (const [key, b] of this.placeholders) if (ended.includes(b)) this.placeholders.delete(key);
+    for (const [key, c] of this.connections) if (ended.includes(c.binding)) this.connections.delete(key);
     if (ended.length > 0) for (const l of this.listeners) l(ended, reason);
     return ended;
   }

@@ -46,7 +46,7 @@ export function cloudCandidates(dir: string): CloudCandidate[] {
       const value = values[k.key] ?? '';
       const withheld = isWithheldFromCloud(k.key, value);
       const shared = !withheld && tokens.some((token) => value.includes(token));
-      return { id, key: k.key, project: k.repoPath ?? '', pushed: id in pushed, cloudOnly: pushed[id]?.cloudOnly === true, kind: 'env', connector: Boolean(connectorKindFor(dir, k.key)), ...(withheld || shared ? { leftOut: true } : {}), ...(shared ? { connection: true } : {}) };
+      return { id, key: k.key, project: k.repoPath ?? '', pushed: id in pushed && !pushed[id]!.unshared, cloudOnly: pushed[id]?.cloudOnly === true, kind: 'env', connector: Boolean(connectorKindFor(dir, k.key)), ...(withheld || shared ? { leftOut: true } : {}), ...(shared ? { connection: true } : {}) };
     });
   const mcp = cloudMcpServers(dir).map((s): CloudCandidate => {
     const id = mcpItemId(s.id);

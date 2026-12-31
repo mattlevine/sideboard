@@ -1,3 +1,4 @@
+import { loadAppSettings } from '../store/app-settings.js';
 import { onOptionalServicesChanged, OPTIONAL_SERVICE_IDS, optionalServiceSpec, type OptionalServiceId } from '../integrations/optional-services.js';
 import { readConnectorCloudChoices, updateConnectorCloudChoices } from '../store/connector-cloud-choices.js';
 import { envRevision, stampEnvRevisions } from '../store/env-revisions.js';
@@ -14,6 +15,7 @@ import {
   readConnectionTokens,
   releaseConnection,
   sharedConnectionToken,
+  withheldConnectionTokens,
   type ConnectionTokens,
 } from './connection-tokens.js';
 import { unsharePushed } from './mac-mcp-unshare.js';
@@ -123,6 +125,25 @@ export async function unshareStaleConnections(client: CloudClient | null, dir: s
     const entry: PushedEntry | undefined = pushed[id];
     const reason = (service ? unshareReason(service, tokens, choices) : null) ?? (entry?.revoking ? entry.unshared : null);
     if (reason) await unsharePushed(client, dir, id, reason);
+  }
+  await unshareTokenKeys(client, dir, sending);
+}
+
+/**
+ * A pushed key that holds a connected token is a copy of it on the host,
+ * whatever the connection's own row says: This Mac only, removed or waiting,
+ * the host never got the token and cannot tell. So the Mac takes the key back.
+ * One whose local copy is gone cannot be checked.
+ */
+async function unshareTokenKeys(client: CloudClient, dir: string, sending: string[]): Promise<void> {
+  const tokens = withheldConnectionTokens(dir);
+  if (!tokens?.length) return;
+  const env = loadAppSettings().environment;
+  const pushed = readPushed(dir);
+  const theirs = revokedPushes(client, pushed); // the person's own removal stays theirs
+  for (const id of new Set([...Object.keys(pushed), ...sending].filter((id) => id.startsWith('env:') && !theirs.has(id)))) {
+    const value = env[id.slice(id.lastIndexOf(':') + 1)];
+    if (pushed[id]?.revoking || (value && tokens.some((token) => value.includes(token)))) await unsharePushed(client, dir, id, 'cannot-move');
   }
 }
 
