@@ -22,7 +22,7 @@ import type { InventoryDeps } from './inventory/inventory-deps.js';
 import { secretContentProblem } from './inventory/secret-content.js';
 import { inventoryStale, takeInventoryWith, type InventorySeen, type TakenInventory } from './inventory/take-inventory.js';
 import { asUpload, privateDirs } from './mac-grant.js';
-import { promptAttachments, promptSpecChanges, promptSpecFrom } from './mac-prompt-spec.js';
+import { promptAttachments, promptSpecChanges, promptSpecFrom, sealedText } from './mac-prompt-spec.js';
 import { readRunFiles } from './mac-run-files.js';
 import { signPromptSpec } from './prompt-spec.js';
 import type { PromptAutomationSpec } from './prompt-types.js';
@@ -302,7 +302,7 @@ export function commitPromptRun(
     id: spec.id,
     approval,
     signedAt: at,
-    seal: sealCloudApproval(approval.sig),
+    seal: sealCloudApproval(sealedText(approval.sig, { seen, answers: prepared.answers })),
     removed: false,
     ...(previous?.hostSpec ? { hostSpec: previous.hostSpec } : {}),
     seen,

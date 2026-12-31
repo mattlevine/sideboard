@@ -20,7 +20,7 @@ The window: `ContinueInCloud.tsx` and `ContinueReview.tsx`, over `cloud-prompt-i
 
 - **The person describes nothing.** The inventory finds what a run uses; the screen shows all of it once. The person is asked only what the files cannot say. A Vercel team named by the job, and "all projects" of a team, are resolved from the connected account; no id is typed. A team-wide metrics query is not narrowed by the project list, and the screen says so.
 - **Blocked** while anything on the inventory's list blocks it, and by: an agent the cloud does not run, a chat-bound or ticket-assigned automation, a home folder outside `/Users`, a connection that is missing, set to This Mac only or removed from the cloud, a secret in the prompt or an attachment, or files the upload would refuse.
-- **Only Sideboard.app signs.** Approve asks again in a native dialog, built from what would be signed, which no computer-use click answers. The record is sealed with the command automations' key, which no agent tool, MCP server or CLI command loads. `approval-only-in-app.test.ts` keeps that true.
+- **Only Sideboard.app signs.** Approve asks again in a native dialog, built from what would be signed, which no computer-use click answers. The record is sealed with the command automations' key, which no agent tool, MCP server or CLI command loads. The seal covers the signature and what later edits are judged against (`sealedText`). `approval-only-in-app.test.ts` keeps that true.
 - **What was read is what is signed.** A change to the automation or any looked-at file between the screen and Approve refuses it.
 - **Switching off** needs no confirmation. The next pass sends `prompt-remove`, which deletes the host's copy and tokens.
 
@@ -39,14 +39,14 @@ Nothing is sent without a sealed approval signed for this host, by this copy of 
 | The vault or settings cannot be read | Nothing: that is not a disconnect |
 | The automation deleted | `prompt-remove` |
 
-The cloud keeps running what was approved until the person approves again. An edited file is checked for keys before it is sent.
+The cloud keeps running what was approved until the person approves again. An edited file, and a state file, is checked for keys before it is sent. The record and the connections are read again right before each upload, so switching off during a pass stops it, and a pause is never lifted while the connections cannot be read.
 
 A new approval goes up **paused**. The Mac asks for one [trial run](cloud-automations-prompts.md#the-trial-run) and lifts the pause only when that approval's run passed.
 
 ## What comes home
 
-- **State** round-trips as a command automation's ([cloud-automations-state.md](cloud-automations-state.md)), before the Mac runs it and on each pass. A cloud state is written only once that run's alerts and chat are here.
-- **Chats**, as records: a new Global chat holding the run's words, under the cloud chat's id. Nothing is queued and no turn starts. Images and blocks that would render become plain text, and the history ends with a warning that it is text from a run that read data.
+- **State** round-trips as a command automation's ([cloud-automations-state.md](cloud-automations-state.md)), before the Mac runs it (after the claim on the host, before the Mac's own) and on each pass. A cloud state is written only once that run's alerts and chat are here.
+- **Chats**, as records: a new Global chat holding the run's words, under the cloud chat's id. Nothing is queued and no turn starts. The words are made inert (`inert`): nothing that reads as an image is left, and every code fence is tildes with the language `text`, so no image loads and no document, diagram or artifact opens, on the Mac or the phone. The history ends with a warning that it is text from a run that read data.
 - **Which:** a run with something to say (anything but `OK`, an error, a document) keeps its chat; of the quiet ones, only those in the last five. Each gets a run row marked **Cloud**, counted in the run limit.
 - **A question** a cloud run asked shows in Needs you as a notice. It is answered on the phone: this Mac cannot answer it.
 - **Never the checkout.** A run's workspace is not adopted as a chat or an agent (`cloud-adopt.ts`, `cloud-led-adopt.ts`), and a return from it carries the chat only (`noCheckout`, `workspace/handover.ts`), so the files a run was given never come back as changes.
@@ -55,7 +55,7 @@ A new approval goes up **paused**. The Mac asks for one [trial run](cloud-automa
 
 The desktop asks the claim layer before it fires ([cloud-automations-prompts.md](cloud-automations-prompts.md#mac-firing)). A process without it (`sideboard serve` timers, MCP `run_schedule`, `sideboard schedule run`) **does not fire** a prompt automation the cloud can run (`heldForCloud`, `orchestrator/schedule-gated.ts`). A command automation needs the seal key to run at all, so those processes never run one.
 
-A pause from the phone turns the automation off on the Mac, and the Mac reads the host's pauses before it says anything about pauses itself. Alerts of a prompt automation's runs are saved on the Mac as a command automation's are.
+A pause from the phone turns the automation off on the Mac, and the Mac reads the host's pauses before it says anything about pauses itself. It then says the pause as its own, which takes over the phone's, so turning it on again on the Mac holds. Alerts of a prompt automation's runs are saved on the Mac as a command automation's are.
 
 ## Before switch-on
 

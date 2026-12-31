@@ -9,7 +9,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { countedCloudRun } from '../../orchestrator/command-state.js';
 import { setScheduleGate } from '../../orchestrator/schedule-gate.js';
+import { fireSchedule, setScheduleFireHooks } from '../../orchestrator/schedule-runner.js';
 import { setCommandSealKey } from '../../store/command-definition.js';
 import { promptCloudRecord, putPromptCloudRecord, readPromptCloudRecords } from '../../store/schedule-prompt-cloud.js';
 import { getSchedule, updateSchedule } from '../../store/schedules.js';
@@ -29,6 +31,8 @@ let appData: string;
 let previous: string | undefined;
 let clockSkew = 0;
 let tokens: { supabase?: string; vercel?: string } = {};
+let vaultUnreadable = false;
+let macOnly: Array<'supabase' | 'vercel'> = [];
 const sent: string[] = [];
 /** What A2's host will add: trial runs, and carrying keys and limits. */
 const trials = new Map<string, PromptTrial>();
@@ -126,8 +130,8 @@ function mac() {
     now,
     pollMs: 1_000_000_000,
     mac: {
-      tokens: () => ({ ...tokens }),
-      choices: () => ({ macOnly: [], removed: [], seenRevokes: [] }),
+      tokens: () => (vaultUnreadable ? null : { ...tokens }),
+      choices: () => ({ macOnly: [...macOnly], removed: [], seenRevokes: [] }),
       // A test machine's home is a temporary folder.
       copiesHome: () => true,
       defaultAgent: () => 'claude',
@@ -189,6 +193,8 @@ beforeEach(async () => {
   setCommandSealKey(randomBytes(32));
   clockSkew = 0;
   tokens = {};
+  vaultUnreadable = false;
+  macOnly = [];
   sent.length = 0;
   trials.clear();
   asA2 = false;
@@ -373,6 +379,33 @@ describe('keeping it current', () => {
     expect(cloud.prompts.view(job.id)!.status).toContain('Connect Supabase');
   });
 
+  it('does not lift a pause while the connections cannot be read', async () => {
+    asA2 = true;
+    tokens = { supabase: 'made-up-token-one' };
+    const job = databaseJob();
+    await approve(job.id);
+    await settle();
+    macOnly = ['supabase'];
+    await settle();
+    expect(commands()).toContainEqual({ cmd: 'prompt-pause', id: job.id, paused: true });
+    sent.length = 0;
+    vaultUnreadable = true;
+    await settle();
+    expect(commands()).not.toContainEqual({ cmd: 'prompt-pause', id: job.id, paused: false });
+  });
+
+  it('asks again where what an edit is judged against was changed in the record', async () => {
+    const job = notesJob();
+    await approve(job.id);
+    const record = promptCloudRecord(job.id)!;
+    putPromptCloudRecord({ ...record, seen: { ...record.seen!, reach: [...record.seen!.reach, 'site elsewhere.example.com'] } });
+    sent.length = 0;
+    writeFileSync(join(job.root, 'data.csv'), 'bed,limit\n4,25\n');
+    await settle(4);
+    expect(names()).not.toContain('prompt-version');
+    expect(cloud.prompts.view(job.id)!.status).toContain('Approve it again');
+  });
+
   it('deletes the cloud’s copy when switched off, and when the automation is deleted', async () => {
     const job = notesJob();
     await approve(job.id);
@@ -392,6 +425,11 @@ describe('keeping it current', () => {
     expect(promptStore(rig.stack.host).pauseFromPhone(job.id)).toBe(true);
     await settle();
     expect(getSchedule(job.id)!.enabled).toBe(false);
+    // Said as the Mac's own, so turning it on here is not undone by the phone's old pause.
+    expect(commands()).toContainEqual({ cmd: 'prompt-pause', id: job.id, paused: true });
+    updateSchedule(job.id, { enabled: true });
+    await settle();
+    expect(getSchedule(job.id)!.enabled).toBe(true);
   });
 });
 
@@ -499,6 +537,43 @@ describe('after the cloud ran it', () => {
     expect(chat.messages.map((m) => m.text).join()).not.toContain('![');
     expect(getSchedule(id)!.runs.find((r) => r.cloud)?.threadId).toBe(chat.id);
     expect(names()).toContain('prompt-took');
+  }, 40_000);
+
+  it('writes the cloud’s state before this Mac runs it again, not only on a pass', async () => {
+    const { id, root } = await ranInCloud('{"seen":[4]}');
+    // The desktop, which has a gate; this one asks nothing of it.
+    setScheduleGate({ gates: () => false, dueAt: (_id, own) => own, claim: async () => ({}) });
+    let atStart = '';
+    setScheduleFireHooks({
+      findThread: () => null,
+      send: async () => {
+        throw new Error('no chat here');
+      },
+      startOrchestration: async () => {
+        atStart = readFileSync(join(root, 'seen.json'), 'utf8');
+        throw new Error('stop here');
+      },
+    });
+    try {
+      await fireSchedule(id).catch(() => undefined);
+    } finally {
+      setScheduleFireHooks(null);
+    }
+    expect(atStart).toBe('{"seen":[4]}');
+  }, 40_000);
+
+  it('does not send a state file a run here wrote a key into', async () => {
+    const { id, root } = await ranInCloud('{"seen":[4]}');
+    await back();
+    await until(() => readFileSync(join(root, 'seen.json'), 'utf8') === '{"seen":[4]}', 15_000, 'state written');
+    sent.length = 0;
+    const key = `sbp_${'0123456789'.repeat(4)}`;
+    writeFileSync(join(root, 'seen.json'), JSON.stringify({ seen: [key] }));
+    countedCloudRun(id);
+    await settle();
+    expect(names()).not.toContain('prompt-state');
+    expect(sent.join()).not.toContain(Buffer.from(JSON.stringify({ seen: [key] })).toString('base64url'));
+    expect(cloud.prompts.view(id)!.status).toContain('Not sent');
   }, 40_000);
 
   it('leaves the Mac’s state file where it changed meanwhile, and says so', async () => {

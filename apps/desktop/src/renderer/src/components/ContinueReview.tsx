@@ -29,7 +29,7 @@ function Files({ files, remove }: { files: CloudPromptFile[]; remove?: (path: st
         <li key={file.path}>
           <code>{file.path}</code>
           {file.why ? <span className="settings-hint"> {file.why}</span> : null}
-          {remove?.(file.path)}
+          {remove ? <> {remove(file.path)}</> : null}
         </li>
       ))}
     </ul>
@@ -90,7 +90,7 @@ export function ContinueReview({
   // Each query it goes without is already listed on its own, to accept.
   const notChecked = review.notCovered.filter((line) => !review.unchecked.some((u) => u.what === line));
   const may = [
-    review.open ? 'Reaches the whole web.' : `Reaches only these sites, besides your connections’: ${review.sites.join(', ') || 'none'}.`,
+    review.open ? 'Reaches the whole web.' : `Sites it reaches besides your connections: ${review.sites.join(', ') || 'none'}.`,
     ...review.limits,
     ...(review.tools.length ? [`Tools: ${review.tools.join(', ')}`] : []),
     ...(review.mcp.length ? [`MCP servers: ${review.mcp.join(', ')}`] : []),

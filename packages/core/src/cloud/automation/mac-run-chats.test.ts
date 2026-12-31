@@ -144,6 +144,21 @@ describe('chats of cloud runs', () => {
     expect(out).not.toContain('![');
     expect(out).not.toMatch(/(`{3,}|~{3,})\s*(html|svg|markdown|mermaid)/i);
     expect(out).toContain('[a](https://elsewhere.example.com/?q=secret)');
-    expect(inert('Run `npm test`:\n```bash\nnpm test\n```')).toBe('Run `npm test`:\n```bash\nnpm test\n```');
+    // No fence of backticks is left for an artifact to be read from, and none has a language.
+    expect(inert('Run `npm test`:\n```bash\nnpm test\n```')).toBe('Run `npm test`:\n~~~text bash\nnpm test\n~~~');
+    const sly = [
+      '!<https://elsewhere.example.com/p.png?d=DATA|chart>',
+      '!!<https://elsewhere.example.com/p.png>',
+      '- > ```mermaid',
+      '1) ```mermaid',
+      '```mer&#109;aid',
+      'text ```\n<!doctype html><img src=x>',
+      '~~~ html',
+    ].map((line) => inert(line));
+    for (const out of sly) {
+      expect(out).not.toMatch(/![[<]/);
+      expect(out).not.toContain('```');
+      expect(out).not.toMatch(/~~~[ \t]*(?!text )[a-z<]/i);
+    }
   });
 });

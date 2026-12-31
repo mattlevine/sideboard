@@ -313,12 +313,16 @@ export async function fireSchedule(
     const dueAt = opts.dueAt != null ? new Date(opts.dueAt) : null;
     const gate = gateFor(fresh);
     gated = gate != null;
-    if (gate) {
-      claim = await claimFromGate(gate, fresh.id, opts.dueAt);
+    if (gate) claim = await claimFromGate(gate, fresh.id, opts.dueAt);
+    // What a cloud run of it saw is written here first (cloud/automation/mac-state-files.ts),
+    // before this run claims it: a claimed one's files are left alone.
+    const cloudFirst = (!gate || claim) && promptCloudRecord(fresh.id) != null;
+    if (cloudFirst) await beforeCloudRun(fresh.id);
+    if (gate || cloudFirst) {
       const live = getSchedule(fresh.id);
       // Deleted, turned off, or taken by another process while it asked: nothing runs here.
       const taken = live?.pendingRun && live.pendingRun.pid !== process.pid && claimIsLive(live.id, live.pendingRun);
-      if (!claim || !current() || !live || taken || (dueAt && !live.enabled)) {
+      if ((gate && !claim) || !current() || !live || taken || (dueAt && !live.enabled)) {
         claim?.done(false);
         drop();
         scheduleRearm();
@@ -358,8 +362,6 @@ export async function fireSchedule(
   try {
     if (schedule.when.kind === 'ticket-assigned') return await fireTicketAssigned(schedule);
     deps = fireHooks ?? (await defaultDeps());
-    // What a cloud run of it saw is written here first (cloud/automation/mac-state-files.ts).
-    if (promptCloudRecord(schedule.id)) await beforeCloudRun(schedule.id);
     const prompt = formatScheduledPrompt(schedule.name, schedule.prompt);
     const target = schedule.threadId ? deps.findThread(schedule.threadId) : null;
     if (schedule.threadId && (!target || target.status === 'archived')) {

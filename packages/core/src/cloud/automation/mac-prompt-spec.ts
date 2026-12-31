@@ -8,11 +8,11 @@ import { scheduleProjectPath } from '../../store/schedule-project.js';
 import type { ScheduledTask } from '../../store/schedule-types.js';
 import { formatScheduleWhen, type ScheduleWhen } from '../../store/schedule-when.js';
 import type { Thread } from '../../types/thread.js';
-import { canonicalJson } from '../encoding.js';
+import { canonicalJson, sha256B64url, utf8 } from '../encoding.js';
 import type { CloudHarnessId } from '../harnesses.js';
 import { listProjectId } from '../list-ids.js';
 import { parsePromptSpec } from './prompt-spec.js';
-import { PROMPT_SPEC_VERSION, type PromptAttachment, type PromptAutomationSpec, type PromptProject } from './prompt-types.js';
+import { PROMPT_SPEC_VERSION, type PromptAttachment, type PromptAutomationSpec, type PromptCloudRecord, type PromptProject } from './prompt-types.js';
 import type { RunUses } from './run-uses.js';
 import { zonedWhen } from './schedule-zone.js';
 
@@ -79,4 +79,15 @@ export function promptSpecChanges(approved: PromptAutomationSpec, task: Schedule
     ['Archiving its chats', task.archiveChat !== approved.archiveChat],
   ];
   return rows.flatMap(([label, changed]) => (changed ? [label] : []));
+}
+
+/**
+ * What the app's seal covers: the signature, and what an edit is judged
+ * against. An edited `seen` could otherwise let a file that reaches further
+ * follow on its own.
+ */
+export function sealedText(sig: string, record: Pick<PromptCloudRecord, 'seen' | 'answers'>): string {
+  // As the record file holds them: written and read, a field that was undefined is gone.
+  const judged = JSON.parse(JSON.stringify([record.seen ?? null, record.answers ?? null])) as unknown;
+  return `${sig}.${sha256B64url(utf8(canonicalJson(judged)))}`;
 }
