@@ -39,6 +39,13 @@ function recordBreak(client: AuditClient, brk: Omit<AuditBreak, 'time'>): AuditR
   return { ok: false, added: 0, gaps: 0, brk: full };
 }
 
+/** The copy now comes from this session's host: a sync time recorded for another host does not carry over. */
+function pulledFrom(client: AuditClient): void {
+  if (!client.hostKey || client.state.auditHost === client.hostKey) return;
+  client.state.auditHost = client.hostKey;
+  delete client.state.auditSyncedAt;
+}
+
 export async function continueAudit(client: AuditClient, timeoutMs = 10_000): Promise<AuditResult> {
   if (client.state.auditBreak) return { ok: false, added: 0, gaps: 0, brk: client.state.auditBreak };
   let added = 0;
@@ -66,6 +73,7 @@ export async function continueAudit(client: AuditClient, timeoutMs = 10_000): Pr
       const resumeFrom = reply.resumeFrom as AuditPoint;
       client.state.auditGaps.push({ fromSeq: Number(reply.fromSeq), toSeq: Number(reply.toSeq) });
       client.state.auditTip = resumeFrom;
+      pulledFrom(client);
       client.note('audit-gap', { fromSeq: reply.fromSeq, toSeq: reply.toSeq, text: `Audit history missing between ${String(reply.fromSeq)} and ${String(reply.toSeq)}` });
       client.save();
       gaps++;
@@ -81,10 +89,16 @@ export async function continueAudit(client: AuditClient, timeoutMs = 10_000): Pr
       }
       client.state.audit.push(e);
       client.state.auditTip = { seq: e.seq, hash: e.hash };
+      pulledFrom(client);
       added++;
     }
+    const complete = reply.more !== true || entries.length === 0;
+    if (complete) {
+      pulledFrom(client);
+      client.state.auditSyncedAt = client.now();
+    }
     client.save();
-    if (reply.more !== true || entries.length === 0) return { ok: true, added, gaps };
+    if (complete) return { ok: true, added, gaps };
   }
   return { ok: true, added, gaps };
 }
@@ -128,6 +142,9 @@ export async function continueAfterAuditBreak(client: AuditClient, timeoutMs = 1
   client.state.auditGaps = [];
   client.state.auditRoot = checkpoint;
   client.state.auditTip = checkpoint;
+  // The new segment has not been pulled yet; the old sync time was the old copy's.
+  delete client.state.auditSyncedAt;
+  client.state.auditHost = client.hostKey;
   client.state.auditBreak = null;
   client.note('audit-continued', { checkpoint });
   client.save();
