@@ -83,8 +83,10 @@ export async function continueAudit(client: AuditClient, timeoutMs = 10_000): Pr
       client.state.auditTip = { seq: e.seq, hash: e.hash };
       added++;
     }
+    const complete = reply.more !== true || entries.length === 0;
+    if (complete) client.state.auditSyncedAt = client.now();
     client.save();
-    if (reply.more !== true || entries.length === 0) return { ok: true, added, gaps };
+    if (complete) return { ok: true, added, gaps };
   }
   return { ok: true, added, gaps };
 }
@@ -128,6 +130,8 @@ export async function continueAfterAuditBreak(client: AuditClient, timeoutMs = 1
   client.state.auditGaps = [];
   client.state.auditRoot = checkpoint;
   client.state.auditTip = checkpoint;
+  // The new segment has not been pulled yet; the old sync time was the old copy's.
+  delete client.state.auditSyncedAt;
   client.state.auditBreak = null;
   client.note('audit-continued', { checkpoint });
   client.save();

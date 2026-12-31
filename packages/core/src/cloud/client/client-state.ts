@@ -99,6 +99,8 @@ export type CloudClientState = {
   auditRoot: AuditPoint | null;
   /** The newest verified position: the last entry, or the end of a gap. */
   auditTip: AuditPoint | null;
+  /** When this device last pulled the copy up to the host's newest entry (this device's clock). Absent: never, or not recorded. */
+  auditSyncedAt?: number;
   /** Verified history whose bodies the host rotated away (§19.1 R1 `audit-gap`). */
   auditGaps: { fromSeq: number; toSeq: number }[];
   auditBreak: AuditBreak | null;

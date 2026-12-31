@@ -9,6 +9,7 @@ import {
   cloudDeploy,
   cloudDestroy,
   cloudRecover,
+  cloudRecords,
   cloudInit,
   cloudPlan,
   cloudRotateFlyToken,
@@ -358,6 +359,22 @@ export function registerCloudCommand(program: Command, io: CloudCliIo = defaultC
         io.out(s.automations.setUp ? 'Cloud automations: set up.' : `Cloud automations: not available. ${s.automations.why}`);
         for (const p of s.problems) io.out(`Problem: ${p}`);
         if (s.problems.length > 0) process.exitCode = 2;
+      })(),
+    );
+  cloud
+    .command('records')
+    .description('As JSON, what this Mac holds: the audit copy, when it was synced, hosts and devices. Reads local files only')
+    .option('--since <seq>', 'only audit entries after this one', '0')
+    .option('--max-age <hours>', 'call the copy stale when it was synced longer ago than this', '24')
+    .action((opts: { since: string; maxAge: string }) =>
+      run(async () => {
+        const since = Number(opts.since);
+        const hours = Number(opts.maxAge);
+        if (!/^\d+$/.test(opts.since) || !Number.isSafeInteger(since)) throw new Error('--since takes an entry number (seq).');
+        if (!Number.isFinite(hours) || hours <= 0) throw new Error('--max-age takes a number of hours.');
+        const records = cloudRecords({ dir: io.dir, since, maxAgeMs: hours * 3_600_000 });
+        io.out(JSON.stringify(records, null, 2));
+        if (records.status !== 'current') process.exitCode = 2;
       })(),
     );
   cloud

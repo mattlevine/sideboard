@@ -758,12 +758,19 @@ This doc does not settle which reading applies. **Decided 2026-12-14 (§15): the
 | `plan` | Desired vs actual, with the estimate; changes nothing |
 | `deploy` | Idempotent converge: the custom network, the host app, its volume and bootstrap secrets, the empty workspaces app, the relay enrollment; prints the pairing code (§2.3) |
 | `status [--json]` | Health, release, sync state, workspaces by state, volume use, estimated month to date, cap usage |
+| `records [--since <seq>] [--max-age <hours>]` | As JSON, what this Mac already holds: the audit copy, when it was synced, hosts and devices. Local files only (below) |
 | `upgrade [--to <release>] [--force]` | Move a host that exists to another release, keeping its disk and secrets (§9.3) |
 | `rotate <vault-key\|fly-token>` | §6.3 |
 | `logs <host\|ws:<id>>` | Provider logs (to `.context/cli/` when an agent runs it) |
 | `destroy` | Typed confirmation; exports chats to this Mac; revokes the Fly token; removes every resource labelled `sideboard-stack=<name>`; forgets the cloud device |
 
-`deploy`, `upgrade`, `rotate` and `destroy` are human-only (§4; §24.11 changes this for the guided setup). Agents may run `plan`, `status` and `logs`.
+`deploy`, `upgrade`, `rotate` and `destroy` are human-only (§4; §24.11 changes this for the guided setup). Agents may run `plan`, `status`, `records` and `logs`.
+
+**`records` reads this Mac only (2026-12-31)** (`cloud/cli/records.ts`). `status` needs the provider login, execs on the host and can finish a bootstrap; `records` does none of that. It reads `state.json` and `stack.toml`, writes nothing, sends nothing, and leaves `client-key.json` closed, so it asks the Keychain for nothing.
+
+- **Allowlist.** The output is built field by field. An audit entry shows the listed names, ids, counts and outcomes; free text and unlisted details are only counted (`withheld`), and a value shaped like a vendor token is left out wherever it is. A public key shows as the short code `pairingCode` derives. A field added to the state file or to an audit entry stays out until it is listed.
+- **Never an empty success.** `status` is `current`, `stale` (synced more than `--max-age` ago, 24 hours unless given, or no time recorded), `missing`, `not-verified` (the chain does not hold, or a sync found it differs from the cloud host's) or `unreadable`. Anything but `current` exits 2. `entries` holds only what verifies; a gap the host no longer had is listed, not treated as a break.
+- **Sync time.** `continueAudit` saves `auditSyncedAt` when it reaches the host's newest entry. The copy is pulled when a client opens or resumes its session, not while it stays connected, so a Mac connected for more than a day reads `stale`.
 
 **`init` works out the orgs (2026-12-27).** `--org` and `--sprites-org` are optional. With one Fly org on the token, `--org` is that one; `personal`, which `fly orgs list` shows, is mapped to the org's real slug (Fly GraphQL `rawSlug`, the one call outside the Machines API). The Sprites org is the Fly org's slug when Sprites mints a token for it, revoked at once; otherwise nothing is written for it. Nothing is guessed. A `deploy` that fails or is interrupted (Ctrl-C, a closed terminal) revokes its host-access token.
 
