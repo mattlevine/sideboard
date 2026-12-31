@@ -283,6 +283,10 @@ describe('the automations’ own money and room', () => {
 
   it('keeps going through the workspaces’ budget stop', async () => {
     const r = await rig({ limits: { maxMachineHours: 0.5 } });
+    // Hours count against a calendar month (UTC): the two passed below must not cross into the next.
+    const today = new Date();
+    const left = Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 1) - today.getTime();
+    if (left < 3 * HOUR) r.pass(left + HOUR);
     r.behave = (stand, op) => stand.turn(op, 'running');
     await regular(r);
     await r.put();
