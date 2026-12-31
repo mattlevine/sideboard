@@ -35,6 +35,8 @@ export class RefusalLog {
   constructor(
     private readonly audit: (event: string, data: AuditEntry['data']) => void,
     private readonly now: () => number,
+    /** Told of every refusal, within its budget or not. */
+    private readonly seen: (event: string, data: AuditEntry['data']) => void = () => {},
   ) {}
 
   /**
@@ -44,6 +46,7 @@ export class RefusalLog {
    * `target`: what it was for (method and path, server and tool), listed in a count.
    */
   record(source: string, event: string, data: AuditEntry['data'], opts: RefusalClass = {}): void {
+    this.seen(event, data);
     const key = `${opts.write ? 'write' : 'cheap'} ${event} ${opts.kind ?? ''} ${source}`;
     if (this.budget.take(key, this.now()) === 0) return this.audit(event, data);
     let held = this.held.get(key);

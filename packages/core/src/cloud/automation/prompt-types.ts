@@ -162,12 +162,14 @@ export interface PromptTrial {
 }
 
 export interface PromptTrialReport {
+  /** What a trial did with the approved command, which it runs for real; null where none was run. */
+  command: string | null;
   /** Requests the host or the machine's network refused, as `what: why`. */
   refused: string[];
   /** Paths under the Mac's home that were asked for and are not there. Untrusted. */
   missing: string[];
-  /** Database queries: how many are approved, how many of those reached the database, how many sent were refused. */
-  queries: { approved: number; sent: number; refused: number };
+  /** Database queries, each by project and text: approved, sent, answered; and how many refusals of a query there were. */
+  queries: { approved: number; attempted: number; answered: number; refused: number };
 }
 
 /** Asks for that run. The Mac sends it only to a host whose rows carry `trial`. */

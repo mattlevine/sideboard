@@ -348,6 +348,9 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     expect(told).toContain('This chat is a trial run');
     expect(told).toContain('one finding you make up and label MADE UP');
     expect(told).not.toContain('because their Mac could not run it');
+    // It pushes nothing, so it is not also told to push a branch to keep work.
+    expect(told).toContain('are thrown away');
+    expect(told).not.toContain('push a branch to keep work');
     expect(await stand.tools()).toContain('automation_trial_found');
     // Each is answered at once: there is nobody to wait for.
     const asked = await stand.tool('ask_user', { questions: [{ question: 'Which list?', options: [{ label: 'Open' }, { label: 'Closed' }] }] });

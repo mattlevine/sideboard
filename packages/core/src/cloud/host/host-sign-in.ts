@@ -4,6 +4,7 @@ import type { LaunchEnvRequest } from '../workspace/wire.js';
 import type { CloudHost } from './cloud-host.js';
 import { codexLaunchValue, codexSignIns } from './codex-sign-in.js';
 import { openCards, raiseCard, resolveCard } from './host-journal-ops.js';
+import { trialHolds } from './host-prompt-automation-trial.js';
 import type { VaultItem } from './host-store.js';
 import type { MachineRecord } from './router.js';
 
@@ -88,14 +89,16 @@ export function signInRejected(host: CloudHost, machine: MachineRecord, launchId
     return;
   }
   // ChatGPT's token can be renewed, so that is tried first.
-  if (launch.service === 'codex') return void codexSignIns(host).rejected(launch);
+  // A trial pushes nothing: it says why it failed, and the next real run asks.
+  const tell = !trialHolds(host, machine.workspaceId);
+  if (launch.service === 'codex') return void codexSignIns(host).rejected(launch, tell);
   const vault = host.store.vault();
   const item = stored(vault.items, launch.service, new Set(host.state.revoked));
   // An older sign-in's turn says nothing about the one stored since.
   if (!item || item.version !== launch.version || item.rejectedAt !== undefined) return;
   host.store.saveVault({ ...vault, items: vault.items.map((i) => (i.id === item.id ? { ...i, rejectedAt: host.now() } : i)) });
   host.audit('sign-in-rejected', { service: launch.service, version: item.version, workspace: machine.workspaceId });
-  askForSignIn(host, launch.service, 'rejected');
+  if (tell) askForSignIn(host, launch.service, 'rejected');
 }
 
 type Release = NonNullable<CloudHost['launchEnvProvider']>;
@@ -117,11 +120,11 @@ export function withSignIn(host: CloudHost, release: Release, cli?: CodexCli): R
     const refuse = () => {
       const reason = stored(host.store.vault().items, service, new Set(host.state.revoked))?.rejectedAt === undefined ? 'missing' : 'rejected';
       host.audit('launch-withheld', { machine: machine.machineId, workspace: row.workspaceId, reason: `sign-in ${reason}` });
-      askForSignIn(host, service, reason);
+      if (!trialHolds(host, row.workspaceId)) askForSignIn(host, service, reason);
       return { refused: signInRefusal(service, reason) };
     };
     if (service === 'codex' && current()) {
-      await codex.ensureFresh();
+      await codex.ensureFresh(false, !trialHolds(host, row.workspaceId));
       if (current() && codex.tooOld()) {
         host.audit('launch-withheld', { machine: machine.machineId, workspace: row.workspaceId, reason: 'sign-in not renewed' });
         return { refused: `your cloud host could not renew the ${SIGN_IN_LABELS[service]} sign-in. Send again in a few minutes.` };

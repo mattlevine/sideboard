@@ -195,6 +195,9 @@ export const ORCHESTRATION_DIRECTIVE = [
 /** What holds in an automation's workspace whoever's turn it is (its takeover limits). */
 const AUTOMATION_CHECKOUT = 'Files changed here do not go back to their Mac: push a branch to keep work. GitHub refuses merges, comments, closes, reviews and forced pushes.';
 
+/** In its place for a trial run, which pushes nothing. */
+const TRIAL_CHECKOUT = 'Files changed here are thrown away, so change nothing that would need keeping. GitHub is read only in a trial run.';
+
 /** For a message the person sends in an automation's chat themselves. */
 export const automationWorkspaceDirective = `This workspace belongs to one of your person’s scheduled automations. ${AUTOMATION_CHECKOUT}`;
 
@@ -213,7 +216,7 @@ export function runDirective(input: { checkout: boolean; macPath: string | null;
     'Their other chats are not reachable from here, so put the report in your reply, including what the prompt asked to send elsewhere.',
     ...(input.checkout
       ? [
-          `The checkout was put on the default branch for this run${input.macPath ? `, and is also at ${input.macPath}, where their Mac has it` : ''}. ${AUTOMATION_CHECKOUT}`,
+          `The checkout was put on the default branch for this run${input.macPath ? `, and is also at ${input.macPath}, where their Mac has it` : ''}. ${input.trial ? TRIAL_CHECKOUT : AUTOMATION_CHECKOUT}`,
         ]
       : []),
   ].join('\n');

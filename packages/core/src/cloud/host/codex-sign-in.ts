@@ -96,13 +96,16 @@ export class CodexSignIns {
     return ends !== null && ends - this.host.now() < CODEX_MIN_LEFT_MS;
   }
 
-  /** Refresh if it is time. One refresh at a time: a second caller waits for the first. */
-  ensureFresh(force = false): Promise<void> {
-    this.refreshing ??= this.track(this.refresh(force).finally(() => (this.refreshing = null)));
+  /**
+   * Refresh if it is time. One refresh at a time: a second caller waits for the first.
+   * `tell`: a refusal asks the person to sign in again; a trial run's does not.
+   */
+  ensureFresh(force = false, tell = true): Promise<void> {
+    this.refreshing ??= this.track(this.refresh(force, tell).finally(() => (this.refreshing = null)));
     return this.refreshing;
   }
 
-  private async refresh(force: boolean): Promise<void> {
+  private async refresh(force: boolean, tell: boolean): Promise<void> {
     if (this.host.hold) return;
     const before = this.item();
     const auth = before && parseCodexAuth(before.value);
@@ -122,18 +125,18 @@ export class CodexSignIns {
       this.host.audit('sign-in-refreshed', { service: 'codex', version: item.version });
       this.push(sandboxCodexAuth(result.auth));
     } else if (result.kind === 'rejected') {
-      this.reject(item);
+      this.reject(item, tell);
     } else {
       this.retryAt = this.host.now() + RETRY_MS;
       this.host.audit('sign-in-refresh-failed', { service: 'codex', version: item.version });
     }
   }
 
-  private reject(item: VaultItem): void {
+  private reject(item: VaultItem, tell: boolean): void {
     this.save(item.id, { rejectedAt: this.host.now() });
     this.host.audit('sign-in-rejected', { service: 'codex', version: item.version });
     this.push(null);
-    askForSignIn(this.host, 'codex', 'rejected');
+    if (tell) askForSignIn(this.host, 'codex', 'rejected');
   }
 
   /**
@@ -141,12 +144,12 @@ export class CodexSignIns {
    * Codex for a new one; only when that fails, or the new one is refused too, is
    * the person asked to sign in again.
    */
-  async rejected(launch: { version: number; generation: number }): Promise<void> {
+  async rejected(launch: { version: number; generation: number }, tell = true): Promise<void> {
     const item = this.item();
     if (!item || item.version !== launch.version) return;
     if ((item.generation ?? 0) !== launch.generation) return this.push(codexLaunchValue(item));
-    if (item.suspectAt !== undefined && this.host.now() - item.suspectAt < SUSPECT_MS) return this.reject(item);
-    await this.ensureFresh(true);
+    if (item.suspectAt !== undefined && this.host.now() - item.suspectAt < SUSPECT_MS) return this.reject(item, tell);
+    await this.ensureFresh(true, tell);
     const after = this.item();
     if (after && after.version === launch.version && (after.generation ?? 0) > launch.generation) this.save(after.id, { suspectAt: this.host.now() });
   }

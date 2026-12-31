@@ -324,7 +324,7 @@ describe('a trial run’s requests', () => {
     const ask = () => t.request('api.supabase.com', 'POST', SQL_PATH, { token: t.supabase, body: { query: QUERY } });
     expect((await ask()).status).toBe(200);
     expect(t.fake.requests.at(-1)!.headers.authorization).toBe(`Bearer ${t.keys[SUPABASE]}`);
-    expect(await judged(t)).toMatchObject({ state: 'passed', found: 'exercised', report: { refused: [], queries: { approved: 1, sent: 1, refused: 0 } } });
+    expect(await judged(t)).toMatchObject({ state: 'passed', found: 'exercised', report: { refused: [], queries: { approved: 1, attempted: 1, answered: 1, refused: 0 } } });
     // Over, and still paused: its launch is given nothing more.
     expect((await ask()).status).not.toBe(200);
     expect(t.fake.requests).toHaveLength(1);
@@ -335,10 +335,30 @@ describe('a trial run’s requests', () => {
     const refused = await t.request('api.supabase.com', 'POST', SQL_PATH, { token: t.supabase, body: { query: 'select 1' } });
     expect(refused.status).toBe(403);
     const trial = await judged(t);
-    expect(trial).toMatchObject({ state: 'failed', report: { queries: { approved: 1, sent: 0, refused: 1 } } });
+    expect(trial).toMatchObject({ state: 'failed', report: { queries: { approved: 1, attempted: 0, answered: 0, refused: 1 } } });
     expect(trial.why).toContain('a request was refused');
     expect(trial.report!.refused).toHaveLength(1);
     for (const key of Object.values(t.keys)) expect(JSON.stringify(trial)).not.toContain(key);
     expect(t.fake.requests).toEqual([]);
+  });
+
+  it('counts a query by project and text, and one sent apart from one answered', async () => {
+    const other = 'madeupref2';
+    const t = await ready({
+      trial: true,
+      uses: uses({
+        limits: { ...uses().limits!, supabase: { projects: [DATABASE, other], settingFields: [], maxWindowMinutes: 1440 } },
+        // The same words for two projects are two queries.
+        queries: [{ project: DATABASE, text: QUERY }, { project: other, text: QUERY }],
+      }),
+    });
+    const ask = (project: string) => t.request('api.supabase.com', 'POST', `/v1/projects/${project}/database/query`, { token: t.supabase, body: { query: QUERY } });
+    t.fake.route = () => ({ body: [{ count: 3 }] });
+    expect((await ask(DATABASE)).status).toBe(200);
+    t.fake.route = () => ({ status: 500, body: { message: 'made up failure' } });
+    expect((await ask(other)).status).toBe(500);
+    const trial = await judged(t);
+    expect(trial.report!.queries).toEqual({ approved: 2, attempted: 2, answered: 1, refused: 0 });
+    expect(trial.why).toContain('1 approved query got no answer');
   });
 });

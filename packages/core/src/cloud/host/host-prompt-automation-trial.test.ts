@@ -3,7 +3,7 @@
  * (docs/system/cloud-automations-prompts.md). The workspace is a stand-in that
  * speaks the control channel. All data is made up.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { signSet } from '../automation/grant.js';
 import { promptSpecHash, promptVersionOf } from '../automation/prompt-spec.js';
 import { PROMPT_TRIAL_RUN_PREFIX, type HostPromptRow, type PromptAutomationSpec, type PromptTrial } from '../automation/prompt-types.js';
@@ -13,6 +13,8 @@ import { USES_NOTHING } from '../testing/run-uses-fixture.js';
 import type { RunReturn } from '../workspace/run-folder-wire.js';
 import { promptStore } from './host-prompt-automation-store.js';
 import { trialHolds } from './host-prompt-automation-trial.js';
+import { pushOf } from './host-push.js';
+import { signInRejected, signInViews } from './host-sign-in.js';
 
 let open: PromptRig | null = null;
 afterEach(async () => {
@@ -113,7 +115,7 @@ describe('asking for a trial run', () => {
     stand.turn(op!, 'done', undefined, { tried: true });
     // The stand-in's question is left open, so its machine is left as it is.
     await until(() => trialOf(r)!.state !== 'running', 8000, 'the trial judged');
-    expect(trialOf(r)).toMatchObject({ state: 'passed', found: 'exercised', why: null, report: { refused: [], missing: [], queries: { approved: 0, sent: 0, refused: 0 } } });
+    expect(trialOf(r)).toMatchObject({ state: 'passed', found: 'exercised', why: null, report: { refused: [], missing: [], queries: { approved: 0, attempted: 0, answered: 0, refused: 0 } } });
     expect(r.ops()).toHaveLength(1);
     expect(r.runsOf()).toEqual([]);
     expect(r.alerts()).toEqual([]);
@@ -148,7 +150,7 @@ describe('asking for a trial run', () => {
 });
 
 describe('whether the found path was tried', () => {
-  it('was, where the approved command printed a finding; the state it wrote is not kept', async () => {
+  it('was, where the approved command printed a finding and the run acted on one; the state it wrote is not kept', async () => {
     const r = await rig();
     r.returns = counted(false);
     await ask(r, r.spec({ uses: WITH_COMMAND }));
@@ -164,6 +166,24 @@ describe('whether the found path was tried', () => {
     expect(trial).toMatchObject({ state: 'passed', found: 'not-exercised' });
     expect(trial.why).toContain('the approved command found nothing, and it cannot be made to find something');
     expect(trial.why).toContain('only what the agent does then was tried');
+  });
+
+  it('was not, where the command printed something and the agent says it did not take it, and keeps the reason', async () => {
+    const r = await rig();
+    r.returns = counted(false);
+    r.behave = (stand, op) => stand.turn(op, 'done', undefined, { tried: false, why: 'the output was a progress line' });
+    await ask(r, r.spec({ uses: WITH_COMMAND }));
+    const trial = await judged(r);
+    expect(trial).toMatchObject({ state: 'passed', found: 'not-exercised' });
+    expect(trial.why).toContain('the command printed something, but the run did not do what the job does with a finding; the output was a progress line');
+  });
+
+  it('was not, where the command printed something and the run says nothing of it', async () => {
+    const r = await rig();
+    r.returns = counted(false);
+    r.behave = (stand, op) => stand.turn(op, 'done', undefined, {});
+    await ask(r, r.spec({ uses: WITH_COMMAND }));
+    expect(await judged(r)).toMatchObject({ found: 'not-exercised' });
   });
 
   it('was not, where the agent did not take it, and says why', async () => {
@@ -198,6 +218,114 @@ describe('what a trial run was refused', () => {
     const trial = await judged(r);
     expect(trial).toMatchObject({ state: 'passed', report: { refused: ['GitHub POST /repos/example/widgets/issues: a trial run only reads GitHub'] } });
     expect(trial.why).toBe('it was refused: GitHub POST /repos/example/widgets/issues: a trial run only reads GitHub');
+  });
+});
+
+describe('the approved command, which a trial runs for real', () => {
+  const RAN = 'your command ran once, as a real run would';
+  const left = (command: RunReturn['command']) => (bundle: { run: string }): RunReturn => ({ v: 2, run: bundle.run, state: [], command, missing: [] });
+
+  it('is said in why and in the report, passed or failed', async () => {
+    const r = await rig();
+    r.returns = counted(false);
+    await ask(r, r.spec({ uses: WITH_COMMAND }));
+    expect(await judged(r)).toMatchObject({ state: 'passed', why: RAN, report: { command: RAN } });
+
+    r.behave = (stand, op) => stand.turn(op, 'done', 'x'.repeat(900));
+    const next = r.spec({ uses: WITH_COMMAND, prompt: 'Count again.' });
+    await ask(r, next);
+    await ticking(r, () => trialOf(r)?.specHash === promptSpecHash(next) && trialOf(r)!.state === 'failed', 'the second judged');
+    // However long the rest, what ran is not cut off.
+    expect(trialOf(r)!.why!.endsWith(`; ${RAN}`)).toBe(true);
+    expect(trialOf(r)!.why!.length).toBeLessThanOrEqual(600);
+  });
+
+  it('says how many times it ran, and that it may have where nothing says', async () => {
+    const r = await rig();
+    const attempt = { status: 'failure' as const, output: 'no' };
+    r.returns = left({ counted: true, quiet: true, attempts: [attempt, { status: 'success' as const, output: 'OK' }] });
+    await ask(r, r.spec({ uses: WITH_COMMAND }));
+    expect((await judged(r)).report!.command).toBe('your command ran 2 times, as a real run would');
+  });
+
+  it('is not spoken of for a job without one', async () => {
+    const r = await rig();
+    await ask(r);
+    expect((await judged(r)).report!.command).toBeNull();
+  });
+});
+
+describe('a trial run’s record', () => {
+  it('holds the refusals heard as they happened, one past the audit budget included, and never reads the log back', async () => {
+    const r = await rig();
+    r.behave = (stand, op) => stand.turn(op, 'running');
+    await ask(r);
+    await started(r);
+    const read = vi.spyOn(r.stack.host.store, 'audit');
+    const workspaceId = r.rows()[0]!.workspaceId;
+    const refuse = (workspace: string, path: string) =>
+      r.stack.host.router.refusals.record('one-machine', 'github-refused', { workspace, method: 'POST', path, reason: 'no' }, { write: true, target: path });
+    for (let i = 0; i < 300; i++) refuse('another', `/elsewhere/${i}`);
+    refuse(workspaceId, '/past-the-budget');
+    [...r.stands.values()][0]!.turn(r.ops()[0]!, 'done', undefined, { tried: true });
+    expect((await judged(r)).report!.refused).toEqual(['GitHub POST /past-the-budget: no']);
+    expect(read).not.toHaveBeenCalled();
+    // Nothing goes on being heard once it is judged.
+    expect(r.stack.host.store.heard.size).toBe(0);
+  });
+
+  it('is not taken back by a workspace whose create answers after its approval changed', async () => {
+    const r = await rig();
+    const pool = r.pool.pool;
+    const create = pool.create.bind(pool);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let holding = false;
+    // The first trial's create is made, and its answer comes late.
+    pool.create = async (...args) => {
+      const first = !holding;
+      holding = true;
+      const made = await create(...args);
+      if (first) await held;
+      return made;
+    };
+    await ask(r);
+    await ticking(r, () => holding, 'the create in flight');
+
+    // Approved again for a sealed network, which takes a workspace of its own.
+    const next = r.spec({ uses: { ...r.spec().uses, network: { mode: 'sealed', hosts: ['example.com'] } } });
+    await ask(r, next);
+    expect(await judged(r)).toMatchObject({ state: 'passed', specHash: promptSpecHash(next) });
+    release();
+    await settle();
+    r.tick();
+    await settle();
+    expect(trialOf(r)).toMatchObject({ state: 'passed', specHash: promptSpecHash(next) });
+    expect(r.rows().filter((row) => trialHolds(r.stack.host, row.workspaceId))).toEqual([]);
+    expect(r.stack.host.store.heard.size).toBe(0);
+  });
+});
+
+describe('a sign-in refused during a trial run', () => {
+  it('fails the trial and says to sign in, and pushes nothing', async () => {
+    const r = await rig();
+    r.behave = (stand, op) => stand.turn(op, 'running');
+    await ask(r);
+    await started(r);
+    const card = vi.spyOn(pushOf(r.stack.host), 'card');
+    const [row] = r.rows();
+    const stand = [...r.stands.values()][0]!;
+    const launch = await stand.launchEnv();
+    signInRejected(r.stack.host, { machineId: row!.machineId!, workspaceId: row!.workspaceId, project: row!.project, address: null }, launch.launchId);
+    expect(signInViews(r.stack.host.store.vault().items, new Set()).find((v) => v.service === 'claude')!.state).toBe('rejected');
+    // A launch after it is withheld, and asks for nothing either.
+    await expect(stand.launchEnv()).rejects.toThrow();
+    stand.turn(r.ops()[0]!, 'failed');
+    const trial = await judged(r);
+    expect(trial.state).toBe('failed');
+    expect(trial.why).toContain('sign in to Claude for your cloud');
+    expect(card).not.toHaveBeenCalled();
+    expect(r.pushed).toEqual([]);
   });
 });
 

@@ -164,15 +164,16 @@ An approval arms only after one run in the cloud showed it can do the job.
 
 The reply is the automation's `HostPromptRow`. **The result** is that row's `trial` (`PromptTrial`): `specHash`, `approvedAt`, `state` (`running`, `passed`, `failed`), `at`, `found` (`exercised`, `not-exercised`), `why` and `report`. Every row carries `trial`, `null` before one; a row without the field means the host makes none, and the Mac leaves the automation paused. The Mac asks once for each approval, looks every 15 seconds while one is owed, and shows `why`. A failed trial waits for the person to approve again.
 
-**One trial for each approval.** The host takes `prompt-trial` only for the spec and approval it holds. Asked again, it answers with the one it has. A new approval or `prompt-remove` ends a trial going and drops its result; no `prompt-put` of the same approval, `prompt-pause` or other upload stops it. A phone's pause stops one going and holds back one not started. Lock and the automations' budget stop its machine as they stop a run's.
+**One trial for each approval.** The host takes `prompt-trial` only for the spec and approval it holds. Asked again, it answers with the one it has. A new approval or `prompt-remove` ends a trial going and drops its result; no `prompt-put` of the same approval, `prompt-pause` or other upload stops it. A phone's pause stops one going and holds back one not started. Lock and the automations' budget stop its machine as they stop a run's. A workspace whose create answers after its trial ended, or after the approval changed, is not taken for that trial's.
 
 **What runs** (`host-prompt-automation-trial.ts`): one firing as any other, so the same workspace, files, limits, seal, connections, project keys and MCP servers, with the approved command run for real. It differs in the `prompt-run` payload: `trial: true`, a `trial-` run id, the cheapest model of the approved agent (Claude `haiku`, Codex `gpt-5.6-luna`, another agent the approved model) and no effort. It takes one of the run places and is paid from the automations' budget.
 
-**It acts for nobody:**
+**What the host and the workspace hold back:**
 
 | | In a trial |
 |---|---|
 | Claims, run history, alerts, pushes | None. A missing sign-in fails the trial and asks for nothing |
+| A rejected sign-in | The trial fails. No card, no push |
 | State | Not kept. The host asks `run-return` only for the command's record and the paths not found |
 | Questions | Each `ask_user` and permission request is refused at once, and noted |
 | `notify_orchestrator` | Refused |
@@ -181,13 +182,13 @@ The reply is the automation's `HostPromptRow`. **The result** is that row's `tri
 | Vercel and Supabase | Reads only, as for every run |
 | The Mac | Brings no chat home from it |
 
-**Not held back by anything:** an HTTP request that writes, made by the command or the agent to a site the run may reach (any site in an open run, an approved one in a sealed run). The agent is told to send nothing; the approved command is not told anything.
+**Not held back by anything:** an HTTP request that writes, made by the command or the agent to a site the run may reach (any site in an open run, an approved one in a sealed run). The agent is told to send nothing; the approved command is not told anything, so a command that posts, posts. It runs in a trial anyway: the person approved that command, and a trial without it shows little. The person is told so. The review dialog and the automation's status say the trial runs the command once, as a real run would, and the result's `why` and `report.command` say what happened (`your command ran once, as a real run would`; the count of tries where there were more; `may have run` where no record came back).
 
-**Whether the found path was tried.** Where the spec has a command, only the command finding something counts: it cannot be fed made-up data, so a quiet one is `not-exercised`. The turn is still told to take the agent's part of that path on a finding it labels `MADE UP`, and `why` says that was all. Without a command, the agent does that and calls `automation_trial_found`; `exercised` is the model's own account.
+**Whether the found path was tried.** `exercised` needs the run to say it took that path (`automation_trial_found` with `tried: true`), and, where the spec has a command, the command to have found something too. The command cannot be fed made-up data, so a quiet one is `not-exercised`: the turn is still told to take the agent's part of the path on a finding it labels `MADE UP`, and `why` says that was all. Where the agent says it did not try it, `why` keeps the reason it gave. What the agent did stays the model's own account.
 
 **Passed or failed.** It fails where the turn did not count (`automation_cannot_run` included), the workspace did not mark its end as a trial's (an older image), the approved command did not succeed, a Vercel or Supabase request was refused (a script may read a refusal as nothing found), a sign-in is missing, or the host restarted during it twice. A restarted host stops the machine of a trial it was making and makes it once more; until then the saved record keeps GitHub and MCP writes refused there (`trialHolds`).
 
-**Reported without failing it**, in `why` and `report`: other refusals (GitHub, MCP, a sealed run's network, a withheld key), the paths looked for and not found, and that it asked for the person. `report.queries` counts the approved queries, how many reached the database, and how many queries were refused. Refusals come from the host's audit log for that workspace, so one the machine had not sent up when the turn ended is not in it.
+**Reported without failing it**, in `why` and `report`: other refusals (GitHub, MCP, a sealed run's network, a withheld key), the paths looked for and not found, and that it asked for the person. `report.queries` counts the approved queries, those sent to the database, those it answered, and the queries refused, each query by its project and text. Refusals are collected as the host records or refuses them, up to 200 in a trial; the audit log is not read back, which would load all of it. One the machine had not sent up when the turn ended is not in it.
 
 ## The cloud host
 

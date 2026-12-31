@@ -2,11 +2,11 @@
  * The trial run an approval needs before it arms
  * (docs/system/cloud-automations-prompts.md): the approved prompt once, in the
  * automation's own workspace, under a real run's limits and seal, while the
- * automation is paused. It acts for nobody: no claim, no run history, no alert,
- * no push, no state kept, no write to GitHub and no MCP call that changes
- * anything. What it is judged by is the host's own record of it: how the turn
- * ended, what the audit log says was refused, and what the run says it did not
- * find.
+ * automation is paused. No claim, no run history, no alert, no push, no state
+ * kept, no write to GitHub and no MCP call that changes anything. The approved
+ * command runs as in a real run, so what it sends is sent. What the trial is
+ * judged by is the host's own record of it: how the turn ended, what was refused
+ * as it was refused, and what the run says it did not find.
  */
 import { randomBytes } from 'node:crypto';
 import type { AuditEntry } from '../audit-log.js';
@@ -16,6 +16,7 @@ import { PROMPT_TRIAL_RUN_PREFIX, type PromptAutomationSpec, type PromptTrial, t
 import type { PromptRunPayload, PromptRunTrial } from '../workspace/prompt-run-wire.js';
 import type { RunReturn } from '../workspace/run-folder-wire.js';
 import type { CloudHost } from './cloud-host.js';
+import { requireSignIn } from './host-prompt-automation-sign-in.js';
 import { promptStore } from './host-prompt-automation-store.js';
 import { poolOf } from './host-takeover.js';
 
@@ -26,6 +27,11 @@ const STARTS_MAX = 2;
 const LISTED_MAX = 20;
 const LINE_MAX = 200;
 const WHY_MAX = 600;
+/** Refusals one trial holds while it goes. */
+const HEARD_MAX = 200;
+
+/** One query of one project, as a trial counts it. */
+export const queryKey = (query: { project: string; text: string }): string => `${query.project}\n${query.text}`;
 
 /** The `prompt-run` of a trial: the same words, on the cheapest model, said to be a trial. */
 export const trialPayload = (spec: PromptAutomationSpec, run: PromptRunPayload): PromptRunPayload => ({
@@ -53,77 +59,107 @@ export function trialHolds(host: CloudHost, workspaceId: string): boolean {
   return record?.trial.state === 'running' && record.workspaceId === workspaceId;
 }
 
+type Refusal = { workspace: string; line: string; vendor: boolean };
+
+const cut = (value: unknown): string => String(value ?? '').slice(0, LINE_MAX);
+const listed = (lines: string[]): string[] => [...new Set(lines)].slice(0, LISTED_MAX);
+
+/** What an audit record or a refusal says was refused, or null. `vendor`: Vercel or Supabase was not asked. */
+function refusalOf(event: string, data: AuditEntry['data']): Refusal | null {
+  let line: string | null = null;
+  if (event === 'run-key-refused') line = `${cut(data.path)}: ${cut(data.reason)}`;
+  else if (event === 'github-refused') line = `GitHub ${cut(data.method)} ${cut(data.path)}: ${cut(data.reason)}`;
+  else if (event === 'mcp-call' && String(data.outcome).startsWith('refused')) line = `MCP ${cut(data.server)} ${cut(data.tool)}: ${cut(data.outcome)}`;
+  else if (event === 'ws-egress-refused') line = `${cut(data.host)}: ${cut(data.reason)}`;
+  else if (event === 'launch-withheld') line = `the launch: ${cut(data.reason)}`;
+  return line === null ? null : { workspace: String(data.workspace), line, vendor: event === 'run-key-refused' };
+}
+
 /** What one trial run gathers while it goes. */
 export class TrialRun {
-  /** The approved queries that reached the database. */
-  readonly sent = new Set<string>();
+  /** The approved queries sent to the database, and those it answered, each by {@link queryKey}. */
+  readonly attempted = new Set<string>();
+  readonly answered = new Set<string>();
   /** What the workspace said at the end of the turn; null: it did not take it for a trial. */
   said: PromptRunTrial | null = null;
   /** What the run left, where it was sent files. */
   left: RunReturn | null = null;
   workspaceId: string | null = null;
-  readonly since: number;
+  private closed = false;
+  /** Heard as they happened: the audit log is never read back, which would load all of it. */
+  private heard: Refusal[] = [];
+  private readonly hear = (event: string, data: AuditEntry['data']): void => {
+    const refusal = refusalOf(event, data);
+    if (!refusal || (this.workspaceId !== null && refusal.workspace !== this.workspaceId)) return;
+    const known = this.heard.some((had) => had.workspace === refusal.workspace && had.line === refusal.line);
+    if (!known && this.heard.length < HEARD_MAX) this.heard.push(refusal);
+  };
 
   constructor(
     private readonly host: CloudHost,
-    /** Written down, for a host that restarts during it. */
-    private readonly noted: (workspaceId: string) => void = () => {},
+    /** Writes the workspace down for a host that restarts; false once this run is no longer the automation's trial. */
+    private readonly claim: (workspaceId: string) => boolean,
   ) {
-    this.since = host.now();
+    host.store.heard.add(this.hear);
   }
 
+  /**
+   * Its workspace is there. One made after the trial ended, or after the approval
+   * changed while it was being made, is not taken for the trial's.
+   */
   entered(workspaceId: string): void {
+    if (this.closed || !this.claim(workspaceId)) return;
     this.workspaceId = workspaceId;
+    this.heard = this.heard.filter((refusal) => refusal.workspace === workspaceId);
     let mine = going.get(this.host);
     if (!mine) going.set(this.host, (mine = new Map()));
     mine.set(workspaceId, this);
-    this.noted(workspaceId);
+  }
+
+  /** What was refused in its workspace since it began. `vendor`: of those, what Vercel or Supabase was not asked. */
+  refusals(): { all: string[]; vendor: string[] } {
+    const mine = this.heard.filter((refusal) => refusal.workspace === this.workspaceId);
+    return { all: mine.map((r) => r.line), vendor: mine.filter((r) => r.vendor).map((r) => r.line) };
   }
 
   close(): void {
+    this.closed = true;
+    this.host.store.heard.delete(this.hear);
     const mine = going.get(this.host);
     if (this.workspaceId && mine?.get(this.workspaceId) === this) mine.delete(this.workspaceId);
   }
 }
 
-const cut = (value: unknown): string => String(value ?? '').slice(0, LINE_MAX);
-const listed = (lines: string[]): string[] => [...new Set(lines)].slice(0, LISTED_MAX);
-
-/** What was refused in this workspace since the trial began. `vendor`: of those, what Vercel or Supabase was not asked. */
-function refusals(audit: readonly AuditEntry[], workspaceId: string, since: number): { all: string[]; vendor: string[] } {
-  const all: string[] = [];
-  const vendor: string[] = [];
-  for (const { event, time, data } of audit) {
-    if (time < since || data.workspace !== workspaceId) continue;
-    const held = event === 'refusals-not-recorded';
-    const what = held ? data.first : event;
-    const more = held ? ` (and ${String(data.count)} more)` : '';
-    let line: string | null = null;
-    if (what === 'run-key-refused') line = `${cut(data.path)}: ${cut(data.reason)}`;
-    else if (what === 'github-refused') line = `GitHub ${cut(data.method)} ${cut(data.path)}: ${cut(data.reason)}`;
-    else if (what === 'mcp-call' && String(data.outcome).startsWith('refused')) line = `MCP ${cut(data.server)} ${cut(data.tool)}: ${cut(data.outcome)}`;
-    else if (what === 'ws-egress-refused') line = `${cut(data.host)}: ${cut(data.reason)}`;
-    else if (what === 'launch-withheld') line = `the launch: ${cut(data.reason)}`;
-    if (line === null) continue;
-    all.push(`${line}${more}`);
-    if (what === 'run-key-refused') vendor.push(`${line}${more}`);
-  }
-  return { all, vendor };
-}
-
 const named = (items: string[]): string => `${items.slice(0, 3).join('; ')}${items.length > 3 ? ` and ${items.length - 3} more` : ''}`;
 
-/** `end`: how the turn ended; `error`: why there was no end. */
+/** What the person is told of the approved command, which a trial runs for real. */
+function commandRan(spec: PromptAutomationSpec, run: TrialRun, starts: number): string | null {
+  if (!spec.uses.command || !run.workspaceId) return null;
+  if (starts > 1) return 'your command may have run twice, as real runs would: your cloud host restarted during the first try';
+  const command = run.left?.command;
+  if (!command || (!command.counted && command.attempts.length === 0)) return 'your command may have run, as a real run would';
+  return `your command ran ${command.attempts.length > 1 ? `${command.attempts.length} times` : 'once'}, as a real run would`;
+}
+
+/**
+ * `end`: how the turn ended; `error`: why there was no end; `signIn`: why the
+ * agent's sign-in cannot be used now; `starts`: the tries made.
+ */
 export function judgeTrial(
   spec: PromptAutomationSpec,
   run: TrialRun,
   end: { counted: boolean; reason: string | null } | null,
   error: string | null,
-  audit: readonly AuditEntry[],
+  { signIn, starts }: { signIn: string | null; starts: number },
 ): Pick<PromptTrial, 'state' | 'found' | 'why'> & { report: PromptTrialReport } {
-  const refused = run.workspaceId ? refusals(audit, run.workspaceId, run.since) : { all: [], vendor: [] };
+  const refused = run.refusals();
   const missing = (run.left?.missing ?? []).slice(0, LISTED_MAX).map(cut);
-  const queries = { approved: spec.uses.queries.length, sent: run.sent.size, refused: refused.vendor.filter((line) => /approved queries|query cannot be sent/.test(line)).length };
+  const queries = {
+    approved: new Set(spec.uses.queries.map(queryKey)).size,
+    attempted: run.attempted.size,
+    answered: run.answered.size,
+    refused: refused.vendor.filter((line) => /approved queries|query cannot be sent/.test(line)).length,
+  };
   const command = run.left?.command ?? null;
 
   const failed: string[] = [];
@@ -133,31 +169,42 @@ export function judgeTrial(
   else if (spec.uses.command && !command?.counted) failed.push(command ? 'its command did not succeed' : 'whether its command ran could not be read');
   // A script may take a refused answer for an empty one, and say nothing is wrong.
   if (refused.vendor.length > 0) failed.push(`${refused.vendor.length === 1 ? 'a request was' : 'requests were'} refused: ${named(listed(refused.vendor))}`);
+  if (failed.length > 0 && signIn !== null && !failed.includes(signIn)) failed.push(signIn);
 
+  // Tried only where the run says it did; with a command, also only where the command found something.
   const tried = run.said?.tried === true;
-  const found = spec.uses.command ? Boolean(command?.counted && !command.quiet) : tried;
+  const printed = Boolean(command?.counted && !command.quiet);
+  const found = tried && (!spec.uses.command || printed);
+  const said = !tried && run.said?.why ? cut(run.said.why) : null;
   const untried: string[] = [];
-  if (!found && spec.uses.command) {
+  if (!found && spec.uses.command && !printed) {
     untried.push('the approved command found nothing, and it cannot be made to find something');
     if (tried) untried.push('only what the agent does then was tried, on a made-up finding');
-    if (queries.sent < queries.approved) untried.push(`${queries.sent} of ${queries.approved} approved queries were sent`);
-  } else if (!found) {
-    untried.push(run.said?.why ? cut(run.said.why) : 'the run did not try it');
+    if (queries.answered < queries.approved) untried.push(`${queries.answered} of ${queries.approved} approved queries were answered`);
+  } else if (!found && spec.uses.command) {
+    untried.push('the command printed something, but the run did not do what the job does with a finding');
+  } else if (!found && said === null) {
+    untried.push('the run did not try it');
   }
+  if (!found && said !== null) untried.push(said);
   // Said too where it did not fail the trial: the person is shown `why`, not the report.
   const other = listed(refused.all.filter((line) => !refused.vendor.includes(line)));
+  const unanswered = queries.attempted - queries.answered;
   const noticed = [
     ...(other.length > 0 ? [`it was refused: ${named(other)}`] : []),
+    ...(unanswered > 0 ? [`${unanswered} approved ${unanswered === 1 ? 'query' : 'queries'} got no answer`] : []),
     ...(missing.length > 0 ? [`it did not find ${named(missing)}`] : []),
     ...(run.said?.asked ? ['it asked for you, which a run nobody watches has to wait on'] : []),
   ];
 
-  const why = failed.length > 0 ? [...failed, ...noticed] : [...untried, ...noticed];
+  const ran = commandRan(spec, run, starts);
+  // What the command did is never what the length cuts off.
+  const rest = (failed.length > 0 ? [...failed, ...noticed] : [...untried, ...noticed]).join('; ').slice(0, WHY_MAX - (ran ? ran.length + 2 : 0));
   return {
     state: failed.length > 0 ? 'failed' : 'passed',
     found: found ? 'exercised' : 'not-exercised',
-    why: why.length > 0 ? why.join('; ').slice(0, WHY_MAX) : null,
-    report: { refused: listed(refused.all), missing, queries },
+    why: [rest, ran].filter(Boolean).join('; ') || null,
+    report: { command: ran, refused: listed(refused.all), missing, queries },
   };
 }
 
@@ -197,19 +244,29 @@ export class PromptTrials {
     if (!record || !ready) return;
     const { spec, approvedAt } = ready;
     const specHash = promptSpecHash(spec);
-    if (record.trial.specHash !== specHash || record.trial.approvedAt !== approvedAt) return;
+    const same = (now: typeof record | null) => now?.trial.specHash === specHash && now.trial.approvedAt === approvedAt;
+    if (!same(record)) return;
     this.active.set(id, { specHash, approvedAt });
     try {
       // A run here that this process is not making: an earlier one's, which may still be going.
-      if (record.workspaceId) await poolOf(this.host)!.pool.stop(record.workspaceId, 'the cloud host restarted during a trial run');
+      if (record.workspaceId) {
+        await poolOf(this.host)!.pool.stop(record.workspaceId, 'the cloud host restarted during a trial run');
+        // The approval may have changed while it stopped.
+        if (!same(store.trialRecord(id))) return;
+      }
       if (record.starts >= STARTS_MAX) {
-        store.setTrialRecord(id, { ...record, trial: { ...record.trial, state: 'failed', at: this.host.now(), why: 'your cloud host restarted during the trial run' } });
+        const ran = spec.uses.command && record.workspaceId ? '; your command may have run each time, as a real run would' : '';
+        store.setTrialRecord(id, { ...record, trial: { ...record.trial, state: 'failed', at: this.host.now(), why: `your cloud host restarted during the trial run${ran}` } });
         return;
       }
       const run = `${PROMPT_TRIAL_RUN_PREFIX}${randomBytes(12).toString('hex')}`;
       const going = { ...record, run, starts: record.starts + 1 };
       store.setTrialRecord(id, going);
-      const trial = new TrialRun(this.host, (workspaceId) => store.setTrialRecord(id, { ...going, workspaceId }));
+      const trial = new TrialRun(this.host, (workspaceId) => {
+        if (store.trialRecord(id)?.run !== run) return false;
+        store.setTrialRecord(id, { ...going, workspaceId });
+        return true;
+      });
       let end: { counted: boolean; reason: string | null } | null = null;
       let error: string | null = null;
       try {
@@ -221,8 +278,13 @@ export class PromptTrials {
       }
       // A host that is stopping or locked says nothing of it; nor does one of an approval since replaced or removed.
       if (this.host.locked || this.host.store.stopped || store.trialRecord(id)?.run !== run) return;
-      this.host.router.refusals.report();
-      const judged = judgeTrial(spec, trial, end, error, this.host.store.audit());
+      let signIn: string | null = null;
+      try {
+        requireSignIn(this.host, spec, false);
+      } catch (err) {
+        signIn = (err as Error).message;
+      }
+      const judged = judgeTrial(spec, trial, end, error, { signIn, starts: going.starts });
       store.setTrialRecord(id, { starts: going.starts, run, trial: { ...record.trial, ...judged, at: this.host.now() } });
       this.host.audit('automation-trial', { id, state: judged.state, found: judged.found });
     } finally {

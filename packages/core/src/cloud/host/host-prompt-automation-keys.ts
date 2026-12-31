@@ -23,7 +23,7 @@ import type { CloudHost } from './cloud-host.js';
 import { OLD_IMAGE } from './connection-inject.js';
 import { judgeRunRequest } from './host-prompt-automation-rules.js';
 import { promptStore } from './host-prompt-automation-store.js';
-import { trialIn } from './host-prompt-automation-trial.js';
+import { queryKey, trialIn } from './host-prompt-automation-trial.js';
 import { isRunOf } from './host-prompt-automation-workspace.js';
 import { hostListsOf } from './host-options.js';
 import type { WorkspaceRow } from './machine-registry.js';
@@ -174,7 +174,8 @@ class RunKeys {
       if (!SENDABLE_KEY.test(key)) return deny(403, `the stored ${keyName} holds a space, a line break or another character that cannot be sent`);
       if (!binding() || this.host.locked || abort.signal.aborted) return deny(401, 'the run ended');
 
-      if (verdict.query?.kind === 'sql') trial?.sent.add(verdict.query.text);
+      const asked = verdict.query?.kind === 'sql' ? queryKey(verdict.query) : null;
+      if (asked) trial?.attempted.add(asked);
       const upstream = (this.host.opts.connections?.upstream ?? VENDOR_UPSTREAM)[service];
       const answer = await send(`${upstream}${verdict.send.path}${verdict.send.query}`, verdict.send, key, abort.signal);
       if (!binding() || this.host.locked) return void res.destroy();
@@ -184,6 +185,7 @@ class RunKeys {
       if (status >= 300 && status < 400) return deny(502, 'the vendor answered with a redirect, which is not followed');
       if (answer.encoded) return deny(502, 'the vendor compressed its answer, which cannot be checked');
       if (answer.body.includes(key)) return deny(502, 'the vendor’s answer repeated the token');
+      if (asked && status < 300) trial?.answered.add(asked);
       if (!verdict.cut) return passOn(res, answer);
       if (status >= 400) return reply(res, status, `the vendor answered ${status}`);
       const kept = verdict.cut(parseJson(answer.body));
