@@ -22,6 +22,7 @@ export type AccountEventName =
   | 'phone_unregistered'
   | 'cloud_phone_removed'
   | 'cloud_phone_replaced'
+  | 'cloud_alerts_off'
   | 'cloud_enrolled'
   | 'cloud_locked'
   | 'cloud_forgotten'

@@ -1,6 +1,6 @@
 # The relay's account events and phone notices
 
-Code: `relay/account-events.ts`, `relay/cloud-push.ts` (`accountEvent`, `dropRemoved`, `notice`), `relay/cloud-hub.ts` (`announceRemoval`).
+Code: `relay/account-events.ts`, `relay/cloud-push.ts` (`accountEvent`, `dropRemoved`, `notice`), `relay/account-notice-counts.ts`, `relay/cloud-hub.ts` (`announceRemoval`).
 
 ## Events
 
@@ -14,9 +14,10 @@ Each is one log line, `account event: <name> account=… device=… provider=…
 | `mac_registered` | A Mac registered for the first time | account, device |
 | `mac_forgotten` | A Mac was removed from the account (`POST /remote/macs/forget`) | account, device |
 | `phone_paired` | A pairing code gave a phone its session token | account, device (the Mac) |
-| `phone_unregistered` | A phone's `push_register` left it with alerts from none of the account's Macs, or its `cloud_push_register` turned a cloud host's alerts off | account, device (the cloud host, for the second) |
+| `phone_unregistered` | A phone's `push_register` left it with alerts from none of the account's Macs | account |
 | `cloud_phone_removed` | A phone with cloud alerts on was removed from the cloud host (a stored log entry, not a Lock) | account, device |
 | `cloud_phone_replaced` | A `cloud_push_register` gave a cloud registration another token, leaving the old one without that host's alerts | account, device |
+| `cloud_alerts_off` | A `cloud_push_register` turned a cloud host's alerts off for a phone | account, device |
 | `cloud_enrolled` | A cloud host spent its enrollment token | account, device |
 | `cloud_locked` | A Lock entry was stored for a cloud host | account, device |
 | `cloud_forgotten` | A cloud host left the account. `reason`: `account` (`POST /remote/cloud/forget`), `lock` (`cloud_forget`), `relay` (a connected host whose row is gone) | account, device, reason |
@@ -47,15 +48,17 @@ The relay tells the account's phones when something new gets access to the accou
 | `mac_registered` | "A Mac was added to your account" | A Mac the account did not have |
 | `phone_paired` | "A phone was paired with your account" | Each pairing, a second one by the same phone too |
 | `mac_forgotten` | "A Mac was removed from your account" | Only if a phone had alerts on for that Mac |
-| `phone_unregistered` | "A phone stopped getting alerts from your account" | Turned off (Mac or cloud alerts), unpaired, or its pairing replaced by another phone's |
+| `phone_unregistered` | "A phone stopped getting alerts from your Macs" | Turned off, unpaired, or its pairing replaced by another phone's. Its cloud alerts may go on |
+| `cloud_alerts_off` | "A phone stopped getting cloud alerts" | Its Mac alerts may go on |
 | `cloud_phone_removed` | "A phone was removed from your cloud host" | Only if it had cloud alerts on |
 | `cloud_phone_replaced` | "A phone’s cloud alerts were moved" | A phone's push token changed, a reinstall included |
 
 - **Who.** Every phone with alerts on for one of the account's Macs or cloud hosts, **read as the event is recorded**. A phone that pairs registers for alerts afterwards, so it is not among them, and what is registered or dropped later changes nothing that is queued. A removed Mac's phones are read before their rows go, and are told, and so is the token a moved cloud registration left. A phone that turned alerts off or was removed is not told of its own going. The new token of a moved registration is not told.
-- **Once for one action.** Turning alerts off drops the Mac and cloud registrations in two messages; the second one about the same phone within 10 minutes says nothing (kept in memory).
+- **Once for one action.** Turning everything off drops the Mac alerts and then the cloud ones, as two messages. Within 10 minutes of the Mac notice, the cloud one for the same phone, still without Mac alerts, says nothing (kept in memory). In the other order both are said.
 - **A new account is quiet.** No phone has alerts on when it first signs in, registers its first Mac and pairs its first phone.
-- **Limits.** Per account and sentence: 2 in 15 minutes and 6 a day (`ACCOUNT_LIMIT`). One over the limit is not sent later. An event with no phone to tell uses none of it.
-- **Delivery** is the queue the host notices use (`cloud_notices`): kept until Expo takes it, not sent once a day old, deleted with the account.
+- **Limits.** Per account and sentence: 2 in 15 minutes and 6 a day (`ACCOUNT_LIMIT`). One over the limit is not sent later. An event with no phone to tell uses none of it, and one with many counts once.
+- **What limiting keeps** (`account_notice_counts`): the account id, which sentence and when, for 24 hours, whether or not events are stored. It is purged on the relay's 30-second sweep and deleted with the account.
+- **Delivery** is the queue the host notices use (`cloud_notices`): one row for each 100 phones (Expo's limit for a request), every phone included, each kept until Expo takes it, not sent once a day old, deleted with the account.
 - **Not told**, because nothing new is registered with the relay or the relay cannot tell it apart: a reconnect or resume; a saved credential or session token used from another device; `cloud_attach`; a cloud host enrolled (`cloud_enrolled`); a device added to a cloud host, or its first registration for cloud alerts; a Slack workspace or a Slack listener connected; an AI assistant approved on a Mac or cloud host.
 
 ## A cloud host that leaves

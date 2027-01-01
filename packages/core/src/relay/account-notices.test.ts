@@ -20,7 +20,8 @@ const PROVIDER = 'A sign-in method was added to your account';
 const MAC_ADDED = 'A Mac was added to your account';
 const MAC_REMOVED = 'A Mac was removed from your account';
 const PHONE_PAIRED = 'A phone was paired with your account';
-const PHONE_OFF = 'A phone stopped getting alerts from your account';
+const PHONE_OFF = 'A phone stopped getting alerts from your Macs';
+const CLOUD_OFF = 'A phone stopped getting cloud alerts';
 const CLOUD_PHONE_REMOVED = 'A phone was removed from your cloud host';
 const CLOUD_MOVED = 'A phone’s cloud alerts were moved';
 
@@ -52,6 +53,8 @@ describe('account notices', () => {
   let origin: string;
   let lines: string[];
   let pushed: CloudPushMessage[];
+  /** How many messages each request to Expo carried. */
+  let requests: number[];
   /** Added to the relay's clock. */
   let ahead: number;
   let expoStatus: number;
@@ -60,7 +63,9 @@ describe('account notices', () => {
   const fakeFetch = (async (url: string, init?: RequestInit) => {
     const href = String(url);
     if (href === EXPO_PUSH_URL) {
-      if (expoStatus === 200) pushed.push(...(JSON.parse(String(init!.body)) as CloudPushMessage[]));
+      const messages = JSON.parse(String(init!.body)) as CloudPushMessage[];
+      requests.push(messages.length);
+      if (expoStatus === 200) pushed.push(...messages);
       return new Response('{"data":[]}', { status: expoStatus });
     }
     if (href.endsWith('/login/oauth/access_token')) return Response.json({ access_token: (JSON.parse(String(init!.body)) as { code: string }).code });
@@ -75,6 +80,7 @@ describe('account notices', () => {
     path = join(dir, 'accounts.sqlite');
     lines = [];
     pushed = [];
+    requests = [];
     ahead = 0;
     expoStatus = 200;
     handle = await startRelayServer({
@@ -272,16 +278,59 @@ describe('account notices', () => {
     expect(paired()).toBe(6);
   });
 
-  it('drops a limit count after 30 days, with no cloud host to do it', async () => {
+  /** What the relay holds to limit account notices. */
+  const counts = () => {
+    const db = openDatabase(path);
+    const rows = db.prepare('SELECT * FROM account_notice_counts').all() as Record<string, unknown>[];
+    db.close();
+    return rows;
+  };
+
+  it('keeps which notice went and when for a day, and no longer, with nothing else to prompt it', async () => {
     await account();
     await signIn();
+    expect(counts().map((row) => [Object.keys(row).sort(), row.kind])).toEqual([[['account_id', 'kind', 'sent_at'], 'signed_in']]);
+    await minutesLater(23 * 60);
+    expect(counts()).toHaveLength(1);
+    await minutesLater(61);
+    expect(counts()).toEqual([]);
     const db = openDatabase(path);
-    const counted = () => db.prepare('SELECT COUNT(*) AS n FROM cloud_push_sent').get();
-    expect(counted()).toEqual({ n: 1 });
-    await minutesLater(31 * 24 * 60);
-    await signIn();
-    expect(counted()).toEqual({ n: 1 });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM cloud_push_sent').get()).toEqual({ n: 0 });
     db.close();
+  });
+
+  it('tells every phone, 100 to a request, and counts the event once', async () => {
+    const { phone, sessionToken } = await account();
+    const more = Array.from({ length: 150 }, (_, i) => `ExponentPushToken[later-phone-${i}]`);
+    for (const token of more) phone.send({ type: 'push_register', token, sessionTokens: [sessionToken] });
+    await settled(phone);
+    await signIn();
+    expect(pushed.map((message) => message.to).sort()).toEqual([FIRST, ...more].sort());
+    expect(requests).toEqual([100, 51]);
+    expect(counts()).toHaveLength(1);
+    await signIn();
+    expect(pushed).toHaveLength(302);
+  });
+
+  it('drops a deleted account’s phone registrations, so its Mac starts clean under another account', async () => {
+    await account();
+    const store = new RelayAccountStore(path);
+    const { accountId } = store.signIn({ issuer: 'https://github.com', subject: '1', email: null, emailVerified: false });
+    store.revokeAccount(accountId);
+    expect(store.pushTokensFor('mac-1')).toEqual([]);
+    store.close();
+    pushed.length = 0;
+    await registerMac('mac-1', await signIn({ subject: '2' }));
+    await signIn({ subject: '2' });
+    expect(pushed).toEqual([]);
+  });
+
+  it('gives a newly registered Mac none of the registrations left under its id', async () => {
+    const store = new RelayAccountStore(path);
+    store.replacePushToken(FIRST, ['mac-1']);
+    await registerMac('mac-1', await signIn({ subject: '2' }));
+    expect(store.pushTokensFor('mac-1')).toEqual([]);
+    store.close();
   });
 
   it('keeps no address, and logs no phone token or email', async () => {
@@ -328,7 +377,7 @@ describe('account notices', () => {
     };
     await cloudRegister(FIRST);
     pushed.length = 0;
-    return { phone, key, append, entry, cloudRegister };
+    return { phone, sessionToken, key, append, entry, cloudRegister };
   }
 
   it('tells the other phones when a phone with cloud alerts is removed from the cloud host', async () => {
@@ -339,20 +388,34 @@ describe('account notices', () => {
     expect(pushed).toHaveLength(1);
   });
 
-  it('tells the other phones when a phone turns its cloud alerts off', async () => {
+  it('says only cloud alerts stopped when a phone turns those off and keeps its Macs’', async () => {
     const { cloudRegister } = await cloudAlerts();
     await cloudRegister('', false);
-    expect(got()).toEqual([[SECOND, PHONE_OFF]]);
+    expect(got()).toEqual([[SECOND, CLOUD_OFF]]);
     await cloudRegister('', false); // nothing left to turn off
     expect(pushed).toHaveLength(1);
   });
 
-  it.each(['Mac', 'cloud'] as const)('says once that a phone turned everything off, the %s registration first', async (first) => {
+  it('says once that a phone turned everything off, Mac alerts first as the app does', async () => {
     const { phone, cloudRegister } = await cloudAlerts();
-    const off = { Mac: () => alertsOn(phone, FIRST, []), cloud: () => cloudRegister('', false) };
-    await off[first]();
-    await off[first === 'Mac' ? 'cloud' : 'Mac']();
+    await alertsOn(phone, FIRST, []);
+    await cloudRegister('', false);
     expect(got()).toEqual([[SECOND, PHONE_OFF]]);
+  });
+
+  it('says each thing that stopped when the cloud alerts go first', async () => {
+    const { phone, cloudRegister } = await cloudAlerts();
+    await cloudRegister('', false);
+    await alertsOn(phone, FIRST, []);
+    expect(got()).toEqual([[SECOND, CLOUD_OFF], [SECOND, PHONE_OFF]]);
+  });
+
+  it('still says cloud alerts stopped if the phone’s Mac alerts came back in between', async () => {
+    const { phone, sessionToken, cloudRegister } = await cloudAlerts();
+    await alertsOn(phone, FIRST, []);
+    await alertsOn(phone, FIRST, [sessionToken]);
+    await cloudRegister('', false);
+    expect(got()).toEqual([[SECOND, PHONE_OFF], [SECOND, CLOUD_OFF]]);
   });
 
   it('tells the phones an account had when a cloud registration moves to another token', async () => {

@@ -223,6 +223,8 @@ export class RelayAccountStore {
     this.db.exec('BEGIN');
     try {
       this.db.prepare('DELETE FROM mcp_hosts WHERE device_id IN (SELECT device_id FROM devices WHERE account_id = ?)').run(id);
+      // A Mac may register again under another account: its phones' alerts go first.
+      this.db.prepare('DELETE FROM push_tokens WHERE device_id IN (SELECT device_id FROM devices WHERE account_id = ?)').run(id);
       this.db.prepare('DELETE FROM devices WHERE account_id = ?').run(id);
       this.db.prepare('DELETE FROM credentials WHERE account_id = ?').run(id);
       this.db.prepare('DELETE FROM identities WHERE account_id = ?').run(id);
@@ -237,10 +239,9 @@ export class RelayAccountStore {
         this.db.prepare('DELETE FROM cloud_enrollments WHERE account_id = ?').run(id);
       }
       // Cloud pushes (relay/cloud-push.ts) are keyed by a cloud device, so they go with it.
-      for (const t of ['cloud_push_tokens', 'cloud_push_sent', 'cloud_deadlines']) if (has(t) && has('cloud_devices')) this.db.prepare(`DELETE FROM ${t} WHERE device_id NOT IN (SELECT device_id FROM cloud_devices) AND device_id NOT LIKE 'account:%'`).run();
+      for (const t of ['cloud_push_tokens', 'cloud_push_sent', 'cloud_deadlines']) if (has(t) && has('cloud_devices')) this.db.prepare(`DELETE FROM ${t} WHERE device_id NOT IN (SELECT device_id FROM cloud_devices)`).run();
       if (has('cloud_tombstones')) this.db.prepare('DELETE FROM cloud_tombstones WHERE account_id = ?').run(id);
-      if (has('cloud_push_sent')) this.db.prepare('DELETE FROM cloud_push_sent WHERE device_id = ?').run(`account:${id}`);
-      for (const t of ['account_events', 'cloud_notices']) if (has(t)) this.db.prepare(`DELETE FROM ${t} WHERE account_id = ?`).run(id);
+      for (const t of ['account_events', 'cloud_notices', 'account_notice_counts']) if (has(t)) this.db.prepare(`DELETE FROM ${t} WHERE account_id = ?`).run(id);
       this.db.exec('COMMIT');
     } catch (err) {
       this.db.exec('ROLLBACK');
@@ -287,6 +288,8 @@ export class RelayAccountStore {
           this.db.exec('ROLLBACK');
           return { ok: false, message: 'This account already has the maximum number of Macs.' };
         }
+        // No phone has paired with a Mac that is only now registering: a row left for its id is not this account's.
+        this.db.prepare('DELETE FROM push_tokens WHERE device_id = ?').run(deviceId);
         this.db
           .prepare(
             'INSERT INTO devices (device_id, account_id, host_secret_hash, device_label, created_at) VALUES (?, ?, ?, ?, ?)',
