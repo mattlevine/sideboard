@@ -313,6 +313,59 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     expect((await t.ended(1)).promptRun).toEqual({ run: 'r1' });
   });
 
+  it('lets a run post to its one chat, and keeps what it posted for the host', async () => {
+    const t = await setup();
+    await t.fire({ postsTo: 'Stock room' });
+    const stand = await t.turn(1);
+    expect(stand.spec.argv.join('\n')).toContain('only “Stock room” can be posted to');
+    expect(await stand.tools()).toContain('send_to_chat');
+    expect((await stand.tool('send_to_chat', { ref: 'anything', prompt: 'Two widgets are out of stock.' })).isError).not.toBe(true);
+    stand.finish();
+    await t.ended(1);
+    const conn = stack!.host.router.control(t.m.machineId)!;
+    const reply = await ws!.workspaces.ask(t.m.machineId, (id) => conn.send({ type: 'run-return', id, run: 'r1', part: 0 }));
+    expect(JSON.parse((reply.body as { data: string }).data)).toMatchObject({ run: 'r1', posted: 'Two widgets are out of stock.' });
+  });
+
+  it('says a run’s last words to the host, or that it had nothing to say', async () => {
+    const t = await setup();
+    /** What the turn’s end said, and the words the host can then take. */
+    const returned = async (n: number, run: string) => {
+      const end = (await t.ended(n)).promptRun as { loud?: string };
+      const conn = stack!.host.router.control(t.m.machineId)!;
+      const reply = await ws!.workspaces.ask(t.m.machineId, (id) => conn.send({ type: 'run-return', id, run, part: 0 }));
+      return { loud: end.loud, words: (JSON.parse((reply.body as { data: string }).data) as { reply?: string }).reply };
+    };
+    await t.fire({ run: 'r1', chatId: 'run-1' });
+    const found = await t.turn(1);
+    found.reply('Two widgets are out of stock.');
+    found.finish();
+    expect(await returned(1, 'r1')).toEqual({ loud: 'words', words: 'Two widgets are out of stock.' });
+
+    await t.fire({ run: 'r2', chatId: 'run-2' });
+    const quiet = await t.turn(2);
+    quiet.reply('OK.');
+    quiet.finish();
+    expect(await returned(2, 'r2')).toEqual({ loud: undefined, words: undefined });
+
+    // Shown something: not a quiet one, whatever its words.
+    await t.fire({ run: 'r3', chatId: 'run-3' });
+    const shown = await t.turn(3);
+    await shown.tool('present_artifact', { title: 'Stock', type: 'markdown', content: '# Stock' });
+    shown.reply('OK');
+    shown.finish();
+    expect(await returned(3, 'r3')).toEqual({ loud: 'words', words: 'OK' });
+  });
+
+  it('offers no posting to a run that posts nowhere', async () => {
+    const t = await setup();
+    await t.fire();
+    const stand = await t.turn(1);
+    expect((await stand.tool('send_to_chat', { prompt: 'x' })).text).not.toContain('Posted');
+    stand.finish();
+    await t.ended(1);
+  });
+
   it('takes no run that names files which are not there', async () => {
     const t = await setup();
     expect(await t.fire({ bundle: 'b'.repeat(43) })).toMatchObject({ state: 'refused', outcome: { reason: expect.stringContaining('cannot take a run’s files') } });
@@ -338,6 +391,17 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     expect(readFileSync(join(t.checkout, 'readme.txt'), 'utf8')).toBe('the person’s own\n');
     run.finish();
     expect((await t.ended(2)).promptRun).toEqual({ run: 'r1' });
+  });
+
+  it('gives a trial run no chat to post to, and says nothing of its words at its end', async () => {
+    const t = await setup();
+    await t.fire({ trial: true, postsTo: 'Stock room' });
+    const stand = await t.turn(1);
+    expect(stand.spec.argv.join('\n')).not.toContain('can be posted to from here');
+    expect(await stand.tool('send_to_chat', { prompt: 'a made up finding' })).toMatchObject({ isError: true });
+    stand.reply('Two widgets are out of stock.');
+    stand.finish();
+    expect((await t.ended(1)).promptRun).toEqual({ run: 'r1', trial: {} });
   });
 
   it('asks nobody and tells nobody during a trial run, and says at its end what the agent tried', async () => {

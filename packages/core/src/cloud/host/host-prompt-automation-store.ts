@@ -19,7 +19,8 @@ import { connectionsOf, isSealedRun } from '../automation/run-uses.js';
 import { runKeysProblem } from '../automation/run-uses-spec.js';
 import { CLOUD_KEY_FOR } from '../automation/grant.js';
 import type { ClaimedAutomation } from '../automation/types.js';
-import { STALE_APPROVAL, UNREADABLE_VERSION, type CloudStateSet } from '../automation/upload-wire.js';
+import { STALE_APPROVAL, UNAPPROVED_VERSION, UNREADABLE_VERSION, type CloudStateSet } from '../automation/upload-wire.js';
+import { RESPONSE_CHAT_PREFIX } from '../workspace/prompt-run-wire.js';
 import { CLOUD_HARNESSES, cloudHarnessRefusal, SEALABLE_HARNESSES } from '../harnesses.js';
 import { writeAtomic } from './audit-files.js';
 import type { CloudHost } from './cloud-host.js';
@@ -32,10 +33,10 @@ const FOLDER = 'p';
 
 type Floor = { at: number; removed: boolean; setAt?: number };
 /** `macVersion`: the version of the files the Mac last said it has. */
-type Stored = HostPromptRecord & { macVersion?: string };
+type Stored = HostPromptRecord & { macVersion?: string; phoneSeen?: true };
 
-/** An approved prompt automation as the alerts watch it. */
-export type WatchedPrompt = { spec: PromptAutomationSpec; paused: boolean; phonePaused: boolean };
+/** An approved prompt automation as the alerts watch it. `behind`: the Mac has newer than what runs here. */
+export type WatchedPrompt = { spec: PromptAutomationSpec; paused: boolean; phonePaused: boolean; behind: boolean };
 
 /**
  * What a firing needs to be followed after a restart. `workspaceId`: where it was
@@ -54,7 +55,6 @@ export type TrialRecord = { trial: PromptTrial; run?: string; workspaceId?: stri
  */
 function notCarried({ uses, agent }: PromptAutomationSpec): string[] {
   return [
-    ...(uses.postsTo !== null ? ['posting to a chat does not work in your cloud yet'] : []),
     ...(isSealedRun(uses) && !SEALABLE_HARNESSES.has(agent) ? [`${CLOUD_HARNESSES[agent].label} cannot be kept off the web, so it cannot run this one`] : []),
   ];
 }
@@ -194,8 +194,30 @@ export class HostPromptStore {
   /** The ones this host can run, paused and incomplete ones included: what the alerts watch and the devices are told of. */
   watched(): WatchedPrompt[] {
     return this.all().flatMap(({ record, spec }) =>
-      spec && this.cannot(spec).length === 0 ? [{ spec, paused: record.paused === true, phonePaused: record.phonePaused === true }] : [],
+      spec && this.cannot(spec).length === 0 ? [{ spec, paused: record.paused === true, phonePaused: record.phonePaused === true, behind: this.behind(spec.id, record) }] : [],
     );
+  }
+
+  private behind(id: string, { macVersion }: Stored): boolean {
+    const held = this.files.set(id)?.version;
+    return macVersion !== undefined && held !== undefined && macVersion !== held;
+  }
+
+  /** The chat the automation's posts go to, made by the first one. */
+  responseChat(id: string): string {
+    const held = automationStore(this.host).note<{ chatId: string }>(this.chatName(id));
+    return held?.chatId ?? `${RESPONSE_CHAT_PREFIX}${hashName(id).slice(0, 32)}`;
+  }
+
+  /** Another in its place, when that one was archived. */
+  newResponseChat(id: string, run: string): string {
+    const chatId = `${RESPONSE_CHAT_PREFIX}${hashName(`${id} ${run}`).slice(0, 32)}`;
+    automationStore(this.host).setNote(this.chatName(id), { chatId });
+    return chatId;
+  }
+
+  private chatName(id: string): string {
+    return `pc/${hashName(id)}`;
   }
 
   /** The ones ready to run here, for the claims. */
@@ -222,8 +244,20 @@ export class HostPromptStore {
   pauseFromPhone(id: string): boolean {
     const held = this.at(id);
     if (!held) return false;
-    this.save(id, { ...held.record, phonePaused: true });
+    const { phoneSeen: _phoneSeen, ...record } = held.record;
+    this.save(id, { ...record, phonePaused: true });
     return true;
+  }
+
+  /**
+   * The owner Mac was told of these pauses. Only one it has been told of can its
+   * own pause take over: one made after it looked stays.
+   */
+  phonePausesSeen(ids: readonly string[]): void {
+    for (const id of ids) {
+      const record = this.at(id)?.record;
+      if (record?.phonePaused && !record.phoneSeen) this.save(id, { ...record, phoneSeen: true });
+    }
   }
 
   /** The newest time taken for any approval, set or remove. The Mac signs past it. */
@@ -260,6 +294,7 @@ export class HostPromptStore {
       const floor = this.floor(id);
       this.setFloor(id, { ...floor, at: Math.max(floor?.at ?? 0, command.at), removed: true });
       automationStore(this.host).setNote(this.noteName(id), null);
+      automationStore(this.host).setNote(this.chatName(id), null);
       this.setTrialRecord(id, null);
       this.files.remove(id);
       this.host.audit('automation-removed', { id });
@@ -267,9 +302,10 @@ export class HostPromptStore {
     }
     if (!held) throw new AutomationRefusal('your cloud host does not hold this automation');
     if (command.cmd === 'prompt-pause') {
-      // The Mac turning it off takes over a phone's pause, so turning it on again there resumes it.
-      const { phonePaused, ...rest } = held.record;
-      this.save(id, { ...rest, paused: command.paused, ...(phonePaused && !command.paused ? { phonePaused } : {}) });
+      // The Mac turning it off takes over a phone's pause it has seen, so turning it on again there resumes it.
+      const { phonePaused, phoneSeen, ...rest } = held.record;
+      const stays = phonePaused && !(command.paused && phoneSeen);
+      this.save(id, { ...rest, paused: command.paused, ...(stays ? { phonePaused, ...(phoneSeen ? { phoneSeen } : {}) } : {}) });
       return this.row(id);
     }
     if (!held.spec) throw new AutomationRefusal('this approval is not the owner Mac’s: approve it again');
@@ -282,7 +318,7 @@ export class HostPromptStore {
   private change(command: Exclude<PromptAutomationCommand, { cmd: 'prompt-put' | 'prompt-pause' | 'prompt-remove' | 'prompt-trial' }>, record: Stored, spec: PromptAutomationSpec): void {
     const { id } = command;
     if (command.cmd === 'prompt-seen') {
-      if (command.version !== UNREADABLE_VERSION && !/^[A-Za-z0-9_-]{43}$/.test(command.version)) throw new AutomationRefusal('not a version');
+      if (command.version !== UNREADABLE_VERSION && command.version !== UNAPPROVED_VERSION && !/^[A-Za-z0-9_-]{43}$/.test(command.version)) throw new AutomationRefusal('not a version');
       this.save(id, { ...record, macVersion: command.version });
     } else if (command.cmd === 'prompt-state') {
       this.files.putMacState(spec.uses, id, command.files, command.ago);
@@ -338,9 +374,9 @@ export class HostPromptStore {
     this.files.putApprovedState(spec.id, before?.record.approval.spec.uses.state ?? null, spec, checked);
     this.files.putSet(spec.id, made);
     // A new approval does not undo a phone's pause.
-    const phonePaused = before?.record.phonePaused;
+    const { phonePaused, phoneSeen } = before?.record ?? {};
     // Written last: until here the old approval does not match the new set, so nothing runs half of each.
-    this.save(spec.id, { approval: { ...approval, spec }, paused, macVersion: made.version, ...(phonePaused && !paused ? { phonePaused } : {}) });
+    this.save(spec.id, { approval: { ...approval, spec }, paused, macVersion: made.version, ...(phonePaused ? { phonePaused, ...(phoneSeen ? { phoneSeen } : {}) } : {}) });
     this.host.audit('automation-approved', { id: spec.id });
     return this.row(spec.id);
   }

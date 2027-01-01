@@ -9,6 +9,7 @@ import { parseRunUses, runFilesProblem } from '../automation/run-uses-spec.js';
 import type { RunUses } from '../automation/run-uses.js';
 import type { AutomationFile, AutomationRunResult } from '../automation/types.js';
 import { sha256B64url, utf8 } from '../encoding.js';
+import { RUN_POST_MAX_CHARS } from './prompt-run-wire.js';
 
 /**
  * Characters in one frame. The channel's cap of 1 MiB is in bytes: a character
@@ -40,6 +41,12 @@ export interface RunReturn {
   command: RunCommandRecord | null;
   /** Paths under the Mac's home that were asked for and are not there. Untrusted. */
   missing: string[];
+  /** Why the state of a run that counted was not collected, in the machine's words. */
+  problem?: string;
+  /** What the run posted to its chat. Untrusted. */
+  posted?: string;
+  /** The turn's last words, where they are something to tell. Untrusted. */
+  reply?: string;
 }
 
 export const RUN_MISSING_MAX = 100;
@@ -95,5 +102,9 @@ export function parseRunReturn(text: string, sent: Pick<RunBundle, 'run' | 'uses
   if (r.state !== null && runFilesProblem({ source: [], instructions: [], state: sent.uses.state }, r.state)) return null;
   if (!Array.isArray(r.missing) || r.missing.length > RUN_MISSING_MAX) return null;
   if (!r.missing.every((p) => typeof p === 'string' && p.length <= 1024)) return null;
-  return { v: 2, run: r.run, state: r.state, command, missing: r.missing };
+  const words = (value: unknown, max: number) => (typeof value === 'string' && value ? value.slice(0, max) : undefined);
+  const problem = words(r.problem, 300);
+  const posted = words(r.posted, RUN_POST_MAX_CHARS);
+  const reply = words(r.reply, RUN_POST_MAX_CHARS);
+  return { v: 2, run: r.run, state: r.state, command, missing: r.missing, ...(problem ? { problem } : {}), ...(posted ? { posted } : {}), ...(reply ? { reply } : {}) };
 }

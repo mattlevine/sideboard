@@ -40,7 +40,11 @@ export type RigState = {
   behave: Behave;
   swallow: number;
   refuse: string | null;
+  /** Refuses the next operation only. */
+  refuseNext: string | null;
   ops: RunOp[];
+  /** What a run's agent says at its end; null: only OK; empty: nothing. */
+  says: string | null;
   ran: Map<string, string>;
   /** Every bundle a machine was sent, as text. */
   bundles: string[];
@@ -136,8 +140,10 @@ export class Stand {
       this.channel?.send({ type: 'reply', id: message.id, body });
     } else if (message.type === 'run-return') {
       if (message.part === 0) {
-        const back = this.rig.returns(this.rig.bundles.map((t) => parseRunBundle(t)!).filter((b) => b.run === message.run).at(-1)!);
-        this.outgoing = back === null ? [] : typeof back === 'string' ? [back] : runParts(back);
+        // A run that was sent no files has no bundle, and may still leave something.
+        const bundle = this.rig.bundles.map((t) => parseRunBundle(t)!).filter((b) => b.run === message.run).at(-1);
+        const back = this.rig.returns(bundle ?? ({ run: message.run, files: [] } as unknown as RunBundle));
+        this.outgoing = back === null ? [] : typeof back === 'string' ? [back] : runParts(this.rig.says ? { ...back, reply: this.rig.says } : back);
       }
       const data = this.outgoing[message.part];
       this.channel?.send({ type: 'reply', id: message.id, body: data === undefined ? { ok: false, error: 'nothing to return' } : { ok: true, parts: this.outgoing.length, data } });
@@ -151,6 +157,11 @@ export class Stand {
       // An answer that never arrives: the host sends it again.
       if (this.rig.swallow > 0) return void this.rig.swallow--;
       const refused = (reason: string) => this.channel?.send({ type: 'op-result', opId: op.opId, state: 'refused', outcome: { reason } });
+      const next = this.rig.refuseNext;
+      if (next !== null) {
+        this.rig.refuseNext = null;
+        return void refused(next);
+      }
       if (this.rig.refuse !== null) return void refused(this.rig.refuse);
       // A workspace keeps receipts across its stops: a run it has is answered, not run again.
       const had = this.rig.ran.get(op.opId);
@@ -172,7 +183,9 @@ export class Stand {
   /** `trial`: what a trial run's turn says of itself; a trial's is marked as one, as a workspace marks it. */
   turn(op: RunOp, state: string, cannot?: string, trial: PromptRunTrial | undefined = op.payload.trial ? {} : undefined): void {
     this.chats.set(op.payload.chatId, state);
-    this.event('turn', { chatId: op.payload.chatId, turnId: `t_${op.payload.run.slice(-8)}`, state, promptRun: { run: op.payload.run, ...(cannot ? { cannot } : {}), ...(trial ? { trial } : {}) } });
+    const { says } = this.rig;
+    const ending = state === 'running' ? {} : says ? { loud: 'words' } : says === '' && state === 'done' && !cannot ? { loud: 'none' } : {};
+    this.event('turn', { chatId: op.payload.chatId, turnId: `t_${op.payload.run.slice(-8)}`, state, promptRun: { run: op.payload.run, ...(cannot ? { cannot } : {}), ...ending, ...(trial ? { trial } : {}) } });
   }
 
   ask(op: RunOp): void {
@@ -239,7 +252,9 @@ export async function promptRig(opts: RigOptions = {}) {
     behave: finishes,
     swallow: 0,
     refuse: null,
+    refuseNext: null,
     ops: [],
+    says: null,
     ran: new Map(),
     bundles: [],
     refuseFiles: null,
@@ -429,6 +444,12 @@ export async function promptRig(opts: RigOptions = {}) {
     /** The workspaces refuse the runs they are sent, with this reason. */
     set refuse(reason: string | null) {
       rig.refuse = reason;
+    },
+    set says(words: string | null) {
+      rig.says = words;
+    },
+    set refuseNext(reason: string | null) {
+      rig.refuseNext = reason;
     },
     async close() {
       for (const stand of stands.values()) stand.close();

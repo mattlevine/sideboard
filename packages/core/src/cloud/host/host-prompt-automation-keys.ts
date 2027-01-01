@@ -16,6 +16,7 @@ import type { PromptAutomationSpec } from '../automation/prompt-types.js';
 import { connectionsOf, type RunConnection } from '../automation/run-uses.js';
 import { promptAutomationsListed } from '../automation/sandbox.js';
 import { readBody, Refused } from '../github/http.js';
+import { RESPONSE_CHAT_PREFIX } from '../workspace/prompt-run-wire.js';
 import { hostName, ROUTES, type LaunchEnvRequest } from '../workspace/wire.js';
 import { MAX_REQUEST_BODY, parseJson, passOn, reply, send, SENDABLE_KEY, VENDOR_UPSTREAM } from './automation-inject.js';
 import { VENDORS } from './automation-rules.js';
@@ -67,9 +68,11 @@ class RunKeys {
    * itself where there is none (the person writing in the run's chat). Asked
    * once: the host drops a firing's record while its launch may still go on.
    */
-  private counterOf(row: WorkspaceRow, spec: PromptAutomationSpec, launchId: string): string {
+  private counterOf(row: WorkspaceRow, spec: PromptAutomationSpec, launchId: string, chatId: string): string {
     const note = promptStore(this.host).runNote(spec.id);
-    return `${spec.id} ${note?.workspaceId === row.workspaceId ? note.run : launchId}`;
+    // The answer to a run's post has an allowance of its own, so the run cannot leave it none.
+    const post = chatId.startsWith(RESPONSE_CHAT_PREFIX) ? ' post' : '';
+    return `${spec.id} ${note?.workspaceId === row.workspaceId ? `${note.run}${post}` : launchId}`;
   }
 
   /** A run's launch gets placeholders for the tokens its approval names, and no token of any other kind. */
@@ -88,7 +91,7 @@ class RunKeys {
       // The repository's setup is not the approved run, and nor is a clone.
       const spec = req.clone || req.harness === 'setup' ? null : this.current(row);
       if (!spec) return out;
-      this.counters.set(launchId, this.counterOf(row, spec, launchId));
+      this.counters.set(launchId, this.counterOf(row, spec, launchId, req.chatId ?? ''));
       const names: string[] = [];
       for (const service of connectionsOf(spec.uses)) {
         const name = CLOUD_KEY_FOR[service];

@@ -33,8 +33,8 @@ const HEARD_MAX = 200;
 /** One query of one project, as a trial counts it. */
 export const queryKey = (query: { project: string; text: string }): string => `${query.project}\n${query.text}`;
 
-/** The `prompt-run` of a trial: the same words, on the cheapest model, said to be a trial. */
-export const trialPayload = (spec: PromptAutomationSpec, run: PromptRunPayload): PromptRunPayload => ({
+/** The `prompt-run` of a trial: the same words, on the cheapest model, said to be a trial, with no chat to post to. */
+export const trialPayload = (spec: PromptAutomationSpec, { postsTo: _, ...run }: PromptRunPayload): PromptRunPayload => ({
   ...run,
   title: `Trial run: ${run.title}`,
   model: TRIAL_MODELS[spec.agent] ?? spec.model,

@@ -68,5 +68,8 @@ export interface HostAutomationRow {
 }
 
 /** The cloud runs something else than the Mac has: a set that never arrived, or one it could not take. */
+/** `prompt-seen`: the automation on the Mac is no longer what was approved. */
+export const UNAPPROVED_VERSION = 'unapproved';
+
 export const isBehind = (row: Pick<HostAutomationRow, 'version' | 'macVersion'>): boolean =>
   row.macVersion !== null && row.macVersion !== row.version;

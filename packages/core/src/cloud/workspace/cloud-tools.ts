@@ -79,7 +79,12 @@ export type CloudToolsContext = TurnAskContext & {
   cannotRun?: ((reason: string) => boolean) | undefined;
   /** An automation’s own workspace: the chat goes home with no worktree, so it leaves no notes. */
   automationWorkspace?: boolean | undefined;
+  /** Set for a run that posts to a chat: the post. False: the turn posts nowhere. */
+  post?: ((message: string) => boolean) | undefined;
 };
+
+/** The Mac's names for sending to a chat: a run that posts has them, for its one chat. */
+export const POST_TOOLS = ['send_to_chat', 'send_to_peer'] as const;
 
 export function cloudToolServer(ctx: CloudToolsContext): McpServer {
   const server = new McpServer({ name: 'sideboard', version: '1' });
@@ -149,6 +154,19 @@ export function cloudToolServer(ctx: CloudToolsContext): McpServer {
           : text('This turn is not a scheduled run, so there is nothing to mark. Say what is missing in your reply.'),
     );
   }
+  const post = ctx.post;
+  if (post) {
+    for (const name of POST_TOOLS) {
+      server.registerTool(
+        name,
+        {
+          description: 'Post to the one chat this scheduled run posts to, whichever `ref` names it. It is delivered after your turn ends.',
+          inputSchema: { ref: z.string().optional(), prompt: z.string().min(1).describe('The message'), force_stop: z.boolean().optional() },
+        },
+        async ({ prompt }) => (post(prompt) ? text('Posted: it is delivered when your turn ends.') : text('This turn posts nowhere. Put it in your reply.', true)),
+      );
+    }
+  }
   const trial = ctx.trial;
   if (trial) {
     server.registerTool(
@@ -179,6 +197,7 @@ export function cloudToolServer(ctx: CloudToolsContext): McpServer {
       ctx.automationWorkspace ? text('A scheduled run cannot leave a note for the Mac. Say what is left to run in your reply.', true) : text(await ctx.leaveNote(script, note)),
   );
   for (const name of MAC_ONLY_TOOLS) {
+    if (post && (POST_TOOLS as readonly string[]).includes(name)) continue;
     server.registerTool(name, { description: 'Mac-only: not available in a cloud chat.' }, async () => text(macOnlyMessage(name), true));
   }
   return server;
@@ -202,7 +221,7 @@ const TRIAL_CHECKOUT = 'Files changed here are thrown away, so change nothing th
 export const automationWorkspaceDirective = `This workspace belongs to one of your person’s scheduled automations. ${AUTOMATION_CHECKOUT}`;
 
 /** For a turn nobody is watching. `own`: the run's turn, which can still say it did not run. */
-export function runDirective(input: { checkout: boolean; macPath: string | null; own: boolean; trial?: boolean }): string {
+export function runDirective(input: { checkout: boolean; macPath: string | null; own: boolean; postsTo?: string | null; trial?: boolean }): string {
   return [
     ...(input.trial
       ? [
@@ -213,7 +232,9 @@ export function runDirective(input: { checkout: boolean; macPath: string | null;
     ...(input.own
       ? [`If you cannot do the work because something is missing here (a script, file, key or tool that only their Mac has), call ${CANNOT_RUN_TOOL} with one sentence, then end your turn. That marks the run as not done and tells them why.`]
       : []),
-    'Their other chats are not reachable from here, so put the report in your reply, including what the prompt asked to send elsewhere.',
+    input.postsTo
+      ? `Of their other chats only “${input.postsTo}” can be posted to from here: call send_to_chat with what the prompt asks you to send there. Anything meant for another chat goes in your reply.`
+      : 'Their other chats are not reachable from here, so put the report in your reply, including what the prompt asked to send elsewhere.',
     ...(input.checkout
       ? [
           `The checkout was put on the default branch for this run${input.macPath ? `, and is also at ${input.macPath}, where their Mac has it` : ''}. ${input.trial ? TRIAL_CHECKOUT : AUTOMATION_CHECKOUT}`,

@@ -62,8 +62,8 @@ export function sealAsks(w: HostWorkspaces, workspaceId: string, kind: string, b
   if (kind === 'row') return sealTitle(w, workspaceId, body);
   // Why a prompt run could not be made is a model's words: the journal keeps which run it was, and that it could not.
   if (kind === 'turn' && body.promptRun) {
-    const { run, cannot } = body.promptRun as { run?: unknown; cannot?: unknown };
-    return { ...body, promptRun: { run, ...(cannot ? { cannot: 'it could not do its work' } : {}) } };
+    const { run, cannot, loud } = body.promptRun as { run?: unknown; cannot?: unknown; loud?: unknown };
+    return { ...body, promptRun: { run, ...(cannot ? { cannot: 'it could not do its work' } : {}), ...(loud === 'words' || loud === 'none' ? { loud } : {}) } };
   }
   if (kind !== 'ask' && kind !== 'ask-resolved') return body;
   const askId = str(body.askId, 64);

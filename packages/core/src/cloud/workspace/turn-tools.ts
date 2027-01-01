@@ -51,7 +51,7 @@ export type TurnToolsDeps = {
   /** A prompt automation runs in this workspace (`boot.promptAutomation`). */
   automation?: PromptAutomationRef | undefined;
   /** The run a chat's turn carries. */
-  runs: Pick<PromptRunTurns, 'isRun' | 'cannot' | 'runOf' | 'trial'>;
+  runs: Pick<PromptRunTurns, 'isRun' | 'cannot' | 'runOf' | 'post' | 'postsTo' | 'trial'>;
   /** The chat's record as it stands now. */
   thread(chatId: string): Thread | null;
   leavePlanMode(chatId: string): void;
@@ -151,6 +151,8 @@ export class CloudTurnTools implements TurnTools {
     const own = this.deps.runs.isRun(chatId);
     // Kept in an automation's workspace on every turn; it answers that a person's turn is no run.
     if (automation || own) ctx.cannotRun = (reason) => this.deps.runs.cannot(chatId, reason);
+    const postsTo = this.deps.runs.postsTo(chatId);
+    if (postsTo) ctx.post = (message) => this.deps.runs.post(chatId, message);
     ctx.automationWorkspace = Boolean(automation);
     ctx.sealed = automation?.sealed === true;
     this.launches.set(bearer, ctx);
@@ -169,7 +171,7 @@ export class CloudTurnTools implements TurnTools {
       };
       ctx.trial = (tried, why) => this.deps.runs.trial(chatId, { tried, ...(why ? { why } : {}) });
     }
-    const about = unwatched ? runDirective({ checkout, macPath: automation?.macPath ?? null, own, trial }) : checkout ? automationWorkspaceDirective : '';
+    const about = unwatched ? runDirective({ checkout, macPath: automation?.macPath ?? null, own, postsTo, trial }) : checkout ? automationWorkspaceDirective : '';
     const directive = about ? `${base}\n${about}` : base;
     const shared = { directive, close: () => void this.launches.delete(bearer) };
     if (codex) {
