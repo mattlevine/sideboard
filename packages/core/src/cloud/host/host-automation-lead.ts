@@ -94,8 +94,8 @@ export type HostAutomationOptions = {
    * process. Throws: cannot say now, so the claim stays and it is asked again.
    */
   resume?: (occurrence: AutomationOccurrence, run: string) => Promise<AutomationRunResult> | null;
-  /** How a cloud claim with no run going here ended, where that is known. It is told as it went, however late. */
-  finished?: (occurrence: AutomationOccurrence, run: string) => { counted: boolean; reason: string | null } | null;
+  /** A cloud run over with no run going here: settles as `run` does, however late. Throws: cannot say yet. */
+  finished?: (occurrence: AutomationOccurrence, run: string) => Promise<AutomationRunResult> | null;
   /** True after `grants` left out ones it could not read: nothing is forgotten meanwhile. */
   partial?: () => boolean;
   /** An owner Mac is connected and has not said it claims prompt automations. */
@@ -368,9 +368,19 @@ export class HostAutomationLead {
   /** The run limit: recorded failed, and the next occurrence is free. */
   private expire(id: string, tracked: Tracked, grants: Map<string, ClaimedAutomation>): void {
     const claim = tracked.claim;
-    // Read before the limit is counted: after a restart it may have ended long ago.
-    const went = claim?.by === 'cloud' && !this.running.has(claim.run) ? this.opts.finished?.({ id, due: claim.due! }, claim.run) : null;
-    if (went) return this.end(id, tracked, went.counted ? 'counted' : 'failed', grants, undefined, went.reason ?? undefined);
+    // Before the limit: after a restart it may have ended long ago, and gets one of its own to be told in.
+    if (claim?.by === 'cloud' && !this.running.has(claim.run)) {
+      let going: Promise<AutomationRunResult> | null | undefined;
+      try {
+        going = this.opts.finished?.({ id, due: claim.due! }, claim.run);
+      } catch {
+        return;
+      }
+      if (going) {
+        claim.until = this.opts.now() + this.runLimit(grants.get(id));
+        return this.follow(id, claim.run, () => going);
+      }
+    }
     if (tracked.claim && this.opts.now() >= tracked.claim.until) {
       this.opts.audit('automation-run-limit', { automation: id });
       this.end(id, tracked, 'failed', grants, undefined, 'it was not done within its time limit');

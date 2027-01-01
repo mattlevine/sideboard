@@ -91,7 +91,7 @@ export function macPrompts(deps: MacPromptsDeps) {
     ...(deps.mac?.fetch ? { fetch: deps.mac.fetch } : {}),
     ...(deps.mac?.copiesHome ? { copiesHome: deps.mac.copiesHome } : {}),
   };
-  const chats = macRunChats({ client: deps.client, manages, now: deps.now, changed: deps.changed });
+  const chats = macRunChats({ client: deps.client, manages, dir: deps.dir, now: deps.now, changed: deps.changed });
   const syncDeps: MacPromptSyncDeps = {
     client: deps.client,
     dir: deps.dir,
@@ -139,11 +139,13 @@ export function macPrompts(deps: MacPromptsDeps) {
     if (!('trial' in sent)) return say('trial', 'Held in your cloud: it cannot make a trial run yet.', BROKEN);
     const trial = sent.trial?.approvedAt === sent.approvedAt && sent.trial.specHash === sent.specHash ? sent.trial : null;
     if (trial?.state === 'failed') return say('not-ready', `The trial run failed${trial.why ? `: ${trial.why}` : ''}. Approve it again to try again.`, BROKEN);
-    if (!trialPassed(sent)) return say('trial', 'Making a trial run in your cloud.', null);
+    // Said before it has: the trial runs the approved command for real.
+    const runs = spec.uses.command ? ' It runs your command once, as a real run would.' : '';
+    if (!trialPassed(sent)) return say('trial', `Making a trial run in your cloud.${runs}`, null);
     if (sent.paused) return say('waiting', 'The trial run passed. Starting.', null);
     if (!sent.ready) return say('paused', 'Paused in your cloud.', null);
-    const untried =
-      trial!.found === 'not-exercised' ? ` The trial did not try what happens when it finds something${trial!.why ? `: ${trial!.why}` : ''}.` : '';
+    const why = trial!.why ? `: ${trial!.why}` : '';
+    const untried = trial!.found === 'not-exercised' ? ` The trial did not try what happens when it finds something${why}.` : why && ` The trial noted${why}.`;
     return say('ready', `On. Your cloud runs it when this Mac can’t.${untried}`, CONTINUES);
   }
 

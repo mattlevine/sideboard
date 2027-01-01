@@ -51,10 +51,11 @@ export type HostPromptAutomations = {
    */
   resume: (occurrence: AutomationOccurrence, run: string) => Promise<void>;
   /**
-   * How a claim an earlier process made ended, where that is already written
-   * down. Asked before the claim is timed out. Null: not known to be over.
+   * A claim an earlier process made, whose end is already written down. Asked
+   * before the claim is timed out; settles as `run` does, once what the run left
+   * is taken. Null: not known to be over. A throw: it is, and is asked again.
    */
-  finished?: (occurrence: AutomationOccurrence, run: string) => { counted: boolean; reason: string | null } | null;
+  finished?: (occurrence: AutomationOccurrence, run: string) => Promise<void> | null;
   /**
    * Each firing's end, on either side, for history and alerts. One that ended at
    * the run limit may still have its turn going: stop it before the next firing.
@@ -132,7 +133,7 @@ export function automationLeadOf(host: CloudHost): HostAutomationLead | null {
         if (!host.store.stopped) writeAtomic(path, `${JSON.stringify(file)}\n`);
       },
       run: (occurrence, run) => (prompts?.holds(occurrence.id) ? prompts.run(occurrence, run).then(() => PROMPT_COUNTED) : automations.run(occurrence)),
-      ...(prompts?.finished ? { finished: (occurrence, run) => prompts.finished!(occurrence, run) } : {}),
+      ...(prompts?.finished ? { finished: (occurrence, run) => prompts.finished!(occurrence, run)?.then(() => PROMPT_COUNTED) ?? null } : {}),
       // A command's run ends with the host process; a prompt's turn goes on in its workspace.
       resume: (occurrence, run) => (prompts?.holds(occurrence.id) ? prompts.resume(occurrence, run).then(() => PROMPT_COUNTED) : null),
       // The alerts hear every end first: their watch, and a lost run that may not be repeated.

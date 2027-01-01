@@ -23,6 +23,11 @@ export const CLOUD_TOOLS = ['ask_user', 'present_plan', 'present_artifact', 'pre
 /** Only where a prompt automation runs (cloud-automations-prompts.md). */
 export const CANNOT_RUN_TOOL = 'automation_cannot_run';
 
+/** Only in a trial run of one (cloud-automations-prompts.md). */
+export const TRIAL_FOUND_TOOL = 'automation_trial_found';
+
+export const TRIAL_NOBODY = 'This is a trial run: nobody is asked. Do not wait or ask again; go on without it, and say in your reply what you needed.';
+
 /** Only here: the Mac has no need to leave itself a note. */
 export const LEAVE_NOTE_TOOL = 'leave_note_for_mac';
 
@@ -65,6 +70,7 @@ export type CloudToolsContext = TurnAskContext & {
   /** This turn's share of a page for documents and notes (show-tools.ts). */
   budget: CloudShowContext['budget'];
   sealed?: CloudShowContext['sealed'];
+  trial?: CloudShowContext['trial'];
   /** C5: the repo's run scripts by side, as the checkout has them now. */
   scripts(): Promise<CloudScripts>;
   /** C5: leave a run script for the Mac; resolves with what to tell the agent. */
@@ -73,7 +79,12 @@ export type CloudToolsContext = TurnAskContext & {
   cannotRun?: ((reason: string) => boolean) | undefined;
   /** An automation’s own workspace: the chat goes home with no worktree, so it leaves no notes. */
   automationWorkspace?: boolean | undefined;
+  /** Set for a run that posts to a chat: the post. False: the turn posts nowhere. */
+  post?: ((message: string) => boolean) | undefined;
 };
+
+/** The Mac's names for sending to a chat: a run that posts has them, for its one chat. */
+export const POST_TOOLS = ['send_to_chat', 'send_to_peer'] as const;
 
 export function cloudToolServer(ctx: CloudToolsContext): McpServer {
   const server = new McpServer({ name: 'sideboard', version: '1' });
@@ -143,6 +154,33 @@ export function cloudToolServer(ctx: CloudToolsContext): McpServer {
           : text('This turn is not a scheduled run, so there is nothing to mark. Say what is missing in your reply.'),
     );
   }
+  const post = ctx.post;
+  if (post) {
+    for (const name of POST_TOOLS) {
+      server.registerTool(
+        name,
+        {
+          description: 'Post to the one chat this scheduled run posts to, whichever `ref` names it. It is delivered after your turn ends.',
+          inputSchema: { ref: z.string().optional(), prompt: z.string().min(1).describe('The message'), force_stop: z.boolean().optional() },
+        },
+        async ({ prompt }) => (post(prompt) ? text('Posted: it is delivered when your turn ends.') : text('This turn posts nowhere. Put it in your reply.', true)),
+      );
+    }
+  }
+  const trial = ctx.trial;
+  if (trial) {
+    server.registerTool(
+      TRIAL_FOUND_TOOL,
+      {
+        description: 'For a trial run only: say whether you went through what the job does when it finds something, on a made-up finding.',
+        inputSchema: {
+          tried: z.boolean().describe('You did what the job does on a finding, short of sending anything'),
+          why: z.string().max(CANNOT_RUN_MAX_CHARS).optional().describe('When not tried: one sentence for the person'),
+        },
+      },
+      async ({ tried, why }) => (trial(tried, why) ? text('Recorded.') : text('This turn is not a trial run.', true)),
+    );
+  }
   if (ctx.orchestration) return server;
   server.registerTool('list_run_scripts', { description: 'The repo’s run scripts: which run here, and which only on your person’s Mac.' }, async () => text(scriptList(await ctx.scripts())));
   server.registerTool(
@@ -159,6 +197,7 @@ export function cloudToolServer(ctx: CloudToolsContext): McpServer {
       ctx.automationWorkspace ? text('A scheduled run cannot leave a note for the Mac. Say what is left to run in your reply.', true) : text(await ctx.leaveNote(script, note)),
   );
   for (const name of MAC_ONLY_TOOLS) {
+    if (post && (POST_TOOLS as readonly string[]).includes(name)) continue;
     server.registerTool(name, { description: 'Mac-only: not available in a cloud chat.' }, async () => text(macOnlyMessage(name), true));
   }
   return server;
@@ -175,20 +214,30 @@ export const ORCHESTRATION_DIRECTIVE = [
 /** What holds in an automation's workspace whoever's turn it is (its takeover limits). */
 const AUTOMATION_CHECKOUT = 'Files changed here do not go back to their Mac: push a branch to keep work. GitHub refuses merges, comments, closes, reviews and forced pushes.';
 
+/** In its place for a trial run, which pushes nothing. */
+const TRIAL_CHECKOUT = 'Files changed here are thrown away, so change nothing that would need keeping. GitHub is read only in a trial run.';
+
 /** For a message the person sends in an automation's chat themselves. */
 export const automationWorkspaceDirective = `This workspace belongs to one of your person’s scheduled automations. ${AUTOMATION_CHECKOUT}`;
 
 /** For a turn nobody is watching. `own`: the run's turn, which can still say it did not run. */
-export function runDirective(input: { checkout: boolean; macPath: string | null; own: boolean }): string {
+export function runDirective(input: { checkout: boolean; macPath: string | null; own: boolean; postsTo?: string | null; trial?: boolean }): string {
   return [
-    'This chat is a scheduled automation of your person’s, run in their cloud because their Mac could not run it. Nobody may be watching: ask_user waits for them, so ask only when the work cannot go on without an answer.',
+    ...(input.trial
+      ? [
+          'This chat is a trial run of one of your person’s scheduled automations, made to show their cloud can do the job before a schedule depends on it. Act for nobody: post, send, push and open nothing, ask nothing, and expect nothing you write to be kept.',
+          `Do the job once as written. Then, as a separate last step, do what the job says to do when it finds something, for one finding you make up and label MADE UP: send it nowhere, and write in your reply what you would have posted or done. Then call ${TRIAL_FOUND_TOOL}: tried true if you did, or false with why if you could not.`,
+        ]
+      : ['This chat is a scheduled automation of your person’s, run in their cloud because their Mac could not run it. Nobody may be watching: ask_user waits for them, so ask only when the work cannot go on without an answer.']),
     ...(input.own
       ? [`If you cannot do the work because something is missing here (a script, file, key or tool that only their Mac has), call ${CANNOT_RUN_TOOL} with one sentence, then end your turn. That marks the run as not done and tells them why.`]
       : []),
-    'Their other chats are not reachable from here, so put the report in your reply, including what the prompt asked to send elsewhere.',
+    input.postsTo
+      ? `Of their other chats only “${input.postsTo}” can be posted to from here: call send_to_chat with what the prompt asks you to send there. Anything meant for another chat goes in your reply.`
+      : 'Their other chats are not reachable from here, so put the report in your reply, including what the prompt asked to send elsewhere.',
     ...(input.checkout
       ? [
-          `The checkout was put on the default branch for this run${input.macPath ? `, and is also at ${input.macPath}, where their Mac has it` : ''}. ${AUTOMATION_CHECKOUT}`,
+          `The checkout was put on the default branch for this run${input.macPath ? `, and is also at ${input.macPath}, where their Mac has it` : ''}. ${input.trial ? TRIAL_CHECKOUT : AUTOMATION_CHECKOUT}`,
         ]
       : []),
   ].join('\n');

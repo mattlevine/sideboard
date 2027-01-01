@@ -312,7 +312,7 @@ export function ContinueReview({
         <div className="cloud-review-foot">
           {error && <div className="settings-error">{error}</div>}
           <p className="settings-hint" role="status">
-            {working ? 'Reading it again…' : 'A trial run comes first.'} <SiteLink page="continueInCloud">What this does</SiteLink>
+            {working ? 'Reading it again…' : `A trial run comes first.${review.command ? ' It runs your command once, as a real run would.' : ''}`} <SiteLink page="continueInCloud">What this does</SiteLink>
           </p>
           <div className="settings-actions">
             <button type="button" className="primary" disabled={working || blockers.length > 0} onClick={onApprove}>

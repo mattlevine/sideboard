@@ -10,9 +10,7 @@
  * {@link addReport} and {@link responderHooks}.
  */
 import { createHash } from 'node:crypto';
-import { cutMiddle } from '../../orchestrator/command-outbox.js';
 import type { CloudHostPushKind } from '../../relay/cloud-protocol.js';
-import { computeNextRunAt, parseDurationMs, type ScheduleWhen } from '../../store/schedule-when.js';
 import type { CloudAlertKind } from '../automation/alert-wire.js';
 import { grantHash } from '../automation/grant.js';
 import type { ResponderActionRecord, ResponderReport } from '../automation/responder-types.js';
@@ -21,37 +19,17 @@ import type { PromptAutomationSpec } from '../automation/prompt-types.js';
 import type { AutomationGrant, AutomationOccurrence, AutomationRunResult } from '../automation/types.js';
 import { isBehind } from '../automation/upload-wire.js';
 import type { CloudHost } from './cloud-host.js';
-import { ALERT_TEXT_BYTES, HostAlertStore, newAlertId, type AlertIndex, type AlertRecord } from './host-alert-store.js';
+import { PromptRunNotes, runText } from './host-alert-runs.js';
+import { HostAlertStore, newAlertId, type AlertIndex, type AlertRecord } from './host-alert-store.js';
 import type { AutomationOutcome } from './host-automation-lead.js';
 import { automationStore, type WatchedAutomation } from './host-automation-store.js';
 import { testedVersions } from './host-automation-version.js';
 import { STILL_WAITING } from './host-prompt-automation-run.js';
 import { promptStore } from './host-prompt-automation-store.js';
 import { pushOf } from './host-push.js';
+import { ALERT_TIMES, stoppedAt, type AlertTimes } from './host-alert-times.js';
 
-export type AlertTimes = {
-  /** How often the watch looks. */
-  checkMs: number;
-  /** A set that has not arrived for this long is behind, not just on its way. */
-  behindAfterMs: number;
-  /** A stopped or behind alert is raised again this often while it lasts. */
-  repeatMs: number;
-  /** No watch is stopped sooner than this after it last counted. */
-  stoppedMinMs: number;
-  /** A gap this long between two looks of one process is time the host did not run. */
-  gapMs: number;
-  /** The relay is told to expect the next check-in within this. */
-  deadlineMs: number;
-};
-
-export const ALERT_TIMES: AlertTimes = {
-  checkMs: 60_000,
-  behindAfterMs: 5 * 60_000,
-  repeatMs: 24 * 3_600_000,
-  stoppedMinMs: 15 * 60_000,
-  gapMs: 5 * 60_000,
-  deadlineMs: 15 * 60_000,
-};
+export { ALERT_TIMES, stoppedAt, type AlertTimes };
 
 /** Actions kept on one alert. */
 const ACTIONS_MAX = 50;
@@ -72,36 +50,6 @@ export type RunEnded = {
   report?: ResponderReport | null;
 };
 
-/**
- * When a watch counts as stopped: three intervals after `since`, and 15 minutes
- * at least. A one-time job, 15 minutes past due. Null: never.
- */
-export function stoppedAt(when: ScheduleWhen, since: number, counted: boolean, minMs = ALERT_TIMES.stoppedMinMs): number | null {
-  if (when.kind === 'once') return counted ? null : Math.max(new Date(when.at).getTime(), since) + minMs;
-  if (when.kind === 'every') {
-    const every = parseDurationMs(when.every);
-    return every ? since + Math.max(3 * every, minMs) : null;
-  }
-  if (when.kind === 'ticket-assigned') return null;
-  try {
-    let at = since;
-    for (let i = 0; i < 3; i++) at = computeNextRunAt(when, new Date(at)).getTime();
-    return Math.max(at, since + minMs);
-  } catch {
-    return null;
-  }
-}
-
-/** What a run printed, as plain text. */
-function runText(result: AutomationRunResult): string {
-  const blocks = [
-    ...result.attempts.map((a, i) => `Attempt ${i + 1} (${a.status}):\n${a.output.replace(/\n$/, '')}`),
-    ...result.notifications.map((n) => `Notification:\n${n}`),
-    ...(result.refused.length ? [`Your cloud refused these requests:\n${result.refused.join('\n')}`] : []),
-  ];
-  return cutMiddle(blocks.join('\n\n'), ALERT_TEXT_BYTES, 'the rest was not kept');
-}
-
 const clock = (ms: number): string => `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 /** A refusal the person has to act on: said at once, not after three intervals. */
 const NEEDS_PERSON = /budget|spend limit/i;
@@ -109,13 +57,20 @@ const NEEDS_PERSON = /budget|spend limit/i;
 /** What the alerts need of one automation, of either kind. */
 type Alerted = Pick<AutomationGrant, 'id' | 'name' | 'when'> & { chatId: string | null };
 
-/** `command` is a command automation's own, for what only it has: files, versions and tests. */
-type Watched = { grant: Alerted; paused: boolean; phonePaused: boolean; command?: WatchedAutomation };
+/**
+ * `command` is a command automation's own, for what only it has: versions and
+ * tests. `behind`: a prompt automation's Mac has newer files than these.
+ */
+type Watched = { grant: Alerted; paused: boolean; phonePaused: boolean; command?: WatchedAutomation; behind?: boolean };
+
+/** Said with its output where the output is taken (host-prompt-automation-report.ts). */
+export const COMMAND_FAILED = 'its command did not succeed';
 
 /** A run ended for a reason the person gave, or already knows of. */
 const EXPECTED = new Set([STILL_WAITING, 'paused', 'deleted', 'its approval changed']);
 
 class HostAlerts {
+  private readonly prompts = new PromptRunNotes();
   readonly store: HostAlertStore;
   private checked = Number.NEGATIVE_INFINITY;
   /** Started, or back from a hold, since the last look. */
@@ -149,7 +104,7 @@ class HostAlerts {
         .map((w) => ({ grant: w.grant, paused: w.paused, phonePaused: w.phonePaused, command: w })),
       ...promptStore(this.host)
         .watched()
-        .map((w) => ({ grant: w.spec, paused: w.paused, phonePaused: w.phonePaused })),
+        .map((w) => ({ grant: w.spec, paused: w.paused, phonePaused: w.phonePaused, behind: w.behind })),
     ];
   }
 
@@ -255,9 +210,35 @@ class HostAlerts {
     this.raise(index, { key: `state:${grant.id}`, kind: 'alert', grant, title: `${grant.name} did not keep its state`, text, repeatMs: this.eachDay });
   }
 
-  /** A prompt run counted and the state it left was not taken. */
-  onPromptStateNotKept(spec: PromptAutomationSpec, reason: string): void {
-    this.update((index) => this.stateNotKept(index, spec, reason));
+  /** A prompt run counted and the state it left was not taken. True: it was pushed. */
+  onPromptStateNotKept(spec: PromptAutomationSpec, reason: string): boolean {
+    return this.update((index) => {
+      this.stateNotKept(index, spec, reason);
+      return this.pushes.length > 0;
+    });
+  }
+
+  /**
+   * A run's last words, where it did not end quietly and nothing it left was
+   * pushed. Told once its end is recorded, and not where that pushed.
+   */
+  replyOfRun(spec: PromptAutomationSpec, run: string, text: string): void {
+    const pushed = this.prompts.pushed(run);
+    if (pushed === undefined) this.prompts.hold(run, spec, text);
+    else if (!pushed) this.update((index) => this.sayReply(index, spec, run, text));
+  }
+
+  private sayReply(index: AlertIndex, spec: PromptAutomationSpec, run: string, text: string): void {
+    this.prompts.link(index, run, this.raise(index, { key: `reply:${spec.id}:${run}`, kind: 'alert', grant: spec, title: `${spec.name} has an alert`, text }));
+  }
+
+  /** Something a prompt run has to tell. `run`: the one whose finding it is. True: it was pushed. */
+  sayOfRun(spec: PromptAutomationSpec, { key, title, text, daily, run }: { key: string; title: string; text: string; daily?: boolean; run?: string }): boolean {
+    return this.update((index) => {
+      const id = this.raise(index, { key, kind: 'alert', grant: spec, title, text, ...(daily ? { repeatMs: this.eachDay } : {}) });
+      if (run) this.prompts.link(index, run, id);
+      return this.pushes.length > 0;
+    });
   }
 
   onOutcome(outcome: AutomationOutcome): void {
@@ -292,13 +273,18 @@ class HostAlerts {
       if (why && (said || !EXPECTED.has(why))) {
         watch.problem = why;
         if (!said && NEEDS_PERSON.test(why)) this.stopped(index, spec, why, this.eachDay);
-        else {
+        else if (why !== COMMAND_FAILED) {
           // One alert for each reason, raised again daily while it goes on: a short schedule would fill the queue.
           const reason = said ? 'said' : createHash('sha256').update(why).digest('hex').slice(0, 16);
           alertId ??= this.raise(index, { key: `failed:${spec.id}:${reason}`, kind: 'alert', grant: spec, title: `${spec.name} did not run`, text: why, repeatMs: this.eachDay });
         }
       }
-      index.runs.unshift({ run: key, automationId: spec.id, at: now, ok, quiet: ok, error: why, alertId, loud: 0, approved: promptSpecHash(spec) });
+      const found = this.prompts.foundBy(outcome.run);
+      index.runs.unshift({ run: key, automationId: spec.id, at: now, ok, quiet: ok && !found, error: why, alertId: found ?? alertId, loud: 0, approved: promptSpecHash(spec) });
+      this.prompts.record(outcome.run, key);
+      const reply = this.prompts.held(outcome.run);
+      if (reply && this.pushes.length === 0) this.sayReply(index, reply.spec, outcome.run, reply.text);
+      this.prompts.pushedAtEnd(outcome.run, this.pushes.length > 0);
     });
   }
 
@@ -405,8 +391,13 @@ class HostAlerts {
         const due = at === null || once === null ? at : at + lost;
         if (due !== null && now >= due) this.stopped(index, grant, watch.problem ?? 'Nothing has reported a run.', times.repeatMs);
 
-        if (!row.command) continue;
-        this.behind(index, watch, row.command);
+        if (!row.command) {
+          this.behind(index, watch, grant, row.behind === true);
+          continue;
+        }
+        const { current, failed } = testedVersions(automationStore(this.host), row.command.grant);
+        const unworkable = current !== undefined && failed === row.command.version && current.version !== row.command.version;
+        this.behind(index, watch, grant, isBehind(row.command), unworkable);
         this.version(index, row.command.grant);
       }
     });
@@ -416,11 +407,7 @@ class HostAlerts {
   }
 
   /** Behind: the Mac's newest files are not here, or they are and did not work, so the version before runs. */
-  private behind(index: AlertIndex, watch: AlertIndex['watch'][string], row: WatchedAutomation): void {
-    const { grant } = row;
-    const { current, failed } = testedVersions(automationStore(this.host), grant);
-    const unworkable = current !== undefined && failed === row.version && current.version !== row.version;
-    const missing = isBehind(row);
+  private behind(index: AlertIndex, watch: AlertIndex['watch'][string], grant: Alerted, missing: boolean, unworkable = false): void {
     if (!missing) delete watch.behindSince;
     else watch.behindSince ??= this.host.now();
     if (!unworkable && !missing) return this.clear(index, grant.id, 'behind');
@@ -428,7 +415,7 @@ class HostAlerts {
     if (!unworkable && this.host.now() - watch.behindSince! < this.times.behindAfterMs) return;
     const text = unworkable
       ? 'The newest version of this automation’s files did not work in your cloud, so it runs the one before.'
-      : 'Your cloud is still running an earlier version of this automation’s files. Open Sideboard on your Mac to see why.';
+      : 'Your cloud is still running an earlier version of this automation. Open Sideboard on your Mac to see why.';
     this.raise(index, { key: `behind:${grant.id}`, kind: 'behind', grant, title: `${grant.name} in your cloud is behind your Mac`, text, repeatMs: this.times.repeatMs });
   }
 
@@ -480,8 +467,13 @@ export const responderHooks = (host: CloudHost, alertId: string) => ({
 export const onPromptRunEnded = (host: CloudHost, spec: PromptAutomationSpec, outcome: AutomationOutcome, said = false): void =>
   alertsOf(host).onPromptRunEnded(spec, outcome, said);
 
-export const onPromptStateNotKept = (host: CloudHost, spec: PromptAutomationSpec, reason: string): void =>
+export const onPromptStateNotKept = (host: CloudHost, spec: PromptAutomationSpec, reason: string): boolean =>
   alertsOf(host).onPromptStateNotKept(spec, reason);
+
+export const replyOfRun = (host: CloudHost, spec: PromptAutomationSpec, run: string, text: string): void => alertsOf(host).replyOfRun(spec, run, text);
+
+export const sayOfRun = (host: CloudHost, spec: PromptAutomationSpec, said: Parameters<HostAlerts['sayOfRun']>[1]): boolean =>
+  alertsOf(host).sayOfRun(spec, said);
 
 /** Called each tick of a host that runs automations. */
 export const tickAlerts = (host: CloudHost): void => alertsOf(host).tick();

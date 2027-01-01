@@ -21,6 +21,8 @@ export type CloudShowContext = TurnAskContext & {
   budget(): ShowBudget;
   /** A sealed run's machine: an artifact could load what is elsewhere, so none is shown. */
   sealed?: boolean | undefined;
+  /** Set for a trial run's turn: what it did on a made-up finding. A trial sends no note. */
+  trial?: ((tried: boolean, why?: string) => boolean) | undefined;
 };
 
 /** By document id, or `note:<id>`: the bytes of its latest revision, and that revision's text. */
@@ -122,6 +124,7 @@ export function registerCloudShowTools(server: McpServer, ctx: CloudShowContext)
       },
     },
     async (args) => {
+      if (ctx.trial) return text('This is a trial run: nothing is sent. Write in your reply what you would have said.', true);
       const note = cloudNoteOf('notify_orchestrator', args)!;
       const refused = tooLarge(ctx, `note:${note.id}`, args);
       if (refused) return text(refused, true);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { gitRequest } from './policy.js';
 import { graphqlVerdict } from './graphql-policy.js';
-import { sealedRefusal } from './sealed.js';
+import { sealedRefusal, TRIAL_READS_ONLY } from './sealed.js';
 import { takeoverGraphqlRefusal } from './takeover.js';
 
 const allowed = (method: string, host: string, url: string): boolean => {
@@ -55,5 +55,20 @@ describe('a sealed run at GitHub', () => {
       expect(verdict.ok && verdict.body.query.startsWith('mutation')).toBe(true);
       expect(verdict.ok && takeoverGraphqlRefusal(verdict)).toContain('createIssue');
     }
+  });
+});
+
+describe('a trial run of an open automation at GitHub', () => {
+  const asked = (method: string, host: string, url: string) => {
+    const at = new URL(url, `https://${host}`);
+    const segments = at.pathname.split('/').filter(Boolean);
+    return sealedRefusal({ method, host, segments, git: gitRequest(method, segments, at.searchParams), repo: 'example/widgets', anyRepo: true, why: TRIAL_READS_ONLY });
+  };
+
+  it('reads any repository, as its runs do, and writes nothing', () => {
+    expect(asked('GET', 'github.com', '/another/thing.git/info/refs?service=git-upload-pack')).toBeNull();
+    expect(asked('GET', 'github.com', '/another/thing')).toBeNull();
+    expect(asked('POST', 'github.com', '/example/widgets.git/git-receive-pack')).toContain('a trial run only reads GitHub');
+    expect(asked('POST', 'api.github.com', '/repos/example/widgets/issues')).toContain('a trial run only reads GitHub');
   });
 });

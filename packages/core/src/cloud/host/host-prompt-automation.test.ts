@@ -113,11 +113,17 @@ describe('with the Mac off', () => {
 
   it('never runs one with less than was approved', async () => {
     const r = await rig();
-    const reply = await r.put(r.spec({ id: 'posts-back', uses: { ...USES_NOTHING, postsTo: { chatId: 'chat-1', title: 'Stock room', agent: 'claude', model: null } } }));
-    expect(reply.result).toMatchObject({ ready: false, missing: ['posting to a chat does not work in your cloud yet'] });
+    const reply = await r.put(r.spec({ id: 'kept-off-the-web', agent: 'opencode', uses: { ...USES_NOTHING, network: { mode: 'sealed', hosts: [] } } }));
+    expect(reply.result).toMatchObject({ ready: false, missing: expect.arrayContaining(['OpenCode cannot be kept off the web, so it cannot run this one']) });
     r.pass(5 * HOUR);
     await settle();
     expect(r.ops()).toEqual([]);
+  });
+
+  it('takes one that posts to a chat', async () => {
+    const r = await rig();
+    const reply = await r.put(r.spec({ id: 'posts-back', uses: { ...USES_NOTHING, postsTo: { chatId: 'chat-1', title: 'Stock room', agent: 'claude', model: null } } }));
+    expect(reply.result).toMatchObject({ ready: true, missing: [] });
   });
 
   it('takes a sealed run, its project keys and its command', async () => {
@@ -283,6 +289,10 @@ describe('the automations’ own money and room', () => {
 
   it('keeps going through the workspaces’ budget stop', async () => {
     const r = await rig({ limits: { maxMachineHours: 0.5 } });
+    // Hours count against a calendar month (UTC): the two passed below must not cross into the next.
+    const today = new Date();
+    const left = Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 1) - today.getTime();
+    if (left < 3 * HOUR) r.pass(left + HOUR);
     r.behave = (stand, op) => stand.turn(op, 'running');
     await regular(r);
     await r.put();

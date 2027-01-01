@@ -1,7 +1,7 @@
 import { maskTokens } from '../github/credentials.js';
 import { normalizeThinkingEffort, type ThinkingEffort } from '../../types/thinking-effort.js';
 import { PROMPT_ATTACHMENTS_MAX, type PromptAttachment } from '../automation/prompt-types.js';
-import { CANNOT_RUN_MAX_CHARS, PROMPT_RUN_PRINCIPAL, type PromptRunEnd, type PromptRunPayload } from './prompt-run-wire.js';
+import { CANNOT_RUN_MAX_CHARS, PROMPT_RUN_PRINCIPAL, quietRun, RUN_POST_MAX_CHARS, type PromptRunEnd, type PromptRunPayload, type PromptRunTrial, type RunLoud } from './prompt-run-wire.js';
 import { hasNoCheckout, type WorkspaceBoot, type WorkspaceEvent } from './wire.js';
 import type { OpContext } from './workspace-ops.js';
 import type { Chat, QueuedSend, Turn, WorkspaceStore, WsReceipt } from './workspace-store.js';
@@ -19,8 +19,11 @@ export type ChatSettings = { model: string | null; effort: ThinkingEffort | null
 /**
  * A run on its turn. `reset`: the checkout has still to go back to the default
  * branch. `files`: the digest of its bundle (run-folder-wire.ts), still to be laid out.
+ * `postsTo`: the chat it may post to; `posted`: what it posted there.
+ * `shown`: it presented something. `loud` and `reply`: what its turn ended with,
+ * where that is something to tell (`PromptRunEnd.loud`).
  */
-export type TurnRun = { id: string; reset?: true; files?: string; cannot?: string };
+export type TurnRun = { id: string; reset?: true; files?: string; cannot?: string; postsTo?: string; posted?: string; shown?: true; loud?: RunLoud; reply?: string; trial?: PromptRunTrial };
 
 /** A run still waiting for its turn, with what its message is started with. */
 export type QueuedRun = TurnRun & { settings: ChatSettings; attachments: PromptAttachment[] };
@@ -54,6 +57,8 @@ export function parsePromptRun(raw: Record<string, unknown>): PromptRunPayload |
     fast: typeof p.fast === 'boolean' ? p.fast : null,
     planMode: typeof p.planMode === 'boolean' ? p.planMode : null,
     reset: p.reset === true,
+    ...(typeof p.postsTo === 'string' && p.postsTo ? { postsTo: p.postsTo.slice(0, 200) } : {}),
+    ...(p.trial === true ? { trial: true } : {}),
   };
 }
 
@@ -98,7 +103,7 @@ export function applyPromptRun(
   chat ??= { chatId, title: p.title, state: 'open', owner: null, startedBy: 'person', turns: [], queue: [], createdAt: ctx.now() };
   const busy = ctx.running.has(chatId) || chat.queue.length > 0;
   const settings: ChatSettings = { model: p.model, effort: p.effort, fast: p.fast, planMode: p.planMode };
-  const run: QueuedRun = { id: p.run, ...(reset ? { reset: true as const } : {}), ...(files ? { files } : {}), settings, attachments: p.attachments };
+  const run: QueuedRun = { id: p.run, ...(reset ? { reset: true as const } : {}), ...(files ? { files } : {}), ...(p.postsTo ? { postsTo: p.postsTo } : {}), ...(p.trial ? { trial: {} } : {}), settings, attachments: p.attachments };
   chat.queue.push({ opId: op.opId, text: p.text, at: ctx.now(), run });
   ctx.store.upsertChat(chat);
   ctx.busy();
@@ -118,15 +123,27 @@ export function applyPromptRun(
 /** The run a turn carries, from the queued message it answers. */
 export function turnRun(sent: QueuedSend | undefined): { run?: TurnRun } {
   if (!sent?.run) return {};
-  const { id, reset, files } = sent.run;
-  return { run: { id, ...(reset ? { reset } : {}), ...(files ? { files } : {}) } };
+  const { id, reset, files, postsTo, trial } = sent.run;
+  return { run: { id, ...(reset ? { reset } : {}), ...(files ? { files } : {}), ...(postsTo ? { postsTo } : {}), ...(trial ? { trial } : {}) } };
+}
+
+/** What a run's turn ended with, kept on it as it ends, where that is something to tell. */
+export function runReply(turn: Turn, state: Turn['state'], messages: readonly { role: string; text: string }[]): { run?: TurnRun } {
+  const { run } = turn;
+  // A trial tells nobody anything.
+  if (!run || run.trial) return {};
+  const reply = [...messages].reverse().find((m) => m.role === 'agent' && m.text.trim())?.text;
+  // A turn that failed is told as a failure: of its words, only what is more than “OK”.
+  if (quietRun({ done: true, shown: run.shown === true, reply })) return { run };
+  if (reply !== undefined) return { run: { ...run, loud: 'words', reply: maskTokens(reply).slice(0, RUN_POST_MAX_CHARS) } };
+  return state === 'done' && !run.cannot ? { run: { ...run, loud: 'none' } } : { run };
 }
 
 /** What a run's turn adds to the body of the event that ends it. */
 export function runEnd(turn: Turn | undefined): { promptRun?: PromptRunEnd } {
   if (!turn?.run) return {};
-  const { id, cannot } = turn.run;
-  return { promptRun: { run: id, ...(cannot ? { cannot } : {}) } };
+  const { id, cannot, loud, trial } = turn.run;
+  return { promptRun: { run: id, ...(cannot ? { cannot } : {}), ...(loud ? { loud } : {}), ...(trial ? { trial } : {}) } };
 }
 
 /** The running turn of a chat: the last one, while it runs. */
@@ -154,6 +171,46 @@ export class PromptRunTurns {
   /** `automation_cannot_run`. False when this turn is no run's. */
   cannot(chatId: string, reason: string): boolean {
     return this.update(chatId, (run) => ({ ...run, cannot: maskTokens(reason.trim()).slice(0, CANNOT_RUN_MAX_CHARS) }));
+  }
+
+  /** The chat the running turn may post to, or null: a run's own turn only. */
+  postsTo(chatId: string): string | null {
+    const run = running(this.store.chat(chatId))?.run;
+    return run && !run.trial ? (run.postsTo ?? null) : null;
+  }
+
+  /** `send_to_chat` in a run: kept on the turn until the host takes it. False: this turn posts nowhere. */
+  post(chatId: string, message: string): boolean {
+    if (!this.postsTo(chatId)) return false;
+    return this.update(chatId, (run) => ({ ...run, posted: [run.posted, maskTokens(message.trim())].filter(Boolean).join('\n\n').slice(0, RUN_POST_MAX_CHARS) }));
+  }
+
+  /** The running run's turn presented something: it is not a quiet one. */
+  shown(chatId: string): void {
+    this.update(chatId, (run) => ({ ...run, shown: true }));
+  }
+
+  /** The last words of a run's turn, where they are something to tell. */
+  reply(run: string): string | null {
+    for (const chat of this.store.allChats()) {
+      const turn = chat.turns.find((t) => t.run?.id === run);
+      if (turn) return turn.run!.reply ?? null;
+    }
+    return null;
+  }
+
+  /** What a run posted, over its turn. */
+  posted(run: string): string | null {
+    for (const chat of this.store.allChats()) {
+      const turn = chat.turns.find((t) => t.run?.id === run);
+      if (turn) return turn.run!.posted ?? null;
+    }
+    return null;
+  }
+
+  /** What a trial run's turn said of the found path, and whether it tried to ask. */
+  trial(chatId: string, said: PromptRunTrial): boolean {
+    return this.update(chatId, (run) => (run.trial ? { ...run, trial: { ...run.trial, ...said, ...(said.why ? { why: maskTokens(said.why.trim()).slice(0, CANNOT_RUN_MAX_CHARS) } : {}) } } : run));
   }
 
   /**

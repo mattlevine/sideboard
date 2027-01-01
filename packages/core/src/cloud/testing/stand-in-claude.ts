@@ -15,6 +15,8 @@ export type Stand = {
   /** Call a tool as the CLI does: the call and its result go into the transcript too. */
   call(name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }>;
   tools(): Promise<string[]>;
+  /** It writes these words in its reply. */
+  reply(text: string): void;
   finish(): void;
   /** Say `text`, then die as a runner does: a non-zero exit with `error` on stderr. */
   crash(text: string, error: string): void;
@@ -35,6 +37,7 @@ export function standInSpawner() {
         done(code);
       };
       const wrote: Line[] = [];
+      let said = 'ok';
       const waiting = new Map<string, (response: Line) => void>();
       const say = (line: Line) => void stdout.write(`${JSON.stringify(line)}\n`);
       const connect = async () => {
@@ -73,8 +76,13 @@ export function standInSpawner() {
           await client.close();
           return names;
         },
+        reply: (text) => {
+          said = text;
+          say({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
+        },
         finish: () => {
-          say({ type: 'result', subtype: 'success', result: 'ok', session_id: 's1' });
+          // As Claude does: the result repeats what was said.
+          say({ type: 'result', subtype: 'success', result: said, session_id: 's1' });
           end(0);
         },
         crash: (text, error) => {

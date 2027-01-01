@@ -59,7 +59,12 @@ function applyPromptCommand(host: CloudHost, raw: unknown): HostPromptRow | null
   const runs = promptRunsOf(host);
   if (!runs) return row;
   const failed = (err: unknown) => host.say(`automation stop failed: ${err instanceof Error ? err.name : 'error'}`);
+  const trial = runs.trials.going(id);
   if (command?.cmd === 'prompt-remove') void runs.remove(id).catch(failed);
+  // A trial runs while its row is paused: only a change of approval ends it from here.
+  else if (trial && row && trial.specHash === row.specHash && trial.approvedAt === row.approvedAt) return row;
+  else if (trial) void runs.stop(id, 'its approval changed').catch(failed);
+  else if (command?.cmd === 'prompt-trial') runs.trials.pump();
   else if (row?.paused) void runs.stop(id, 'paused').catch(failed);
   else if (before && row && promptSpecHash(before) !== row.specHash) void runs.stop(id, 'its approval changed').catch(failed);
   return row;
