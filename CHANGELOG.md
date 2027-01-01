@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.406] - 2027-01-01
+
+Update the Mac app. No cloud upgrade or new phone build is needed for this.
+
 - **Fixed: trial runs of a cloud prompt automation no longer show under Only in your cloud.** Each approval added another row there.
 
 ## [0.1.405] - 2027-01-01
