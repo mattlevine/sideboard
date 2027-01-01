@@ -1,7 +1,7 @@
 import { maskTokens } from '../github/credentials.js';
 import { normalizeThinkingEffort, type ThinkingEffort } from '../../types/thinking-effort.js';
 import { PROMPT_ATTACHMENTS_MAX, type PromptAttachment } from '../automation/prompt-types.js';
-import { CANNOT_RUN_MAX_CHARS, PROMPT_RUN_PRINCIPAL, quietRun, RUN_POST_MAX_CHARS, type PromptRunEnd, type PromptRunPayload, type PromptRunTrial, type RunLoud } from './prompt-run-wire.js';
+import { CANNOT_RUN_MAX_CHARS, maskRunText, PROMPT_RUN_PRINCIPAL, quietRun, RUN_POST_MAX_CHARS, type PromptRunEnd, type PromptRunPayload, type PromptRunTrial, type RunLoud } from './prompt-run-wire.js';
 import { hasNoCheckout, type WorkspaceBoot, type WorkspaceEvent } from './wire.js';
 import type { OpContext } from './workspace-ops.js';
 import type { Chat, QueuedSend, Turn, WorkspaceStore, WsReceipt } from './workspace-store.js';
@@ -128,8 +128,8 @@ export function turnRun(sent: QueuedSend | undefined): { run?: TurnRun } {
   return { run: { id, ...(reset ? { reset } : {}), ...(files ? { files } : {}), ...(postsTo ? { postsTo } : {}), ...(trial ? { trial } : {}) } };
 }
 
-/** What a run's turn ended with, kept on it as it ends, where that is something to tell. `error`: why it failed. */
-export function runReply(turn: Turn, state: Turn['state'], messages: readonly { role: string; text: string }[], error?: string): { run?: TurnRun } {
+/** What a run's turn ended with, kept on it as it ends, where that is something to tell. `error`: why it failed. `secrets`: its launches'. */
+export function runReply(turn: Turn, state: Turn['state'], messages: readonly { role: string; text: string }[], error?: string, secrets: readonly string[] = []): { run?: TurnRun } {
   if (!turn.run) return {};
   const failed = state === 'failed' && !turn.run.cannot && Boolean(error);
   const run = failed ? { ...turn.run, error: error! } : turn.run;
@@ -138,7 +138,7 @@ export function runReply(turn: Turn, state: Turn['state'], messages: readonly { 
   const reply = [...messages].reverse().find((m) => m.role === 'agent' && m.text.trim())?.text;
   // A turn that failed is told as a failure: of its words, only what is more than “OK”.
   if (quietRun({ done: true, shown: run.shown === true, reply })) return { run };
-  if (reply !== undefined) return { run: { ...run, loud: 'words', reply: maskTokens(reply).slice(0, RUN_POST_MAX_CHARS) } };
+  if (reply !== undefined) return { run: { ...run, loud: 'words', reply: maskRunText(reply, secrets).slice(0, RUN_POST_MAX_CHARS) } };
   return state === 'done' && !run.cannot ? { run: { ...run, loud: 'none' } } : { run };
 }
 

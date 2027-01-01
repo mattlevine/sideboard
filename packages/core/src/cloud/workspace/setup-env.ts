@@ -53,16 +53,24 @@ const SECRET_NAME = /TOKEN|SECRET|PASSW|API_?KEY|PRIVATE|CREDENTIAL|DSN|DATABASE
 /** Shorter than this is a flag or a port, and starring it would eat the log. */
 const MIN_SECRET = 8;
 
+/**
+ * What of a launch is kept out of anything said about a run, whatever its length:
+ * every value but a flag or a port under a name that says nothing of a secret,
+ * since starring every `1` would leave no error to read.
+ */
+export const isRunSecret = (name: string, value: string): boolean => value.trim() !== '' && (SECRET_NAME.test(name) || !/^(true|false|yes|no|on|off|\d{1,5})$/i.test(value));
+
 /** The values not to repeat: every released key, and what an env file holds under a secret-looking name. */
-export function secretsOf(released: Record<string, string>, files: EnvDelivery | undefined): string[] {
-  const out = new Set(Object.values(released));
+export function secretsOf(released: Record<string, string>, files: EnvDelivery | undefined, keep: (name: string, value: string) => boolean = (_, v) => v.length >= MIN_SECRET): string[] {
+  const out = new Set(Object.entries(released).filter(([name, value]) => keep(name, value)).map(([, value]) => value));
   for (const file of files?.files ?? []) {
     for (const line of Buffer.from(file.data, 'base64').toString('utf8').split('\n')) {
       const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.]*)\s*=\s*(.*?)\s*$/.exec(line);
-      if (m && SECRET_NAME.test(m[1]!)) out.add(m[2]!.replace(/^(["'])(.*)\1$/, '$2'));
+      const value = m?.[2]!.replace(/^(["'])(.*)\1$/, '$2');
+      if (m && SECRET_NAME.test(m[1]!) && keep(m[1]!, value!)) out.add(value!);
     }
   }
-  return [...out].filter((v) => v.length >= MIN_SECRET).sort((a, b) => b.length - a.length);
+  return [...out].sort((a, b) => b.length - a.length);
 }
 
 export function masked(line: string, secrets: string[]): string {

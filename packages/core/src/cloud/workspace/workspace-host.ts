@@ -412,7 +412,7 @@ export class WorkspaceHost {
       this.store.commit(() => {
         const chat = this.store.chat(chatId)!;
         const t = chat.turns.find((x) => x.turnId === slot.turnId);
-        if (t) Object.assign(t, { state, endedAt: this.now(), exitCode, ...(slot.launchId ? { launchId: slot.launchId } : {}) }, runReply(t, state, this.store.messages(chatId), error));
+        if (t) Object.assign(t, { state, endedAt: this.now(), exitCode, ...(slot.launchId ? { launchId: slot.launchId } : {}) }, runReply(t, state, this.store.messages(chatId), error, slot.secrets));
         this.store.upsertChat(chat);
         return { events: [['turn', { chatId, turnId: slot.turnId, state, planMode: this.chats.planMode(chatId), ...runEnd(t) }]] };
       }),
