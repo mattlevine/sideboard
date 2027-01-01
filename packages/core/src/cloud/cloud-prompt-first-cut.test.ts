@@ -9,7 +9,7 @@
  */
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -26,6 +26,7 @@ import { getSchedule, updateSchedule } from '../store/schedules.js';
 import { listThreads, readThread } from '../store/thread-store.js';
 import { madeUpJob } from './automation/inventory/inventory-fixtures.js';
 import { macInventoryDeps } from './automation/inventory/inventory-deps.js';
+import { macAutomationsPath } from './automation/mac-ledger.js';
 import { macCloudRuns } from './automation/mac-automations.js';
 import { macAutomations } from './automation/mac-wiring.js';
 import { resumeSession } from './client/client-flows.js';
@@ -207,10 +208,11 @@ describe('a prompt automation switched on, its Mac then quit', { timeout: 120_00
     const cloudDir = join(temp, 'app', 'cloud');
     updateMacCloudState((s) => ({ ...s, ownerBound: { entryId: 'entry-1', relayAckAt: 1 } }), cloudDir);
     let connected: CloudClient | null = mac;
-    const macSide = () => {
+    /** One run of the app. Its gate is kept by the folder's name, so a relaunch names the same one another way. */
+    const macSide = (folder = cloudDir) => {
       const runs = macCloudRuns({
         client: () => connected,
-        dir: () => cloudDir,
+        dir: () => folder,
         now,
         pollMs: 1_000_000_000,
         mac: {
@@ -227,11 +229,12 @@ describe('a prompt automation switched on, its Mac then quit', { timeout: 120_00
           fetch: (async () => new Response(JSON.stringify([{ id: PROJECT, name: 'Greenhouse data' }]))) as typeof fetch,
         },
       });
-      const automations = macAutomations(() => connected, () => cloudDir);
+      const automations = macAutomations(() => connected, () => folder);
       automations.start();
       return { runs, automations };
     };
     let desk = macSide();
+    const gateListed = () => existsSync(macAutomationsPath(cloudDir)) && JSON.parse(readFileSync(macAutomationsPath(cloudDir), 'utf8')).listed === true;
     await desk.runs.pass();
 
     /** Time on both sides, and what each does about it. */
@@ -275,6 +278,8 @@ describe('a prompt automation switched on, its Mac then quit', { timeout: 120_00
     clock.skew += 11_000;
     desk.runs.prompts.approve(review.token);
     await stepUntil(() => desk.runs.prompts.view(on.id)?.state === 'ready', 'switched on after its trial');
+    // The app has been open for more than a moment: its gate has heard the host, and wrote that down.
+    await stepUntil(() => gateListed(), 'the gate heard the host', 100);
 
     // The trial ran the approved command for real, and passed.
     const trialRecord = promptStore(stack.host).trialRecord(on.id)!;
@@ -322,7 +327,7 @@ describe('a prompt automation switched on, its Mac then quit', { timeout: 120_00
     // ── The Mac comes back ───────────────────────────────────────────────────
     await resumeSession(mac);
     connected = mac;
-    desk = macSide();
+    desk = macSide(`${cloudDir}/.`);
     await stepUntil(() => JSON.parse(readFileSync(join(on.root, 'seen.json'), 'utf8')).runs > 0, 'the state came back', 1000);
     await stepUntil(() => listThreads().some((t) => !chatsBefore.has(t.id)), 'the run’s chat arrived', 1000);
     await stepUntil(() => listCommandReports(on.id).length > 0, 'the alert in Needs you', 1000);
@@ -337,9 +342,7 @@ describe('a prompt automation switched on, its Mac then quit', { timeout: 120_00
     expect(readFileSync(join(off.root, 'seen.json'), 'utf8')).toBe('{"runs": 0}\n');
     expect(runs()).toHaveLength(1);
     const arrived = listThreads().filter((t) => !chatsBefore.has(t.id));
-    // Which chats, should there ever be a second: CI shows only this message.
-    const said = arrived.map((t) => ({ id: t.id, title: t.title, status: t.status, agent: t.agent, error: t.lastError, quiet: t.ephemeralAutomationId, keys: Object.keys(t).length, messages: t.messages.map((m) => `${m.role}: ${m.text.slice(0, 100)}`) }));
-    expect(arrived, JSON.stringify({ said, runs: getSchedule(on.id)!.runs, agents: cloud.agents.length - agentsBefore, failed: cloud.failed })).toHaveLength(1);
+    expect(arrived).toHaveLength(1);
     const chat = readThread(arrived[0]!.id)!;
     expect(chat.messages.map((m) => m.text).join('\n')).toContain('Bed 4 is dry.');
     expect(chat.queue ?? []).toEqual([]);
