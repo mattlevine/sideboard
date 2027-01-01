@@ -9,7 +9,8 @@
  * `@cursor/sdk` is user-installed (`npm i -g`), not staged here. The runner
  * still imports `execa` / `smol-toml` / `ws` / `proper-lockfile` / `croner` from this tree,
  * and the Claude runner also needs `@anthropic-ai/claude-agent-sdk` and `zod`,
- * the Brightsy runner `@modelcontextprotocol/sdk`.
+ * the Brightsy runner `@modelcontextprotocol/sdk`, and the chunk the runners
+ * share with the cloud code `@noble/*`.
  * Those resolve
  * in the repo by walking up to root node_modules; inside Sideboard.app that
  * walk stops at Resources/. Flattening by package name is not enough either
@@ -143,7 +144,7 @@ fs.writeFileSync(
 const packageCount = copyProductionDeps({
   destNm,
   fromFile: corePkg,
-  names: ['execa', 'smol-toml', 'ws', 'zod', 'proper-lockfile', 'croner', '@anthropic-ai/claude-agent-sdk', '@modelcontextprotocol/sdk'],
+  names: ['execa', 'smol-toml', 'ws', 'zod', 'proper-lockfile', 'croner', '@anthropic-ai/claude-agent-sdk', '@modelcontextprotocol/sdk', '@noble/ciphers', '@noble/curves', '@noble/hashes'],
   platformSdk,
 });
 
