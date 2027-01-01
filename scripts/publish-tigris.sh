@@ -17,7 +17,9 @@
 #
 # Uploads versioned files first, then a stable Sideboard-latest-arm64.dmg
 # alias, then latest-mac.yml (so the updater never points at a missing zip).
-# Removes older Sideboard-* objects after the new feed is live.
+# Then removes older Sideboard-* objects, except the previous version's: an edge
+# can serve the old feed for minutes after the new one is written, and that feed
+# names those files.
 set -euo pipefail
 
 dir=${1:-}
@@ -85,7 +87,7 @@ fi
 
 upload "$yml" "latest-mac.yml"
 
-# Keep the new version + the stable alias. Drop prior Sideboard-* objects.
+# Keep the new version, the previous one and the stable alias. Drop the rest.
 keep=$(
   {
     printf '%s\n' latest-mac.yml Sideboard-latest-arm64.dmg
@@ -97,17 +99,36 @@ keep=$(
 )
 
 # aws s3 ls prints: DATE TIME SIZE NAME
+names=$(s3 ls "s3://$bucket/" | awk '{print $4}')
+
+# Previous: the highest version in the bucket that is not this one. Read from the
+# listing, not the old feed, so a re-run of this release finds the same one.
+version=$(basename "${zip[0]}")
+version=${version#Sideboard-}
+version=${version%-arm64-mac.zip}
+previous=$(
+  printf '%s\n' "$names" |
+    sed -nE 's/^Sideboard-([0-9]+\.[0-9]+\.[0-9]+)-arm64[.-].*/\1/p' |
+    { grep -Fxv "$version" || true; } |
+    sort -uV | tail -n 1
+)
+
 while read -r name; do
   [ -n "$name" ] || continue
   case "$name" in
     Sideboard-* | latest-mac.yml) ;;
     *) continue ;;
   esac
+  if [ -n "$previous" ]; then
+    case "$name" in
+      "Sideboard-$previous-arm64"[.-]*) continue ;;
+    esac
+  fi
   if printf '%s\n' "$keep" | grep -Fxq "$name"; then
     continue
   fi
   echo "delete s3://$bucket/$name"
   s3 rm "s3://$bucket/$name"
-done < <(s3 ls "s3://$bucket/" | awk '{print $4}')
+done <<<"$names"
 
 echo "published https://download.sideboard.build/latest-mac.yml"
