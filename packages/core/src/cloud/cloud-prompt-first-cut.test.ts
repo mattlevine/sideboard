@@ -22,7 +22,7 @@ import { EXPO_PUSH_URL } from '../remote/push.js';
 import { setCommandSealKey } from '../store/command-definition.js';
 import { listCommandReports } from '../store/command-reports.js';
 import { promptCloudRecord } from '../store/schedule-prompt-cloud.js';
-import { getSchedule } from '../store/schedules.js';
+import { getSchedule, updateSchedule } from '../store/schedules.js';
 import { listThreads, readThread } from '../store/thread-store.js';
 import { madeUpJob } from './automation/inventory/inventory-fixtures.js';
 import { macInventoryDeps } from './automation/inventory/inventory-deps.js';
@@ -186,6 +186,8 @@ describe('a prompt automation switched on, its Mac then quit', { timeout: 120_00
     const prompt = () => 'Run `python3 check.py` and tell me about any dry bed.';
     const on = madeUpJob(files, runIt, { prompt });
     const off = madeUpJob(files, runIt, { prompt });
+    // Far enough apart that the time these steps add never reaches a second one: a slow machine takes many.
+    for (const job of [on, off]) updateSchedule(job.id, { when: { kind: 'every', every: '12h' } });
     const onTheMac = await runOnThisMac(on.root, join(temp, 'as-on-the-mac'), vendor.upstream.supabase, token);
     expect(onTheMac).toBe('LOW: bed 4 for A. Grower');
     const macChecked = checked(vendor.requests.splice(0));
@@ -297,8 +299,8 @@ describe('a prompt automation switched on, its Mac then quit', { timeout: 120_00
     expect(heldForCloud(off.id)).toBe(false);
 
     const runs = () => alertsOf(stack.host).store.index().runs;
-    // Its next time comes. The steps after it are small, so the one after that does not.
-    await step(11 * 60_000);
+    // Its next time comes.
+    await step(12 * 60 * 60_000 + 60_000);
     await stepUntil(() => runs().length > 0, 'fired', 500);
     await stepUntil(() => pushes.some((p) => p.body === ALERT), 'the finding pushed', 500);
     for (let i = 0; i < 10; i += 1) await step(500);
@@ -333,6 +335,7 @@ describe('a prompt automation switched on, its Mac then quit', { timeout: 120_00
     // The state the cloud's run left, over what this Mac had when it quit.
     expect(JSON.parse(readFileSync(join(on.root, 'seen.json'), 'utf8'))).toEqual({ runs: 1 });
     expect(readFileSync(join(off.root, 'seen.json'), 'utf8')).toBe('{"runs": 0}\n');
+    expect(runs()).toHaveLength(1);
     const arrived = listThreads().filter((t) => !chatsBefore.has(t.id));
     expect(arrived).toHaveLength(1);
     const chat = readThread(arrived[0]!.id)!;
@@ -343,7 +346,6 @@ describe('a prompt automation switched on, its Mac then quit', { timeout: 120_00
     expect(listCommandReports(on.id)).toHaveLength(1);
     expect(listCommandReports(on.id)[0]!.text).toContain('LOW: bed 4');
     // Nothing fired twice: not in the cloud, and not here when the Mac was back.
-    expect(runs()).toHaveLength(1);
     expect(cloud.agents.length).toBe(agentsBefore + 1);
     expect(vendor.requests).toEqual([]);
     expect(pushes.filter((p) => p.body === ALERT)).toHaveLength(1);
