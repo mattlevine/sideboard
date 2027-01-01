@@ -136,7 +136,7 @@ function release(sys: RunSys, held: readonly { at: string; mode: number }[]): vo
  * hold on the checkout, its home. Returns the files it put in the checkout,
  * until the next run is laid. Safe to call again.
  */
-export function clearRun(sys: RunSys): { laid: string[] } {
+export function clearRun(sys: RunSys, stores = false): { laid: string[] } {
   ensureDir(sys);
   sys.endProcesses(sys.agent.uid);
   sys.endProcesses(sys.runner.uid);
@@ -147,7 +147,7 @@ export function clearRun(sys: RunSys): { laid: string[] } {
     writeLaid(sys, { ...record, cleared: true });
   }
   freshHome(sys);
-  sweep(sys);
+  sweep(sys, stores);
   rmSync(join(sys.dir, 'trace'), { recursive: true, force: true });
   rmSync(join(sys.dir, 'store'), { recursive: true, force: true });
   return { laid: record?.laid ?? [] };
@@ -373,7 +373,8 @@ export function collectRun(sys: RunSys, counted: boolean, end: boolean): Collect
 }
 
 export type RunJob =
-  | { op: 'clear' }
+  /** `stores`: setup runs again after this, so what it installs from goes too. */
+  | { op: 'clear'; stores?: boolean }
   | { op: 'lay'; bundle: string; macPath: string | null }
   | { op: 'mount' }
   | { op: 'command'; env: Record<string, string> }

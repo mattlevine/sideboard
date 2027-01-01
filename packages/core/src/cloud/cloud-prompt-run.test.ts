@@ -320,11 +320,16 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     expect(stand.spec.argv.join('\n')).toContain('only “Stock room” can be posted to');
     expect(await stand.tools()).toContain('send_to_chat');
     expect((await stand.tool('send_to_chat', { ref: 'anything', prompt: 'Two widgets are out of stock.' })).isError).not.toBe(true);
+    const conn = stack!.host.router.control(t.m.machineId)!;
+    const returned = async () => {
+      const reply = await ws!.workspaces.ask(t.m.machineId, (id) => conn.send({ type: 'run-return', id, run: 'r1', part: 0 }));
+      return JSON.parse((reply.body as { data: string }).data) as Record<string, unknown>;
+    };
+    // While the turn still goes: a run cut off at its time limit has its post taken then.
+    expect(await returned()).toMatchObject({ run: 'r1', state: null, command: null, posted: 'Two widgets are out of stock.' });
     stand.finish();
     await t.ended(1);
-    const conn = stack!.host.router.control(t.m.machineId)!;
-    const reply = await ws!.workspaces.ask(t.m.machineId, (id) => conn.send({ type: 'run-return', id, run: 'r1', part: 0 }));
-    expect(JSON.parse((reply.body as { data: string }).data)).toMatchObject({ run: 'r1', posted: 'Two widgets are out of stock.' });
+    expect(await returned()).toMatchObject({ run: 'r1', posted: 'Two widgets are out of stock.' });
   });
 
   it('says a run’s last words to the host, or that it had nothing to say', async () => {

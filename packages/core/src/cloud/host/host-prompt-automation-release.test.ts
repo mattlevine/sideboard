@@ -21,9 +21,9 @@ afterEach(async () => {
   open = null;
 });
 
-describe('no shipped host runs prompt automations', () => {
-  it('is not listed', () => {
-    expect(shippedHostLists()).not.toContain(PROMPT_AUTOMATIONS_FEATURE);
+describe('a shipped host runs prompt automations', () => {
+  it('lists them', () => {
+    expect(shippedHostLists()).toContain(PROMPT_AUTOMATIONS_FEATURE);
   });
 });
 

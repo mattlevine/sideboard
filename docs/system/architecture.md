@@ -10,7 +10,7 @@ pnpm 9 workspace (`packages/*`, `apps/*`). Node ≥ 22. Public packages share on
 | `packages/cli` | `@sideboard-ai/cli` | `sideboard` / `side` CLI (`sideboard mcp` / `sideboard-mcp`) |
 | `apps/desktop` | `@sideboard-ai/desktop` | Electron board (depends on core via `workspace:*`). **Apple Silicon (arm64) only** — electron-builder dmg+zip; no Intel/x64. |
 | `apps/relay` | `@sideboard-ai/relay` | Phone relay. Sideboard’s Fly app also serves `site/` when `SIDEBOARD_SITE_ROOT` is set. `Dockerfile.relay` is the relay only. |
-| `apps/edge` | `@sideboard-ai/edge` | MCP edge: routes public TLS for `m-…` hostnames by SNI to each Mac's tunnel without decrypting it. Its own Fly app ([deploy.md](deploy.md) "MCP edge"). Not deployed yet. |
+| `apps/edge` | `@sideboard-ai/edge` | MCP edge: routes public TLS for `m-…` hostnames by SNI to each Mac's tunnel without decrypting it. Its own Fly app ([deploy.md](deploy.md) "MCP edge"). |
 
 CLI and MCP run **without** the desktop. Prefer fixing core + CLI first.
 

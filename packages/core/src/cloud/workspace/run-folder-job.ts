@@ -13,7 +13,7 @@ export type RunJobAnswer = { laid: string[] } | { place: RunPlace | null } | { c
 export async function runFolderJob(sys: RunSys, job: RunJob, signal: AbortSignal): Promise<RunJobAnswer> {
   switch (job.op) {
     case 'clear':
-      return clearRun(sys);
+      return clearRun(sys, job.stores === true);
     case 'lay':
       return { place: placeOf(sys, layRun(sys, bundleOf(job.bundle), job.macPath)) };
     case 'mount': {

@@ -243,7 +243,11 @@ export function ContinueReview({
 
         <Part title="What a run may do">
           <Lines lines={may} />
-          {review.command && <pre className="automation-report-text">{review.command}</pre>}
+          {review.command ? (
+            <pre className="automation-report-text">{review.command}</pre>
+          ) : (
+            <p className="settings-hint">No fixed command: the agent decides what to run, so a skipped check goes unnoticed.</p>
+          )}
         </Part>
 
         {review.queries.length > 0 && (

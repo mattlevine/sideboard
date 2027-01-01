@@ -69,8 +69,8 @@ The desktop asks the claim layer before it fires ([cloud-automations-prompts.md]
 
 A pause from the phone turns the automation off on the Mac, and the Mac reads the host's pauses before it says anything about pauses itself. It then says the pause as its own, which takes over a phone's pause the host has listed to it, so turning it on again on the Mac holds. One made after the Mac looked stays, through a pause and a `prompt-put` alike, until the Mac has seen it. Alerts of a prompt automation's runs are saved on the Mac as a command automation's are.
 
-## Before switch-on
+## Known limits
 
-- The host makes [trial runs](cloud-automations-prompts.md#the-trial-run). A trial's chat never comes to the Mac, from a live workspace or a retired one's copy.
+- A [trial run](cloud-automations-prompts.md#the-trial-run)'s chat never comes to the Mac, from a live workspace or a retired one's copy.
 - A **command** automation's host record still lets a paused upload drop a phone's pause made between the Mac's read and the send. A prompt automation's does not.
 - Approving **again** reads the history as it stands. Cloud run chats take places among the five History keeps, so once a job's own run chats are gone the screen says to run it on this Mac first. Automatic updates are not affected (`seen.analyzed`).

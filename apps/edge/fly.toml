@@ -1,5 +1,5 @@
-# fly.toml for the Sideboard MCP edge. NOT DEPLOYED: see docs/system/deploy.md
-# ("MCP edge") for the go-live order. Build context is the monorepo root:
+# fly.toml for the Sideboard MCP edge: see docs/system/deploy.md ("MCP edge")
+# for how it is brought up. Build context is the monorepo root:
 #   fly deploy --config apps/edge/fly.toml --dockerfile apps/edge/Dockerfile . --ha=false
 #
 # Public 443 is raw TCP with only Fly's PROXY protocol header in front

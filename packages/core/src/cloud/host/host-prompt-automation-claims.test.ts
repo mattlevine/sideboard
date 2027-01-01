@@ -324,8 +324,8 @@ describe('the host’s seam', () => {
 });
 
 describe('what a shipped host lists', () => {
-  // Off until the last slice: without it no Mac sends one and none is fired.
-  it('leaves prompt automations out', () => {
-    expect(shippedHostLists()).toEqual([AUTOMATIONS_FEATURE]);
+  // Both kinds of automation, and no `connections`: a run's tokens need no listing of it.
+  it('lists prompt automations beside command automations', () => {
+    expect(shippedHostLists()).toEqual([AUTOMATIONS_FEATURE, PROMPT_AUTOMATIONS_FEATURE]);
   });
 });

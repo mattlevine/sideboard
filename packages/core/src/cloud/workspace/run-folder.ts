@@ -179,19 +179,19 @@ export class RunFolders {
     await this.settled();
     const uses = run.files ? this.bundle(run.files)?.bundle.uses : null;
     if (run.files && !uses) throw new Error('the run’s files are no longer here');
+    // A command in the checkout runs only what the reset left: ignored files and setup's stores go too, and setup runs again.
+    const inCheckout = (path: string) => macPath !== null && (path === macPath || path.startsWith(`${macPath}/`));
+    const clean = Boolean(uses?.command && (inCheckout(uses.command.cwd) || uses.source.some(inCheckout)));
     const clear =
       run.files || this.current() || existsSync(join(this.dir, 'laying'))
         ? async () => {
-            const answer = (await this.ops().run({ op: 'clear' })) as { laid: string[] };
+            const answer = (await this.ops().run({ op: 'clear', ...(clean ? { stores: true } : {}) })) as { laid: string[] };
             rmSync(join(this.dir, 'current.json'), { force: true });
             rmSync(join(this.dir, 'laying'), { force: true });
             this.mounted = null;
             return answer.laid;
           }
         : null;
-    // A command in the checkout runs only what the reset left: ignored files go too, and setup runs again.
-    const inCheckout = (path: string) => macPath !== null && (path === macPath || path.startsWith(`${macPath}/`));
-    const clean = Boolean(uses?.command && (inCheckout(uses.command.cwd) || uses.source.some(inCheckout)));
     return reset({ clear, clean }, !run.reset);
   }
 
@@ -290,7 +290,8 @@ export class RunFolders {
 
   /**
    * `run-return`: what the run leaves, in parts. While its turn still goes, or
-   * where the rest could not be read, the command's record and nothing else.
+   * where the rest could not be read, the command's record and what it posted,
+   * either or both, and nothing else: a run cut off at its time limit is not asked again.
    */
   async returnPart(run: string, part: number): Promise<RunReturnAnswer> {
     const ended = this.deps.counted(run);
@@ -304,11 +305,12 @@ export class RunFolders {
     // A run that never got as far as its files leaves nothing.
     const got = ended === null ? undefined : mine?.collected;
     const command = got?.command ?? mine?.command ?? null;
-    if (ended === null && !command) return { ok: false, error: 'this run has not ended here' };
-    const unread = ended !== null && mine && !got;
-    if (unread && !command) return { ok: false, error: 'what the run left could not be read' };
-    const problem = unread ? 'what the run left could not be read' : got?.problem;
     const posted = this.deps.posted?.(run);
+    // Only a run's own turn keeps a post, so a post says the run is here, with files or without.
+    if (ended === null && !command && !posted) return { ok: false, error: 'this run has not ended here' };
+    const unread = ended !== null && mine && !got;
+    if (unread && !command && !posted) return { ok: false, error: 'what the run left could not be read' };
+    const problem = unread ? 'what the run left could not be read' : got?.problem;
     const reply = this.deps.reply?.(run);
     const answer: RunReturn = { v: 2, run, state: got?.state ?? null, command, missing: got?.missing ?? [], ...(problem ? { problem } : {}), ...(posted ? { posted } : {}), ...(reply ? { reply } : {}) };
     const parts = runParts(answer);
