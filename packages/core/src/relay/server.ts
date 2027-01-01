@@ -175,8 +175,9 @@ export async function startRelayServer(
   const remoteHub = new RemoteHub({
     authorizeHost: accountStore
       ? (input) => {
+          const fresh = !accountStore.listMacs(input.accountToken)?.some((mac) => mac.deviceId === input.deviceId.trim());
           const decision = accountStore.authorizeHost(input);
-          return decision.ok ? { ok: true } : { ok: false, message: decision.message };
+          return decision.ok ? { ok: true, fresh } : { ok: false, message: decision.message };
         }
       : undefined,
     phoneSessions: accountStore

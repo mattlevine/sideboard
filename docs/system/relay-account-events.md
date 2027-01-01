@@ -61,6 +61,10 @@ The relay tells the account's phones when something new gets access to the accou
 - **Delivery** is the queue the host notices use (`cloud_notices`): one row for each 100 phones (Expo's limit for a request), every phone included, each kept until Expo takes it, not sent once a day old, deleted with the account.
 - **Not told**, because nothing new is registered with the relay or the relay cannot tell it apart: a reconnect or resume; a saved credential or session token used from another device; `cloud_attach`; a cloud host enrolled (`cloud_enrolled`); a device added to a cloud host, or its first registration for cloud alerts; a Slack workspace or a Slack listener connected; an AI assistant approved on a Mac or cloud host.
 
+## What a Mac starts with
+
+A Mac the account store has only now enrolled has no phones. Deleting an account drops its Macs' push registrations, a new device row clears any left under that id, and the running relay forgets the pairing it held in memory for it.
+
 ## A cloud host that leaves
 
 The relay tells the account's phones: those with alerts on for one of its Macs, and those enrolled on the host with cloud alerts on. It does this before the forget, which drops the host's own phone list. There is no setting. A phone with alerts off has given the relay no push token and is not told.

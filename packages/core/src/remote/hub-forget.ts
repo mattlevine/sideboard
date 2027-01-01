@@ -14,6 +14,8 @@ export function dropForgottenMac<Host extends LiveHost>(
   phonesByToken: Iterable<[string, { deviceId: string }]> & { delete(token: string): void },
   bySocket: { delete(socket: RemoteSocket): void },
   pushTokenBySocket: { delete(socket: RemoteSocket): void },
+  /** The socket registering this Mac again: left open and told nothing. */
+  keep?: RemoteSocket,
 ): void {
   const id = deviceId.trim();
   if (!id) return;
@@ -39,6 +41,7 @@ export function dropForgottenMac<Host extends LiveHost>(
       // ignore
     }
   }
+  if (host.socket === keep) return;
   send(host.socket, { type: 'error', message: 'This Mac was removed from the account.' });
   try {
     host.socket.close();

@@ -62,7 +62,7 @@ export type RemoteHostAuthorizer = (input: {
   deviceId: string;
   deviceLabel: string;
   hostSecret: string;
-}) => { ok: true } | { ok: false; message: string };
+}) => { ok: true; fresh?: boolean } | { ok: false; message: string };
 
 export type RemotePhoneSession = {
   deviceId: string;
@@ -81,11 +81,9 @@ export type RemotePhoneSessions = {
 export type { PushTokenStore };
 
 /**
- * In-memory phone ↔ Mac registry. One active phone socket per Mac.
- * A phone may hold session tokens for several Macs and attaches to one at a time.
- * Host secrets and session tokens survive that Mac reconnecting in this process.
- * A new pairing is written to the store. A relay restart drops memory; the next
- * resume reads that store, then keeps the session in memory.
+ * In-memory phone ↔ Mac registry. One active phone socket per Mac; a phone may
+ * hold session tokens for several Macs. Secrets and tokens survive a Mac
+ * reconnecting. A relay restart drops memory; resume then reads the store.
  */
 export class RemoteHub {
   private readonly hosts = new Map<string, HostSession>();
@@ -122,8 +120,8 @@ export class RemoteHub {
     this.dispatch(socket, msg);
   }
 
-  forgetDevice(deviceId: string): void {
-    dropForgottenMac(deviceId, this.hosts, this.remembered, this.codes, this.phonesByToken, this.bySocket, this.pushTokenBySocket);
+  forgetDevice(deviceId: string, keep?: RemoteSocket): void {
+    dropForgottenMac(deviceId, this.hosts, this.remembered, this.codes, this.phonesByToken, this.bySocket, this.pushTokenBySocket, keep);
   }
 
   detachSocket(socket: RemoteSocket): void {
@@ -233,6 +231,8 @@ export class RemoteHub {
         send(socket, { type: 'error', message: decision.message });
         return;
       }
+      // Only now enrolled by the account store: nothing held in memory for this id is still its own.
+      if (decision.fresh) this.forgetDevice(deviceId, socket);
     }
     const prior = this.remembered.get(deviceId);
     const existing = this.hosts.get(deviceId);

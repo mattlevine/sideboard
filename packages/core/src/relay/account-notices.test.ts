@@ -313,7 +313,7 @@ describe('account notices', () => {
   });
 
   it('drops a deleted account’s phone registrations, so its Mac starts clean under another account', async () => {
-    await account();
+    const { sessionToken } = await account();
     const store = new RelayAccountStore(path);
     const { accountId } = store.signIn({ issuer: 'https://github.com', subject: '1', email: null, emailVerified: false });
     store.revokeAccount(accountId);
@@ -321,6 +321,8 @@ describe('account notices', () => {
     store.close();
     pushed.length = 0;
     await registerMac('mac-1', await signIn({ subject: '2' }));
+    // The relay still has the old phone's pairing in memory; it no longer counts.
+    await alertsOn(await open(), FIRST, [sessionToken]);
     await signIn({ subject: '2' });
     expect(pushed).toEqual([]);
   });
