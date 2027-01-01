@@ -1,3 +1,4 @@
+import { PROMPT_AUTOMATIONS_FEATURE } from '../automation/prompt-types.js';
 import { AUTOMATIONS_FEATURE } from '../automation/types.js';
 import type { HostFeatures } from '../channel.js';
 import { KNOWN_LOG_KINDS } from '../revocation-log.js';
@@ -56,7 +57,7 @@ export type CloudHostOptions = {
  * What a host of this release lists. A served host drops what it was not
  * deployed to run (serve-cloud.ts; docs/system/cloud-automations-sandbox.md).
  */
-export const shippedHostLists = (): readonly string[] => [AUTOMATIONS_FEATURE];
+export const shippedHostLists = (): readonly string[] => [AUTOMATIONS_FEATURE, PROMPT_AUTOMATIONS_FEATURE];
 export const hostListsOf = (opts: Pick<CloudHostOptions, 'lists'>): readonly string[] => opts.lists ?? shippedHostLists();
 
 /** What a host of this release tells its clients it can do, in the signed handshake. */

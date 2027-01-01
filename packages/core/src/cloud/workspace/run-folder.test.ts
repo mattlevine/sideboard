@@ -298,6 +298,22 @@ describe('root changes nothing through a link swapped in under its hand', () => 
     expect(existsSync(join(sys.workHome, '.config', 'pnpm'))).toBe(false);
   });
 
+  it('removes the package stores too where setup runs again, and keeps the chats', () => {
+    const { sys } = machine();
+    const at = (rel: string) => join(sys.workHome, rel);
+    const store = '.local/share/pnpm/store/pkg/index.js';
+    const chat = '.claude/projects/-work/s1.jsonl';
+    for (const rel of [store, '.npm/_cacache/x', '.cache/pip/y', chat, '.codex/sessions/r.jsonl']) {
+      mkdirSync(dirname(at(rel)), { recursive: true });
+      writeFileSync(at(rel), 'planted');
+    }
+    clearRun(sys);
+    expect(existsSync(at(store))).toBe(true);
+    clearRun(sys, true);
+    for (const rel of ['.local', '.npm', '.cache']) expect(existsSync(at(rel))).toBe(false);
+    for (const rel of [chat, '.codex/sessions/r.jsonl']) expect(existsSync(at(rel))).toBe(true);
+  });
+
   it('removes them when their owner left the folders without write permission', () => {
     const { sys } = machine();
     mkdirSync(join(sys.workHome, '.config', 'pnpm'), { recursive: true });
@@ -355,6 +371,7 @@ describe('what a run left, asked for before its turn has ended', () => {
     const { root } = machine();
     const bundle = rigBundle([rigFile(SEEN, '1', 'state')]);
     const command = { attempts: [{ status: 'exit0', output: 'LOW: 2 widgets left' }], quiet: false, counted: true };
+    let started = false; // Only a run whose turn has started can have posted.
     const folders = new RunFolders({
       storeDir: join(root, 'store'),
       ops: {
@@ -365,7 +382,7 @@ describe('what a run left, asked for before its turn has ended', () => {
       },
       say: () => {},
       counted: () => null,
-      posted: () => 'Two widgets are out of stock.',
+      posted: () => (started ? 'Two widgets are out of stock.' : null),
       working: () => true,
       busy: () => {},
     });
@@ -373,9 +390,54 @@ describe('what a run left, asked for before its turn has ended', () => {
     if (!sent?.ok) throw new Error('not taken');
     expect(await folders.returnPart(bundle.run, 0)).toMatchObject({ ok: false });
     await folders.lay(sent.bundle, { macPath: null, sealed: false }, {}, () => false);
+    started = true;
     const answer = await folders.returnPart(bundle.run, 0);
     if (!answer.ok) throw new Error(answer.error);
     expect(parseRunReturn(answer.data, bundle)).toEqual({ v: 2, run: bundle.run, state: null, command, missing: [], posted: 'Two widgets are out of stock.' });
+  });
+});
+
+describe('what a run with no approved command left, asked for before its turn has ended', () => {
+  it('is what was posted, once something was', async () => {
+    const { root } = machine();
+    const bundle = rigBundle([rigFile(SEEN, '1', 'state')]);
+    let posted: string | null = null;
+    const folders = new RunFolders({
+      storeDir: join(root, 'store'),
+      ops: {
+        run: async () => ({ place: { run: bundle.run, home: RIG_HOME, macPath: null, cwd: RIG_HOME, state: [SEEN], command: null, tracer: [] } }),
+      },
+      say: () => {},
+      counted: () => null,
+      posted: () => posted,
+      working: () => true,
+      busy: () => {},
+    });
+    const sent = folders.receive({ run: bundle.run, part: 0, parts: 1, data: JSON.stringify(bundle) });
+    if (!sent?.ok) throw new Error('not taken');
+    await folders.lay(sent.bundle, { macPath: null, sealed: false }, {}, () => false);
+    expect(await folders.returnPart(bundle.run, 0)).toEqual({ ok: false, error: 'this run has not ended here' });
+    posted = 'Two widgets are out of stock.';
+    const answer = await folders.returnPart(bundle.run, 0);
+    if (!answer.ok) throw new Error(answer.error);
+    expect(parseRunReturn(answer.data, bundle)).toEqual({ v: 2, run: bundle.run, state: null, command: null, missing: [], posted: 'Two widgets are out of stock.' });
+  });
+});
+
+describe('before setup', () => {
+  it('has setup’s stores removed only where the approved command runs in the checkout', async () => {
+    const asked = async (cwd: string) => {
+      const { root } = machine();
+      const jobs: unknown[] = [];
+      const folders = new RunFolders({ storeDir: join(root, 'store'), ops: { run: async (job) => (jobs.push(job), { laid: [] }) }, say: () => {}, counted: () => null, working: () => false, busy: () => {} });
+      const bundle = rigBundle([rigFile(SEEN, '1', 'state')], { command: { command: 'check', cwd, timeoutMinutes: 1 } });
+      const sent = folders.receive({ run: bundle.run, part: 0, parts: 1, data: JSON.stringify(bundle) });
+      if (!sent?.ok) throw new Error('not taken');
+      await folders.prepare({ reset: true, files: sent.bundle }, RIG_PROJECT, async ({ clear }) => (await clear!(), null));
+      return jobs;
+    };
+    expect(await asked(RIG_PROJECT)).toEqual([{ op: 'clear', stores: true }]);
+    expect(await asked(RIG_HOME)).toEqual([{ op: 'clear' }]);
   });
 });
 

@@ -130,6 +130,18 @@ describe('Continue in cloud on a prompt automation', () => {
     expect(screen()!.textContent).toContain('One more that its code does not name');
   });
 
+  it('says in one line that nothing fixes what a run checks, and shows the command where one does', async () => {
+    await render();
+    await openReview();
+    expect(screen()!.textContent).toContain('No fixed command: the agent decides what to run, so a skipped check goes unnoticed.');
+    await press(button('Cancel'));
+
+    shown = { ...review, command: 'python3 check.py' };
+    await openReview();
+    expect(screen()!.textContent).toContain('python3 check.py');
+    expect(screen()!.textContent).not.toContain('No fixed command');
+  });
+
   it('lets no Vercel project be picked past what a run takes', async () => {
     const project = (name: string, selected: boolean) => ({ id: name, name, selected });
     shown = { ...review, vercel: { teamId: 't', teams: [{ id: 't', name: 'Garden' }], projects: [project('bed-1', true), project('bed-2', true), project('bed-3', false)], max: 2, more: false } };

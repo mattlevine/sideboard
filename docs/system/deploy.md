@@ -63,9 +63,11 @@ Comments in `apps/relay/fly.toml`: create the app, set `SIDEBOARD_SLACK_APP_TOKE
 - Don’t `cd apps/relay` and deploy from there — `COPY site` and workspace packages need the repo root as context.
 - Don’t treat `relay.sideboard.build` as a place to browse the marketing site.
 
-## MCP edge (not deployed yet)
+## MCP edge
 
-The public address for outside assistants (Settings → Remote → Assistants → Public address) is `https://m-<12 base32>.mac.sideboard.build/mcp`. `mac.sideboard.build` is a separate Route 53 zone delegated from GoDaddy, so the relay's DNS credential reaches nothing else in `sideboard.build` (site, relay, email). Cloud workspaces will get their own sibling zone later (`ws.sideboard.build`), and its wildcard certificate cannot cover Mac names. Order matters: the relay must not hand out hostnames before the edge and DNS answer for them.
+The public address for outside assistants (Settings → Remote → Assistants → Public address) is `https://m-<12 base32>.mac.sideboard.build/mcp`. `mac.sideboard.build` is a separate Route 53 zone delegated from GoDaddy, so the relay's DNS credential reaches nothing else in `sideboard.build` (site, relay, email). Cloud workspaces will get their own sibling zone later (`ws.sideboard.build`), and its wildcard certificate cannot cover Mac names. The edge is deployed (`sideboard-mcp-edge`), and `mac.sideboard.build` answers for it. Check it with `curl https://sideboard-mcp-edge.fly.dev:8443/health`.
+
+The steps below are how it was brought up, and how to bring it up again. Order matters: the relay must not hand out hostnames before the edge and DNS answer for them.
 
 1. **Merge** #566, then #578, and deploy the relay as usual. Nothing turns on until `SIDEBOARD_RELAY_EDGE_ZONE` is set.
 2. **Route 53 zone:** create a public hosted zone `mac.sideboard.build` ($0.50/month) and note its zone ID and four name servers.

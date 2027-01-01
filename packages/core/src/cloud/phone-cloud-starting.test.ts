@@ -18,6 +18,7 @@ import { startFakeSprites } from './testing/fake-sprites-http.js';
 import { approveAsOwner } from './testing/flows.js';
 import { mirrorMac } from './testing/mirror-mac.js';
 import { seedSignIn } from './testing/sign-in.js';
+import { ownerMacOnline } from './host/host-mirror-ops.js';
 
 /**
  * A new chat from the phone that has not started says why (§25.7, C11): the
@@ -197,6 +198,8 @@ describe('a new chat that has not started says why', { timeout: 90_000 }, () => 
     await mirror.pass();
     await eventually(async () => (await t.refresh(), Boolean(t.app.view().mirror.projects?.length)), 'the project');
     t.mac.close();
+    // While the host still counts the Mac on, the phone gives the start up to it.
+    await eventually(() => !ownerMacOnline(stack!.host), 'the host to see the Mac gone');
     // The pool refuses creates outright until it has read the platform once.
     await eventually(() => pool.ready, 'the pool');
     return { pool, projectId: t.app.view().mirror.projects![0]!.id };

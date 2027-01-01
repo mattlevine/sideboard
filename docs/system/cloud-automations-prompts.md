@@ -1,6 +1,6 @@
 # Prompt automations in the person's cloud
 
-**Nothing is switched on:** no shipped host lists `prompt-automations` (`PROMPT_AUTOMATIONS_FEATURE`), so no Mac sends anything about a prompt automation and no screen shows the switch; the feature stays off until its last slice. The cloud host's side, the workspace's and the Mac's are built ([The cloud host](#the-cloud-host), [In the workspace](#in-the-workspace), [cloud-automations-mac.md](cloud-automations-mac.md)). Every approval arms after its [trial run](#the-trial-run).
+**Listed, and off for every automation.** A shipped host lists `prompt-automations` (`PROMPT_AUTOMATIONS_FEATURE`) where it can run them, so the switch shows; nothing about an automation is sent until the person turns it on ([Going live](#going-live)). The cloud host's side, the workspace's and the Mac's are built ([The cloud host](#the-cloud-host), [In the workspace](#in-the-workspace), [cloud-automations-mac.md](cloud-automations-mac.md)). Every approval arms after its [trial run](#the-trial-run).
 
 Command automations can already run in the person's cloud ([cloud-automations-sandbox.md](cloud-automations-sandbox.md)). This is the same choice for prompt automations: the switch **Continue in cloud when the Mac is closed** (`cloud/automation/cloud-switch.ts`), off by default, on both kinds. The cloud is the backup: the Mac runs an automation while it can.
 
@@ -141,17 +141,33 @@ A `prompt-run` may name the files of its run (`bundle`), sent before it as `run-
 
 - **Mac paths.** Root makes the Mac's home folder at its own path, mounts a new home there and the checkout at the project's path. `HOME` is that folder, so `~` and every path in the job mean what they mean on the Mac. The turn starts in the run's `folder`, which need not be a git repository (Codex is started with `--skip-git-repo-check`).
 - **A new home each run.** Only chat transcripts come with it, so no setting, memory, shell file or program an earlier turn wrote is there. Startup files in the volume's home, and what the agent or the command left in shared folders such as `/tmp`, are removed as their owner, after write permission is given back to the folders.
+- **What setup installs from.** Where the approved command runs in the checkout, the reset removes ignored files and setup runs again, so everything in the volume's home but the chats' transcripts and what was handed over goes first, package stores and caches with it. Otherwise an earlier agent could change, through a store, what the command runs. Such a run downloads its dependencies each time.
 - **Read-only and writable.** Source and instruction files are root's, in sticky folders root holds, so the agent cannot change, rename or replace them. State files are the agent's, or the command's user's when the run has a command. A link in the repository where a folder is needed refuses the run. Root takes one level at a time and never acts by path on anything another user can still swap: an agent's process left running cannot turn a mode or owner change, or a mount, onto a file of the machine's.
 - **State inside the checkout** is what the Mac sends. The next reset puts those paths back first, so it is not stashed as the run's work.
 - **Root's record, not the run's.** Root does this work through one `sudo` rule (`run-folder.js`, the job on stdin) and believes only the record in its own folder. It mounts again after the machine restarts. A lay that fails, or is cut off, is cleared before the next run, whether or not that run has files.
 - **The approved command** runs before the turn as its own user (`sideboard-run`), without a shell, with the attempts and state rules a command automation has on the Mac. It runs once. Its output is given to the agent. The host may add only this machine's trusted CAs, git settings and the connections' stand-ins to its environment: root starts the tracer with it. The workspace's firewall gives that user the agent's ways out of the machine and no other loopback service.
-- **`run-return`** gives the state files only of a turn that counted, and with a command only when the command counted too; otherwise `state` is null. It is all of the state files or none. It also gives the command's record, what the run posted, the turn's last words (`reply`, where they are something to tell), up to 100 paths under the Mac's home that the command or the run's turn looked for and did not find, and `problem`: why the state of a run that counted was not collected. The command's record is written as soon as the command has run, so it can be had from a turn that is still going or never ends. They come from `strace`, so a volume it cannot run on takes no files. The paths were written beside the run and are only names to show. The host asks as the turn ends and gives each part 30 seconds, so a run is collected once and an ask meanwhile waits for that collection. In the image, the largest case (both traces past what is read, the state at its limit) took about 4 seconds on one CPU and 9 on half of one.
+- **`run-return`** gives the state files only of a turn that counted, and with a command only when the command counted too; otherwise `state` is null. It is all of the state files or none. It also gives the command's record, what the run posted, the turn's last words (`reply`, where they are something to tell), up to 100 paths under the Mac's home that the command or the run's turn looked for and did not find, and `problem`: why the state of a run that counted was not collected. The command's record is written as soon as the command has run, and a post is kept as it is made, so both can be had from a turn that is still going or never ends, with or without an approved command. That is when a run cut off at its time limit is asked. They come from `strace`, so a volume it cannot run on takes no files. The paths were written beside the run and are only names to show. The host asks as the turn ends and gives each part 30 seconds, so a run is collected once and an ask meanwhile waits for that collection. In the image, the largest case (both traces past what is read, the state at its limit) took about 4 seconds on one CPU and 9 on half of one.
 - **A sealed run** turns off web search and fetch in Claude Code and web search in Codex, and refuses `present_artifact`. Another agent is refused: its web tools are not turned off. A workspace is sealed or open as its boot says, and refuses files of the other kind.
 
-### Required before switch-on
+## Going live
 
-- **What setup leaves for the command.** Package stores and caches in the volume's home survive a reset and setup, and dependencies installed from them are carried between runs, so an earlier agent can change what the approved command runs. `~/.config/pnpm` is removed with the other startup files; the stores and caches are not.
-- **A real Sprite check** of the root `sudo` rule, the mounts and `strace`. `checkTrace` traces as the agent, but only a real machine shows that it and the turns can. Also of a sealed run: the Sprite's policy with the link to the host under it, the model gate with a signed-in agent, and the vendors' CLIs against the real APIs.
+In this order:
+
+1. **Release the desktop app** (`/release`). The release publishes the cloud host and workspace bundles as well as the app.
+2. **Deploy the relay** ([deploy.md](deploy.md)). Runs and their pushes work through the relay as it was, but the relay serves the public site, and the approval screen's **What this does** opens a section of it that is published only by a deploy. The same deploy carries any relay change not yet live. There is no separate site deploy.
+3. **`sideboard cloud upgrade`**, from a Mac on that release. It moves the cloud host to the release and builds the new workspace and automation templates from the release's bundles. It needs no Docker unless `SIDEBOARD_SPRITES_BUNDLE` or `SIDEBOARD_SPRITES_HOST_BUNDLE` points at a bundle built from source. The host must be a Sprites one with cloud workspaces; if the upgrade says cloud automations were not set up, run it again before going on.
+4. **Check the phone** has cloud alerts on and that Settings → Cloud shows the agent signed in.
+5. **Switch one automation on**, read the screen, approve, and wait for the trial run to pass. Every other automation stays as it was.
+
+### What only real hardware and real vendors can show
+
+Everything here is tested against stand-ins (`cloud/cloud-prompt-first-cut.test.ts` from end to end: real relay, host, Sprites pool, workspace host, egress proxy, run folder and phone session; fake Sprites, vendors and Expo; a stand-in agent). Not yet seen:
+
+- **A real Sprite**: the root `sudo` rule, the bind mounts and `strace` (`checkTrace` traces as the agent, but only a real machine shows that it and the turns can), a restart dropping the mounts, and how long a wake, the reset and setup take inside a run's time limit.
+- **A sealed run there**: the Sprite's network policy with the link to the host under it, the model gate with a signed-in Claude or Codex, and DNS and TLS through the egress proxy as the approved command's own user.
+- **The real vendors**: the `vercel` and `supabase` CLIs against the real APIs, a metrics or log query naming more than one project ([Keys and the sealed network](#keys-and-the-sealed-network)), and the read-only wrapper on a query against the person's own database.
+- **A real agent's trial**: whether it calls `automation_trial_found` honestly, and does the job's own steps. With no approved command nothing else checks what it did.
+- **A real phone and a closed lid**: the push arriving, and the Mac handing over by sleeping rather than quitting.
 
 ## The trial run
 
@@ -193,9 +209,9 @@ The reply is the automation's `HostPromptRow`. **The result** is that row's `tri
 
 ## The cloud host
 
-Built, and reached where the host lists both features (`CloudHostOptions.lists`; tests set it).
+Reached where the host lists both features (`CloudHostOptions.lists`).
 
-- **Not listed yet.** `shippedHostLists()` leaves `prompt-automations` out, so no shipped host takes an upload or fires one. The last slice adds it.
+- **Listed.** `shippedHostLists()` has `prompt-automations` beside `automations`. `serve` drops both on a host deployed without the automations' template and token, and `connections` is not listed.
 - **A command automation under the same id.** A prompt approval, paused or not, gives way to a command grant the host holds under its id (the Mac removes a grant once its schedule is no longer a command). The row says `it is a command automation now`.
 - **Switched off during a run.** `holds` stays true until the run's end has been told, so it goes to the prompt side.
 - **Workspace shape.** `workspaceShape` (`host-prompt-automation-workspace.ts`) is the one place a run's kind and repository are chosen.
@@ -229,7 +245,7 @@ The owner is told from what the machine recorded, so an agent that says nothing 
 
 ## Keys and the sealed network
 
-Built, and like the rest reached only where the host lists `prompt-automations`. It needs no `connections` listing: a run's tokens are its approval's own.
+Reached only where the host lists `prompt-automations`. It needs no `connections` listing: a run's tokens are its approval's own.
 
 ### A run's vendor requests
 

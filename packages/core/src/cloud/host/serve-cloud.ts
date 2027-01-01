@@ -1,6 +1,7 @@
 import { AUTOMATIONS_FEATURE } from '../automation/types.js';
 import { CloudHost, type CrashPoint } from './cloud-host.js';
 import { shippedHostLists } from './host-options.js';
+import { PROMPT_AUTOMATIONS_FEATURE } from '../automation/prompt-types.js';
 import { CloudHostStore, parseVaultKey } from './host-store.js';
 import { HostWorkspaces } from './host-workspaces.js';
 import { WorkspacePoolManager, type PoolConfig, type PoolLimits } from './host-pool.js';
@@ -137,8 +138,8 @@ export function startCloudHostFromEnv(env: NodeJS.ProcessEnv = process.env, log:
     ...(ownerSecret ? { ownerSecret } : {}),
     label: env.SIDEBOARD_CLOUD_LABEL?.trim() || 'Cloud',
     log,
-    // Automations are listed only by a host that can also run them: `deploy` built their template and token.
-    lists: shippedHostLists().filter((name) => name !== AUTOMATIONS_FEATURE || !!(spritesEnv?.automations && spritesTokens.automation && spritesTokens.host && spritesTokens.fork)),
+    // Automations, of either kind, are listed only by a host that can also run them: `deploy` built their template and token.
+    lists: spritesEnv?.automations && spritesTokens.automation && spritesTokens.host && spritesTokens.fork ? shippedHostLists() : shippedHostLists().filter((name) => name !== AUTOMATIONS_FEATURE && name !== PROMPT_AUTOMATIONS_FEATURE),
     ...(testCrash ? { crashAt: testCrash } : {}),
   });
   log(`cloud host ${host.identity.publicKey} (${host.binding}${host.locked ? ', locked' : ''}); connecting to the relay`);

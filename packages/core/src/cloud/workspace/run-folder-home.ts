@@ -41,6 +41,9 @@ const STARTUP_FILES = [
   '.curlrc',
 ];
 
+/** Where the chats' transcripts and what was handed over are; everything else in `/work/home` may be a tool's store. */
+const KEPT_IN_HOME = new Set(['.claude', '.codex', '.sideboard']);
+
 const CARRIED_FILE_BYTES = 64 * 1024 * 1024;
 
 const isFolder = (path: string): boolean => statOrNull(path)?.isDirectory() === true;
@@ -126,7 +129,7 @@ export function freshHome(sys: RunSys): void {
  * run's home. Each is removed as its owner: root would follow a link swapped in
  * on the way.
  */
-export function sweep(sys: RunSys): void {
+export function sweep(sys: RunSys, stores = false): void {
   if (isFolder(sys.workHome)) {
     for (const rel of STARTUP_FILES) {
       const parts = rel.split('/');
@@ -134,6 +137,8 @@ export function sweep(sys: RunSys): void {
       if (parts.length === 2 && !isFolder(join(sys.workHome, parts[0]!))) continue;
       if (statOrNull(join(sys.workHome, rel))) sys.removeAs(sys.agent, join(sys.workHome, rel));
     }
+    // Setup installs again from nothing: a package store an earlier turn wrote would choose what the command runs.
+    if (stores) for (const name of names(sys.workHome)) if (!KEPT_IN_HOME.has(name)) sys.removeAs(sys.agent, join(sys.workHome, name));
   }
   for (const dir of sys.shared) {
     for (const name of names(dir)) {
