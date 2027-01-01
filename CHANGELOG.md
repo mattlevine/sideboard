@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.404] - 2026-12-31
+
+The cloud parts need `sideboard cloud upgrade` on your cloud host, from a Mac on this release. No new phone build is needed. The new phone alerts arrive with this release’s Sideboard relay update.
+
+- **Prompt automations can continue in your cloud when your Mac is closed.** A saved prompt automation now has **Continue in cloud when the Mac is closed**, off until you turn it on. Sideboard works out what a run uses (the prompt, files, database queries and sites), shows you the list, and copies nothing until you approve it in the app. A run can use your Vercel or Supabase token when the job reads them, held by your cloud host. Your cloud makes a trial run before the automation runs on its own. A run with something to say alerts your phone and waits in **Needs you**, and its state and chat come home when your Mac is back. Needs a cloud host on Fly Sprites, upgraded.
+- **Cloud setup no longer needs Docker.** `sideboard cloud deploy` and `upgrade` download the bundles this release publishes, and check each against the release’s image before using it.
+- **Your phone can be alerted about changes to your account:** a new sign-in or sign-in method, a Mac or phone added or removed, a cloud host removed or locked. Your cloud’s alerts, including an automation’s, now reach your phone.
+- **The Lead’s activity shows on its sidebar item:** working, unread, needs input and failed, as on other chats.
+- **`sideboard cloud records`** prints what this Mac holds about your cloud as JSON. It contacts nothing and writes nothing.
+- **Shorter text in the app.** Cloud cards, settings and tooltips keep what you need to decide, and link to the website for the rest.
+- **Fixed: a prompt automation is recorded when its turn ends,** so a failed run shows in its history and, after three in a row, in **Needs you**.
+- **Fixed: files attached to a cloud chat now reach the agent,** as on your Mac.
+- **Fixed: an agent waiting on a long job now gets every line of its output.**
+
 ## [0.1.403] - 2026-12-29
 
 The phone parts come with the new iOS build. The cloud parts need `sideboard cloud upgrade` on your cloud host. Phone alerts from your cloud, including an automation’s, also need a Sideboard relay update that is not live yet: until it is, your phone gets none of them.
