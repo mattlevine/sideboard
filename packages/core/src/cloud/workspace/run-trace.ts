@@ -66,15 +66,18 @@ const LOOKED_FOR_FOLDERS = new Set(['.git', 'node_modules', '__pycache__', '.cac
 const LOOKED_FOR_NAMES = new Set(
   (
     '.gitconfig .gitattributes .gitignore .gitmodules package.json package-lock.json pnpm-workspace.yaml tsconfig.json jsconfig.json bunfig.toml .bunfig.toml ' +
-    'pyvenv.cfg claude.md claude.local.md agents.md agents.override.md .mcp.json .claude.json .npmrc .yarnrc .yarnrc.yml .netrc .curlrc .ripgreprc .rgignore .ignore .hgrc ' +
+    'pyvenv.cfg claude.md claude.local.md agents.md agents.override.md .mcp.json .claude.json connector-downloads .npmrc .yarnrc .yarnrc.yml .netrc .curlrc .ripgreprc .rgignore .ignore .hgrc ' +
     '.bashrc .bash_profile .bash_login .profile .zshrc .zshenv .inputrc .editorconfig .nvmrc .node-version .python-version .tool-versions mise.toml .worktreeinclude'
   ).split(' '),
 );
 
 const noise = (rel: string): boolean => {
   const parts = rel.split('/');
-  const name = parts.pop()!.toLowerCase();
-  return parts.some((p) => LOOKED_FOR_FOLDERS.has(p)) || LOOKED_FOR_FOLDERS.has(name) || LOOKED_FOR_NAMES.has(name) || name.endsWith('.pyc');
+  const given = parts.pop()!;
+  const name = given.toLowerCase();
+  if (parts.some((p) => LOOKED_FOR_FOLDERS.has(p)) || LOOKED_FOR_FOLDERS.has(name) || LOOKED_FOR_NAMES.has(name) || name.endsWith('.pyc')) return true;
+  // Claude's copies of its own settings, written beside them; and git's `HEAD`, asked for to see whether a folder is a bare repository.
+  return name.startsWith('.claude.json.') || given === 'HEAD';
 };
 
 export type MissingInput = {

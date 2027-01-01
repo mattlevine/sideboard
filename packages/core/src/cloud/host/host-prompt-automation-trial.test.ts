@@ -123,6 +123,16 @@ describe('asking for a trial run', () => {
     expect((await rowOf(r)).paused).toBe(true);
   });
 
+  it('says what ended a turn that failed, and keeps it out of the journal', async () => {
+    const r = await rig();
+    r.behave = (stand, op) => stand.turn(op, 'failed', undefined, undefined, 'API Error: 403 made up for this test');
+    await ask(r);
+    const trial = await judged(r);
+    expect(trial.state).toBe('failed');
+    expect(trial.why).toContain('the turn ended failed: API Error: 403 made up for this test');
+    expect(JSON.stringify(r.stack.host.journal.all())).not.toContain('made up for this test');
+  });
+
   it('is made once for an approval, and again for the next one', async () => {
     const r = await rig();
     const spec = r.spec();

@@ -9,6 +9,7 @@ import { waitForGithubTrust } from './github-ca.js';
 import type { HarnessCommand } from './harness-launch.js';
 import { noteSignIns } from './model-gate.js';
 import { PromptRunTurns, runEnd, runReply, turnRun, type SendExtras } from './prompt-run.js';
+import { runError } from './prompt-run-wire.js';
 import { RunFolders, runSteps } from './run-folder.js';
 import type { WorkspaceHostOptions } from './workspace-host-options.js';
 import { handover, type Handover } from './handover.js';
@@ -41,8 +42,8 @@ export { DirectSpawner, type AgentProcess, type AgentSpawner } from './agent-spa
 /** A send to an idle chat is answered once its turn starts, or after this long. */
 const TURN_START_WAIT_MS = 10_000;
 
-/** A turn from its start on the runner to its end. */
-type TurnSlot = { turnId: string; launchId: string | null };
+/** A turn from its start on the runner to its end. `secrets`: what its launches were given, kept out of what is said of it. */
+type TurnSlot = { turnId: string; launchId: string | null; secrets: string[] };
 
 export class WorkspaceHost {
   readonly store: WorkspaceStore;
@@ -110,9 +111,11 @@ export class WorkspaceHost {
         if (this.archiving) return Promise.reject(new Error('archiving'));
         return fetchLaunchEnv(opts.target, opts.machineToken, { workspaceId: opts.boot.workspaceId, chatId, harness: opts.boot.harness });
       },
-      launched: (chatId, launchId) => {
+      launched: (chatId, launchId, secrets) => {
         const slot = this.running.get(chatId);
-        if (slot) slot.launchId = launchId;
+        if (!slot) return;
+        slot.launchId = launchId;
+        slot.secrets.push(...secrets);
       },
       launchEnded: (launchId) => this.send({ type: 'launch-ended', launchId }),
       signInRejected: (launchId) => this.send({ type: 'sign-in-rejected', launchId }),
@@ -258,7 +261,7 @@ export class WorkspaceHost {
         }
         if (!this.resumed && !this.archiving) {
           this.resumed = true;
-          this.inOrder(() => this.resume());
+          this.inOrder(() => this.chats.resume(this.store.allChats()));
         }
         return;
       }
@@ -333,20 +336,6 @@ export class WorkspaceHost {
     this.opChain = this.opChain.then(fn).catch((err) => this.say(`operation: ${(err as Error).message}`));
   }
 
-  /** At the first welcome: queued messages start again, including one committed but not yet queued when the machine stopped. */
-  private async resume(): Promise<void> {
-    this.chats.resume();
-    for (const chat of this.store.allChats()) {
-      if (chat.state !== 'open') continue;
-      const queued = this.chats.queued(chat.chatId);
-      for (const item of chat.queue) {
-        const i = queued.indexOf(item.text);
-        if (i >= 0) queued.splice(i, 1);
-        else await this.chats.send(chat.chatId, chat.title, item.text, item.run);
-      }
-    }
-  }
-
   /** Every operation is decided here (workspace-ops.ts). */
   private onOp(op: Record<string, unknown>): Promise<void> {
     return applyOp(
@@ -394,7 +383,7 @@ export class WorkspaceHost {
 
   private onTurnStarted(chatId: string, prompt: string): void {
     const turnId = newId('t_');
-    this.running.set(chatId, { turnId, launchId: null });
+    this.running.set(chatId, { turnId, launchId: null, secrets: [] });
     this.idleSince = null;
     this.forward(
       this.store.commit(() => {
@@ -417,11 +406,13 @@ export class WorkspaceHost {
     this.asks.turnEnded(chatId);
     const killed = this.killedTurns.delete(slot.turnId);
     const state = killed ? 'killed' : wasStopped || exitCode === null ? 'stopped' : exitCode === 0 ? 'done' : 'failed';
+    // Only a run's end carries why it failed: nobody is at its chat to read it.
+    const error = state === 'failed' ? runError(this.chats.failure(chatId) ?? '', slot.secrets) : '';
     this.forward(
       this.store.commit(() => {
         const chat = this.store.chat(chatId)!;
         const t = chat.turns.find((x) => x.turnId === slot.turnId);
-        if (t) Object.assign(t, { state, endedAt: this.now(), exitCode, ...(slot.launchId ? { launchId: slot.launchId } : {}) }, runReply(t, state, this.store.messages(chatId)));
+        if (t) Object.assign(t, { state, endedAt: this.now(), exitCode, ...(slot.launchId ? { launchId: slot.launchId } : {}) }, runReply(t, state, this.store.messages(chatId), error, slot.secrets));
         this.store.upsertChat(chat);
         return { events: [['turn', { chatId, turnId: slot.turnId, state, planMode: this.chats.planMode(chatId), ...runEnd(t) }]] };
       }),

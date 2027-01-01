@@ -22,6 +22,8 @@ import { DirectSpawner, type AgentSpawner } from './workspace/workspace-host.js'
 
 const RUN_TEXT = '[Scheduled: Morning notes]\nSummarize yesterday’s commits.';
 const MAC_PATH = '/Users/alex/code/widgets';
+/** A key shorter than a log’s masking bothers with. */
+const SHORT_SECRET = 'zq9-k';
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
 
@@ -62,9 +64,9 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     stack = await startCloudStack();
     const { mac } = await approveAsOwner(stack);
     const secret = (project: string, name: string, confirmed: boolean) => ({ id: `env:${project || 'all'}:${name}`, project, name, kind: 'env' as const, version: 1, value: `made-up-${name}`, cloudOnly: confirmed, cloudOnlyConfirmed: confirmed });
-    await pushSecrets(mac, [secret('/a', 'WIDGET_TOKEN', true), secret('/a', 'UNCONFIRMED_TOKEN', false), secret('/b', 'OTHER_PROJECT_TOKEN', true), secret('', 'SHARED_TOKEN', true), secret('/a', 'VERCEL_TOKEN', true), secret('', 'SUPABASE_ACCESS_TOKEN', true)]);
+    await pushSecrets(mac, [secret('/a', 'WIDGET_TOKEN', true), secret('/a', 'UNCONFIRMED_TOKEN', false), secret('/b', 'OTHER_PROJECT_TOKEN', true), secret('', 'SHARED_TOKEN', true), secret('/a', 'VERCEL_TOKEN', true), secret('', 'SUPABASE_ACCESS_TOKEN', true), { ...secret('/a', 'SHORT_KEY', true), value: SHORT_SECRET }]);
     // The approval the host holds for this run names every key here, so what keeps one out is one of the other rules.
-    holdApproval(stack, mac, { id: 'p1', projectId: '/a', projectKeys: ['WIDGET_TOKEN', 'UNCONFIRMED_TOKEN', 'OTHER_PROJECT_TOKEN', 'SHARED_TOKEN'] });
+    holdApproval(stack, mac, { id: 'p1', projectId: '/a', projectKeys: ['WIDGET_TOKEN', 'UNCONFIRMED_TOKEN', 'OTHER_PROJECT_TOKEN', 'SHARED_TOKEN', 'SHORT_KEY'] });
     ws = await startWorkspaces(stack);
     // How each turn ended, as the workspace sends it: what the host then journals of it is the host's business.
     const ends = new Map<string, Record<string, unknown>>();
@@ -173,6 +175,23 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     expect(promptRunEndOf(body)).toEqual({ run: 'r1', counted: true, reason: null });
   });
 
+  it('leaves nothing counted as queued in a new chat once its first message has started', async () => {
+    const t = await setup();
+    const queued = async (chatId: string) => {
+      await t.mac.catchUp();
+      return t.mac.state.rows![t.m.workspaceId]!.chats[chatId]!.queued;
+    };
+    await t.fire();
+    (await t.turn(1)).finish();
+    await t.ended(1);
+    expect(await queued('run-1')).toBe(0);
+    // A chat the person starts is counted the same way.
+    expect((await workspaceOp(t.mac, t.m.workspaceId, 'send', { chatId: 'mine', text: 'hello' })).view).toBe('applied');
+    (await t.turn(2)).finish();
+    await t.ended(2);
+    expect(await queued('mine')).toBe(0);
+  });
+
   it('does not count a run that says it cannot do its work, and a later message in the chat is no run', async () => {
     const t = await setup();
     await t.fire();
@@ -200,8 +219,11 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
   it('tells the host’s own follow-up to a crashed run that nobody is watching, without offering to mark it', async () => {
     const t = await setup();
     await t.fire();
-    (await t.turn(1)).crash('Working on it.', 'Fatal error: the runner died');
-    expect(promptRunEndOf(await t.ended(1))).toMatchObject({ run: 'r1', counted: false });
+    // The error repeats one of the run’s own keys, which has no shape to know it by.
+    (await t.turn(1)).crash('Working on it.', 'Fatal error: the runner died holding made-up-WIDGET_TOKEN');
+    const end = await t.ended(1);
+    expect(promptRunEndOf(end)).toMatchObject({ run: 'r1', counted: false, reason: expect.stringMatching(/^the turn ended failed: .*the runner died holding \*\*\*/) });
+    expect(JSON.stringify(end)).not.toContain('made-up-WIDGET_TOKEN');
     const next = await t.turn(2);
     const told = next.spec.argv.join('\n');
     expect(told).toContain('Nobody may be watching');
@@ -209,6 +231,36 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     expect(told).not.toContain('automation_cannot_run');
     next.finish();
     expect((await t.ended(2)).promptRun).toBeUndefined();
+  });
+
+  /** A run’s turn fails with these words and this error: what its end says, and the reply the host is to fetch. */
+  const failsWith = async (words: string, error: string) => {
+    const t = await setup();
+    await t.fire();
+    (await t.turn(1)).crash(words, error);
+    const end = await t.ended(1);
+    return { sent: JSON.stringify(end), reply: t.m.host.store.chat('run-1')!.turns[0]!.run!.reply };
+  };
+
+  it('keeps the run’s own keys out of the reply it saves for an alert', async () => {
+    const { reply } = await failsWith('The key is made-up-WIDGET_TOKEN.', 'Fatal error: the runner died');
+    expect(reply).toContain('The key is ***.');
+    expect(reply).not.toContain('made-up-');
+  });
+
+  it('masks a key in an error before the error is cut to length', async () => {
+    // The key lies across the 500th character of the error line.
+    const { sent, reply } = await failsWith('Working on it.', `Fatal error: ${'x'.repeat(470)} made-up-WIDGET_TOKEN`);
+    expect(sent).toContain('Fatal error: xxx');
+    expect(sent).not.toContain('made-up-');
+    expect(reply).not.toContain('made-up-');
+  });
+
+  it('masks a released key however short it is', async () => {
+    const { sent, reply } = await failsWith(`Trying ${SHORT_SECRET} now.`, `Fatal error: ${SHORT_SECRET} was refused`);
+    expect(sent).toContain('*** was refused');
+    expect(reply).toContain('Trying *** now.');
+    expect(`${sent}${reply}`).not.toContain(SHORT_SECRET);
   });
 
   it('takes a run once, only from the cloud host, and never while another chat is working there', async () => {

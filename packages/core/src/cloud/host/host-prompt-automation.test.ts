@@ -9,6 +9,7 @@ import { LABELS, workspacesAppName } from '../fly/fly-workspaces.js';
 import { USES_NOTHING } from '../testing/run-uses-fixture.js';
 import { takeoverLimits } from './machine-registry.js';
 import { promptRunsOf, STILL_WAITING } from './host-prompt-automation-run.js';
+import { alertsOf } from './host-automation-alerts.js';
 
 /** A switched-on prompt automation fires in the cloud (docs/system/cloud-automations-prompts.md). */
 
@@ -199,6 +200,19 @@ describe('a run that does not count', () => {
     expect(r.pushed).toContain('alert');
     // A model's words stay out of the plaintext journal.
     expect(JSON.stringify(r.stack.host.journal.all())).not.toContain('the script it names');
+  });
+
+  it('is said with the turn’s own error, which the journal never holds', async () => {
+    const r = await rig();
+    r.behave = (stand, op) => stand.turn(op, 'failed', undefined, undefined, 'API Error: 403 made up for this test');
+    await r.put();
+    r.pass(2 * HOUR);
+    await until(() => r.runsOf().length === 1, 5000, 'the run');
+    const why = 'the turn ended failed: API Error: 403 made up for this test';
+    expect(r.runsOf()[0]).toMatchObject({ ok: false, error: why });
+    expect(r.alerts()).toMatchObject([{ kind: 'alert', title: 'Morning notes did not run' }]);
+    expect(alertsOf(r.stack.host).store.body(r.alerts()[0]!.id)!.text).toBe(why);
+    expect(JSON.stringify(r.stack.host.journal.all())).not.toContain('made up for this test');
   });
 
   it('is stopped at its time limit', async () => {

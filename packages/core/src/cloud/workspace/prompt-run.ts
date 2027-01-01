@@ -1,7 +1,7 @@
 import { maskTokens } from '../github/credentials.js';
 import { normalizeThinkingEffort, type ThinkingEffort } from '../../types/thinking-effort.js';
 import { PROMPT_ATTACHMENTS_MAX, type PromptAttachment } from '../automation/prompt-types.js';
-import { CANNOT_RUN_MAX_CHARS, PROMPT_RUN_PRINCIPAL, quietRun, RUN_POST_MAX_CHARS, type PromptRunEnd, type PromptRunPayload, type PromptRunTrial, type RunLoud } from './prompt-run-wire.js';
+import { CANNOT_RUN_MAX_CHARS, maskRunText, PROMPT_RUN_PRINCIPAL, quietRun, RUN_POST_MAX_CHARS, type PromptRunEnd, type PromptRunPayload, type PromptRunTrial, type RunLoud } from './prompt-run-wire.js';
 import { hasNoCheckout, type WorkspaceBoot, type WorkspaceEvent } from './wire.js';
 import type { OpContext } from './workspace-ops.js';
 import type { Chat, QueuedSend, Turn, WorkspaceStore, WsReceipt } from './workspace-store.js';
@@ -23,7 +23,7 @@ export type ChatSettings = { model: string | null; effort: ThinkingEffort | null
  * `shown`: it presented something. `loud` and `reply`: what its turn ended with,
  * where that is something to tell (`PromptRunEnd.loud`).
  */
-export type TurnRun = { id: string; reset?: true; files?: string; cannot?: string; postsTo?: string; posted?: string; shown?: true; loud?: RunLoud; reply?: string; trial?: PromptRunTrial };
+export type TurnRun = { id: string; reset?: true; files?: string; cannot?: string; error?: string; postsTo?: string; posted?: string; shown?: true; loud?: RunLoud; reply?: string; trial?: PromptRunTrial };
 
 /** A run still waiting for its turn, with what its message is started with. */
 export type QueuedRun = TurnRun & { settings: ChatSettings; attachments: PromptAttachment[] };
@@ -115,7 +115,8 @@ export function applyPromptRun(
   };
   return {
     after,
-    events: [...(created ? ([['row', ctx.row(chat)]] as OpOutcome['events']) : []), ['send', { chatId, opId: op.opId, queued: busy, askedBy: 'person' }]],
+    // A new chat’s message is counted by the `send` after it, which says whether it waits.
+    events: [...(created ? ([['row', { ...ctx.row(chat), queued: 0 }]] as OpOutcome['events']) : []), ['send', { chatId, opId: op.opId, queued: busy, askedBy: 'person' }]],
     receipt: receipt('applied', { queued: busy }),
   };
 }
@@ -127,23 +128,25 @@ export function turnRun(sent: QueuedSend | undefined): { run?: TurnRun } {
   return { run: { id, ...(reset ? { reset } : {}), ...(files ? { files } : {}), ...(postsTo ? { postsTo } : {}), ...(trial ? { trial } : {}) } };
 }
 
-/** What a run's turn ended with, kept on it as it ends, where that is something to tell. */
-export function runReply(turn: Turn, state: Turn['state'], messages: readonly { role: string; text: string }[]): { run?: TurnRun } {
-  const { run } = turn;
-  // A trial tells nobody anything.
-  if (!run || run.trial) return {};
+/** What a run's turn ended with, kept on it as it ends, where that is something to tell. `error`: why it failed. `secrets`: its launches'. */
+export function runReply(turn: Turn, state: Turn['state'], messages: readonly { role: string; text: string }[], error?: string, secrets: readonly string[] = []): { run?: TurnRun } {
+  if (!turn.run) return {};
+  const failed = state === 'failed' && !turn.run.cannot && Boolean(error);
+  const run = failed ? { ...turn.run, error: error! } : turn.run;
+  // A trial tells nobody anything; why it failed is its result.
+  if (run.trial) return failed ? { run } : {};
   const reply = [...messages].reverse().find((m) => m.role === 'agent' && m.text.trim())?.text;
   // A turn that failed is told as a failure: of its words, only what is more than “OK”.
   if (quietRun({ done: true, shown: run.shown === true, reply })) return { run };
-  if (reply !== undefined) return { run: { ...run, loud: 'words', reply: maskTokens(reply).slice(0, RUN_POST_MAX_CHARS) } };
+  if (reply !== undefined) return { run: { ...run, loud: 'words', reply: maskRunText(reply, secrets).slice(0, RUN_POST_MAX_CHARS) } };
   return state === 'done' && !run.cannot ? { run: { ...run, loud: 'none' } } : { run };
 }
 
 /** What a run's turn adds to the body of the event that ends it. */
 export function runEnd(turn: Turn | undefined): { promptRun?: PromptRunEnd } {
   if (!turn?.run) return {};
-  const { id, cannot, loud, trial } = turn.run;
-  return { promptRun: { run: id, ...(cannot ? { cannot } : {}), ...(loud ? { loud } : {}), ...(trial ? { trial } : {}) } };
+  const { id, cannot, error, loud, trial } = turn.run;
+  return { promptRun: { run: id, ...(cannot ? { cannot } : {}), ...(error ? { error } : {}), ...(loud ? { loud } : {}), ...(trial ? { trial } : {}) } };
 }
 
 /** The running turn of a chat: the last one, while it runs. */

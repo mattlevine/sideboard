@@ -181,11 +181,11 @@ export class Stand {
   }
 
   /** `trial`: what a trial run's turn says of itself; a trial's is marked as one, as a workspace marks it. */
-  turn(op: RunOp, state: string, cannot?: string, trial: PromptRunTrial | undefined = op.payload.trial ? {} : undefined): void {
+  turn(op: RunOp, state: string, cannot?: string, trial: PromptRunTrial | undefined = op.payload.trial ? {} : undefined, error?: string): void {
     this.chats.set(op.payload.chatId, state);
     const { says } = this.rig;
     const ending = state === 'running' ? {} : says ? { loud: 'words' } : says === '' && state === 'done' && !cannot ? { loud: 'none' } : {};
-    this.event('turn', { chatId: op.payload.chatId, turnId: `t_${op.payload.run.slice(-8)}`, state, promptRun: { run: op.payload.run, ...(cannot ? { cannot } : {}), ...ending, ...(trial ? { trial } : {}) } });
+    this.event('turn', { chatId: op.payload.chatId, turnId: `t_${op.payload.run.slice(-8)}`, state, promptRun: { run: op.payload.run, ...(cannot ? { cannot } : {}), ...(error ? { error } : {}), ...ending, ...(trial ? { trial } : {}) } });
   }
 
   ask(op: RunOp): void {

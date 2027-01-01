@@ -10,6 +10,8 @@ import type { AgentEvent, MessagePart, Thread } from '../../types/thread.js';
 import type { PlaceEnvFiles } from '../env-files/place.js';
 import type { SetupRun } from './setup.js';
 import { setupCard } from './setup-card.js';
+import { maskRunText } from './prompt-run-wire.js';
+import { isRunSecret, secretsOf } from './setup-env.js';
 import { normalizeParseResult } from '../../agents/message-parts.js';
 import type { AgentProcess, AgentSpawner } from './agent-spawner.js';
 import { continuedProcess, laterToolIds } from './continued-process.js';
@@ -46,7 +48,8 @@ export type CloudSpawnDeps = {
   launchEnv(chatId: string): Promise<LaunchEnvResponse>;
   /** S4: what makes the harness trust the egress proxy for GitHub; empty where none intercepts it. */
   githubTrust(): Promise<Record<string, string>>;
-  launched(chatId: string, launchId: string): void;
+  /** `secrets`: what the launch was given, to keep out of anything said about its turn. */
+  launched(chatId: string, launchId: string, secrets: string[]): void;
   /** C4: writes the launch's env files before the harness starts (env-files/place.ts). */
   placeEnvFiles?: PlaceEnvFiles | undefined;
   /** A prompt run's reset, before setup: resolves with what to tell the agent; throws when the run cannot start. */
@@ -77,6 +80,24 @@ const DRAIN_MS = 2_000;
 /** A turn of a stopping host never settles: the next boot marks it stopped. */
 const NEVER = new Promise<AgentTurnOutcome>(() => {});
 
+/** Every secret value this launch carries: what was released, Codex's own tokens, and what reaches its MCP servers. */
+function launchSecrets(launch: LaunchEnvResponse): string[] {
+  const named: [string, unknown][] = [['LAUNCH_TOKEN', launch.bearer]];
+  try {
+    const auth = JSON.parse(launch.env[CODEX_AUTH_ENV] ?? '{}') as { OPENAI_API_KEY?: unknown; tokens?: Record<string, unknown> };
+    named.push(['OPENAI_API_KEY', auth.OPENAI_API_KEY], ...Object.entries(auth.tokens ?? {}));
+  } catch {
+    // Not an auth.json: the whole value is already listed.
+  }
+  for (const server of launch.mcpServers ?? []) {
+    named.push(...Object.entries(server.env ?? {}));
+    for (const [name, v] of Object.entries(server.headers ?? {})) named.push([name, v], [name, v.replace(/^Bearer\s+/i, '')]);
+  }
+  const values = [...secretsOf(launch.env, launch.envFiles, isRunSecret), ...named.flatMap(([name, v]) => (typeof v === 'string' && isRunSecret(name, v) ? [v] : []))];
+  // A value of several lines can be printed a line at a time.
+  return values.flatMap((v) => (v.includes('\n') ? [v, ...v.split('\n').map((line) => line.trim()).filter((line) => line.length >= 8)] : [v]));
+}
+
 const textLine = (line: string): AgentEvent => ({ type: 'stdout', data: `${line}\n` });
 
 const drained = (stream: Readable) => new Promise<void>((resolve) => void stream.once('end', resolve).once('close', resolve).once('error', () => resolve()));
@@ -93,6 +114,9 @@ export async function spawnCloudTurn(
   const { boot, checkoutDir } = deps;
   let launchId: string | null = null;
   let tools: LaunchTools | null = null;
+  let secrets: string[] = [];
+  // A run's error lines are masked as they arrive, since everything after this cuts them to length.
+  const heard = (event: AgentEvent) => onEvent(event.type === 'stderr' && deps.unattended?.(thread.id) ? { ...event, data: maskRunText(event.data, secrets) } : event);
   const ended = () => {
     tools?.close();
     tools = null;
@@ -118,7 +142,8 @@ export async function spawnCloudTurn(
     if (boot.promptAutomation?.sealed && !deps.harness && !SEALABLE_HARNESSES.has(boot.harness)) throw new Error('this agent cannot be kept off the web, so it does not run a sealed automation');
     const launch = await deps.launchEnv(thread.id);
     launchId = launch.launchId;
-    deps.launched(thread.id, launch.launchId);
+    secrets = launchSecrets(launch);
+    deps.launched(thread.id, launch.launchId, secrets);
     // A run gets no Vercel or Supabase token, only the host's stand-ins for the ones its approval names. A run sent
     // into one of the person's workspaces gets that workspace's keys, so those are taken out here.
     if (deps.unattended?.(thread.id)) {
@@ -247,11 +272,11 @@ export async function spawnCloudTurn(
   } catch (err) {
     ended();
     if (deps.dead()) return settled(NEVER);
-    onEvent({ type: 'stderr', data: `Could not start: ${(err as Error).message}` });
+    heard({ type: 'stderr', data: `Could not start: ${(err as Error).message}` });
     return nothing(1);
   }
   // `$file:` arguments are not expanded: the path is the agent's choice and would be read as this user.
-  const finish = collectAgentTurn(thread, proc, parseLine, onEvent, { expandFileRefs: false });
+  const finish = collectAgentTurn(thread, proc, parseLine, heard, { expandFileRefs: false });
   const closed = Promise.all([drained(proc.stdout), drained(proc.stderr)]);
   const done = proc.exit.then(async (exitCode) => {
     let timer: NodeJS.Timeout | undefined;

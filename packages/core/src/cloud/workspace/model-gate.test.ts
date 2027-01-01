@@ -74,6 +74,13 @@ describe('a sealed run’s model calls', () => {
     expect(reason(codex(over))).not.toBeNull();
   });
 
+  it('takes Claude’s cache check, which names the reply before, and nothing else in it', () => {
+    for (const diagnostics of [{}, { previous_message_id: null }, { previous_message_id: 'msg_made_up' }]) expect(reason(claude({ diagnostics }))).toBeNull();
+    for (const diagnostics of [null, 'msg_made_up', { previous_message_id: { type: 'url' } }, { previous_message_id: 'x'.repeat(201) }, { url: 'https://example.net' }]) {
+      expect(reason(claude({ diagnostics })), JSON.stringify(diagnostics)).toContain('diagnostics');
+    }
+  });
+
   it('refuses a tool declared inside a message, and any kind of content not listed', () => {
     const fetchTool = { type: 'tool_definition', definition: { type: 'web_fetch_20260318', name: 'web_fetch' } };
     const sent = (content: unknown, extra: Record<string, unknown> = {}) => reason(judge('api.anthropic.com', '/v1/messages', { model: 'm', messages: [{ role: 'system', content, ...extra }] }));

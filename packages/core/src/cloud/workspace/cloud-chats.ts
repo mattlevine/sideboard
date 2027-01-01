@@ -11,6 +11,7 @@ import { envPlacer } from '../env-files/place.js';
 import type { AskDesk } from './ask-desk.js';
 import { spawnCloudTurn, type CloudSpawnDeps } from './cloud-spawn.js';
 import type { ChatSettings, SendExtras } from './prompt-run.js';
+import type { Chat } from './workspace-store.js';
 import { cloudAutonomy } from './harness-launch.js';
 import { CLOUD_HARNESSES, isCloudHarnessId } from '../harnesses.js';
 import { ReplyLog } from './reply-log.js';
@@ -192,9 +193,36 @@ export class CloudChats {
     });
   }
 
-  /** Once the cloud host answers: queues not parked by a stop start again, as after a restart of the Mac app. */
-  resume(): void {
+  /**
+   * At the first welcome: queues not parked by a stop start again, as after a
+   * restart of the Mac app, and so does a message the workspace committed but
+   * had not yet queued when the machine stopped.
+   */
+  async resume(kept: readonly Chat[]): Promise<void> {
     this.scope(() => this.orchestrator.adoptPersistedQueues());
+    for (const chat of kept) {
+      if (chat.state !== 'open') continue;
+      const queued = this.queued(chat.chatId);
+      for (const item of chat.queue) {
+        const i = queued.indexOf(item.text);
+        if (i >= 0) queued.splice(i, 1);
+        else await this.send(chat.chatId, chat.title, item.text, item.run);
+      }
+    }
+  }
+
+  /**
+   * Why the turn that just ended in this chat failed, in the record's words: the
+   * error beside the reply, or the last paragraph of the reply, where the harness's
+   * own error is. Null: it says nothing.
+   */
+  failure(chatId: string): string | null {
+    return this.scope(() => {
+      const thread = readThread(chatId);
+      const last = thread?.messages.at(-1);
+      const said = last?.role === 'agent' ? last.text.trim().split(/\n{2,}/).at(-1) : undefined;
+      return thread?.lastError?.trim() || said || null;
+    });
   }
 
   planMode(chatId: string): boolean {
