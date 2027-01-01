@@ -197,6 +197,20 @@ export class CloudChats {
     this.scope(() => this.orchestrator.adoptPersistedQueues());
   }
 
+  /**
+   * Why the turn that just ended in this chat failed, in the record's words: the
+   * error beside the reply, or the last paragraph of the reply, where the harness's
+   * own error is. Null: it says nothing.
+   */
+  failure(chatId: string): string | null {
+    return this.scope(() => {
+      const thread = readThread(chatId);
+      const last = thread?.messages.at(-1);
+      const said = last?.role === 'agent' ? last.text.trim().split(/\n{2,}/).at(-1) : undefined;
+      return thread?.lastError?.trim() || said || null;
+    });
+  }
+
   planMode(chatId: string): boolean {
     return this.scope(() => Boolean(readThread(chatId)?.planMode));
   }

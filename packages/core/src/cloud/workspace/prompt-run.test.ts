@@ -11,6 +11,7 @@ import { attachmentBlock } from '../../composer/attachment-block.js';
 import { DirectSpawner } from './agent-spawner.js';
 import { linkMacPath, macPathScript, macPathSegments } from './mac-path.js';
 import { parsePromptRun, PromptRunTurns, resetsCheckout } from './prompt-run.js';
+import { promptRunEndOf, runError, RUN_ERROR_MAX_CHARS } from './prompt-run-wire.js';
 import { resetCheckout, resetNote } from './reset-checkout.js';
 import { WORKSPACE_SPEAKS } from './wire.js';
 import type { WorkspaceStore } from './workspace-store.js';
@@ -212,5 +213,32 @@ describe('a run as it arrives', () => {
   it('puts its attachments in the prompt by content, naming where each was on the Mac', () => {
     expect(attachmentBlock([])).toBe('');
     expect(attachmentBlock([{ name: 'notes.md', kind: 'file', content: 'made up', path: '.context/notes.md' }])).toContain('On the person’s Mac: `.context/notes.md`\n\nmade up');
+  });
+});
+
+describe('what ended a run’s turn', () => {
+  // Made up, and put together so that no scanner takes one for a key.
+  const model = ['sk', 'ant', 'made-up-0123456789'].join('-');
+  const jwt = ['eyJhbGciOiJub25lIn0', 'eyJzdWIiOiJub2JvZHkifQ', 'bm90LXJlYWw'].join('.');
+
+  it('is kept with the launch’s secrets and anything shaped like a key masked, on one line, and bounded', () => {
+    const held = 'connected-token-with-no-shape';
+    const said = runError(`API Error: 401\nfor ${held} and ${model}, \u0007Bearer abc.def-ghij and ${jwt}`, [held]);
+    expect(said).toBe('API Error: 401 for *** and ***, Bearer *** and ***');
+    // A secret that holds another goes whole.
+    expect(runError('abcdefgh-and-more', ['abcdefgh', 'abcdefgh-and-more'])).toBe('***');
+    // Masked before it is cut, so no half of a key is left at the end.
+    const long = runError(`${'x'.repeat(RUN_ERROR_MAX_CHARS - 5)} ${model} and more`);
+    expect(long).toHaveLength(RUN_ERROR_MAX_CHARS);
+    expect(long).not.toContain('sk-');
+  });
+
+  it('is said after how it ended, masked again by whoever reads it, and only for a turn that failed', () => {
+    const end = (state: string, extra: Record<string, unknown>) => promptRunEndOf({ state, promptRun: { run: 'r1', ...extra } })!.reason;
+    expect(end('failed', { error: `it broke on ${model}` })).toBe('the turn ended failed: it broke on ***');
+    expect(end('failed', {})).toBe('the turn ended failed');
+    expect(end('failed', { error: 'x', cannot: 'a script is missing' })).toBe('a script is missing');
+    expect(end('cancelled', { error: 'x' })).toBe('the turn ended cancelled');
+    expect(end('done', { error: 'x' })).toBeNull();
   });
 });

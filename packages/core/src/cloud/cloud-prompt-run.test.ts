@@ -173,6 +173,23 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     expect(promptRunEndOf(body)).toEqual({ run: 'r1', counted: true, reason: null });
   });
 
+  it('leaves nothing counted as queued in a new chat once its first message has started', async () => {
+    const t = await setup();
+    const queued = async (chatId: string) => {
+      await t.mac.catchUp();
+      return t.mac.state.rows![t.m.workspaceId]!.chats[chatId]!.queued;
+    };
+    await t.fire();
+    (await t.turn(1)).finish();
+    await t.ended(1);
+    expect(await queued('run-1')).toBe(0);
+    // A chat the person starts is counted the same way.
+    expect((await workspaceOp(t.mac, t.m.workspaceId, 'send', { chatId: 'mine', text: 'hello' })).view).toBe('applied');
+    (await t.turn(2)).finish();
+    await t.ended(2);
+    expect(await queued('mine')).toBe(0);
+  });
+
   it('does not count a run that says it cannot do its work, and a later message in the chat is no run', async () => {
     const t = await setup();
     await t.fire();
@@ -200,8 +217,11 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
   it('tells the host’s own follow-up to a crashed run that nobody is watching, without offering to mark it', async () => {
     const t = await setup();
     await t.fire();
-    (await t.turn(1)).crash('Working on it.', 'Fatal error: the runner died');
-    expect(promptRunEndOf(await t.ended(1))).toMatchObject({ run: 'r1', counted: false });
+    // The error repeats one of the run’s own keys, which has no shape to know it by.
+    (await t.turn(1)).crash('Working on it.', 'Fatal error: the runner died holding made-up-WIDGET_TOKEN');
+    const end = await t.ended(1);
+    expect(promptRunEndOf(end)).toMatchObject({ run: 'r1', counted: false, reason: expect.stringMatching(/^the turn ended failed: .*the runner died holding \*\*\*/) });
+    expect(JSON.stringify(end)).not.toContain('made-up-WIDGET_TOKEN');
     const next = await t.turn(2);
     const told = next.spec.argv.join('\n');
     expect(told).toContain('Nobody may be watching');

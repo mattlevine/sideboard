@@ -138,6 +138,11 @@ describe('a run’s files at their Mac paths', () => {
         miss(at(`${RIG_HOME}/.gitconfig`)),
         miss(at(`${RIG_PROJECT}/node_modules/left-pad/index.js`)),
         miss(at(`${RIG_PROJECT}/CLAUDE.md`)),
+        // The agent’s own: Claude’s copies of its settings, and what it asks of the folder it starts in.
+        miss(at(`${RIG_HOME}/.claude.json.backup`)),
+        miss(at(`${RIG_HOME}/.claude.json.tmp.123.0123456789ab`)),
+        miss(at(`${RIG_PROJECT}/HEAD`)),
+        miss(at(`${RIG_PROJECT}/connector-downloads`)),
         // Listed: the Mac has no such file yet either.
         miss(at(SEEN)),
         miss('/etc/nothing'),

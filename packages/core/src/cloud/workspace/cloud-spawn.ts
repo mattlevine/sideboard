@@ -10,6 +10,7 @@ import type { AgentEvent, MessagePart, Thread } from '../../types/thread.js';
 import type { PlaceEnvFiles } from '../env-files/place.js';
 import type { SetupRun } from './setup.js';
 import { setupCard } from './setup-card.js';
+import { secretsOf } from './setup-env.js';
 import { normalizeParseResult } from '../../agents/message-parts.js';
 import type { AgentProcess, AgentSpawner } from './agent-spawner.js';
 import { continuedProcess, laterToolIds } from './continued-process.js';
@@ -46,7 +47,8 @@ export type CloudSpawnDeps = {
   launchEnv(chatId: string): Promise<LaunchEnvResponse>;
   /** S4: what makes the harness trust the egress proxy for GitHub; empty where none intercepts it. */
   githubTrust(): Promise<Record<string, string>>;
-  launched(chatId: string, launchId: string): void;
+  /** `secrets`: what the launch was given, to keep out of anything said about its turn. */
+  launched(chatId: string, launchId: string, secrets: string[]): void;
   /** C4: writes the launch's env files before the harness starts (env-files/place.ts). */
   placeEnvFiles?: PlaceEnvFiles | undefined;
   /** A prompt run's reset, before setup: resolves with what to tell the agent; throws when the run cannot start. */
@@ -76,6 +78,19 @@ const DRAIN_MS = 2_000;
 
 /** A turn of a stopping host never settles: the next boot marks it stopped. */
 const NEVER = new Promise<AgentTurnOutcome>(() => {});
+
+/** Every secret value this launch carries: what was released, Codex's own tokens, and what reaches its MCP servers. */
+function launchSecrets(launch: LaunchEnvResponse): string[] {
+  const values: unknown[] = [...secretsOf(launch.env, launch.envFiles), launch.bearer];
+  try {
+    const auth = JSON.parse(launch.env[CODEX_AUTH_ENV] ?? '{}') as { OPENAI_API_KEY?: unknown; tokens?: Record<string, unknown> };
+    values.push(auth.OPENAI_API_KEY, ...Object.values(auth.tokens ?? {}));
+  } catch {
+    // Not an auth.json: the whole value is already listed.
+  }
+  for (const server of launch.mcpServers ?? []) for (const v of [...Object.values(server.env ?? {}), ...Object.values(server.headers ?? {})]) values.push(v, v.replace(/^Bearer\s+/i, ''));
+  return values.filter((v): v is string => typeof v === 'string' && v.length >= 8);
+}
 
 const textLine = (line: string): AgentEvent => ({ type: 'stdout', data: `${line}\n` });
 
@@ -118,7 +133,7 @@ export async function spawnCloudTurn(
     if (boot.promptAutomation?.sealed && !deps.harness && !SEALABLE_HARNESSES.has(boot.harness)) throw new Error('this agent cannot be kept off the web, so it does not run a sealed automation');
     const launch = await deps.launchEnv(thread.id);
     launchId = launch.launchId;
-    deps.launched(thread.id, launch.launchId);
+    deps.launched(thread.id, launch.launchId, launchSecrets(launch));
     // A run gets no Vercel or Supabase token, only the host's stand-ins for the ones its approval names. A run sent
     // into one of the person's workspaces gets that workspace's keys, so those are taken out here.
     if (deps.unattended?.(thread.id)) {

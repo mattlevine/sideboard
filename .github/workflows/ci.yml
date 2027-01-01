@@ -178,3 +178,6 @@ jobs:
       # F2: cloud turns ask their person through the same CLIs (questions, permission prompts, plans).
       - name: Cloud asks (real CLIs, fake model server)
         run: pnpm --filter @sideboard-ai/core exec vitest run src/cloud/cloud-ask-cli.test.ts
+      # A sealed run's model gate refuses what it does not know, so it is tried against what the pinned claude sends.
+      - name: Model gate (real CLI, fake model server)
+        run: pnpm --filter @sideboard-ai/core exec vitest run src/cloud/cloud-model-gate-cli.test.ts

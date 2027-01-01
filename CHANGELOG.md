@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+These need `sideboard cloud upgrade` on your cloud host, from a Mac on the release that has them.
+
+- **A sealed cloud run with Claude no longer fails before it starts.** The run’s model gate refused a field the pinned Claude Code sends with every request, so a prompt automation’s trial ended with “the turn ended failed”. Approve the automation again to try it again.
+- **A failed run says why.** The trial’s result and a run’s alert now carry the turn’s own error, with keys and tokens masked.
+- **Fewer false “did not find” files.** Claude’s own settings copies and similar look-ups are no longer reported as your job’s files.
+- **A new cloud chat no longer stays at 1 queued message** after its first message has started.
+
 ## [0.1.404] - 2026-12-31
 
 The cloud parts need `sideboard cloud upgrade` on your cloud host, from a Mac on this release. No new phone build is needed. The new phone alerts arrive with this release’s Sideboard relay update.

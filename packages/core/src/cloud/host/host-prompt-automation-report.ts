@@ -16,14 +16,15 @@ import { COMMAND_FAILED, replyOfRun, sayOfRun } from './host-automation-alerts.j
 import { takeRunReturn } from './host-prompt-automation-folder.js';
 import { promptStore, type PromptRunNote } from './host-prompt-automation-store.js';
 
-/** How a run's turn ended. `said`: the reason is the model's words, not the host's. */
+/** How a run's turn ended. `said`: the reason holds words from the workspace (the model's, or its harness's), not the host's. */
 export type End = NonNullable<ReturnType<typeof promptRunEndOf>> & { said: boolean; loud: RunLoud | null };
 
 export function endOf(body: Record<string, unknown>): End | null {
   const end = promptRunEndOf(body);
   if (!end) return null;
-  const { cannot, loud } = body.promptRun as { cannot?: unknown; loud?: unknown };
-  return { ...end, said: typeof cannot === 'string' && cannot !== '', loud: loud === 'words' || loud === 'none' ? loud : null };
+  const { cannot, error, loud } = body.promptRun as { cannot?: unknown; error?: unknown; loud?: unknown };
+  const words = (v: unknown) => typeof v === 'string' && v !== '';
+  return { ...end, said: !end.counted && (words(cannot) || words(error)), loud: loud === 'words' || loud === 'none' ? loud : null };
 }
 
 /** What was taken back from a run, or why nothing was. */

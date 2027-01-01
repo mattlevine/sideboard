@@ -58,7 +58,7 @@ const extra = (value: Record<string, unknown>, allowed: readonly string[]): stri
 
 // ── Anthropic's Messages API ────────────────────────────────────────────────
 
-const MESSAGE_KEYS = ['model', 'messages', 'system', 'tools', 'tool_choice', 'metadata', 'max_tokens', 'thinking', 'context_management', 'output_config', 'stream', 'temperature', 'top_p', 'top_k', 'stop_sequences', 'service_tier', 'speed'];
+const MESSAGE_KEYS = ['model', 'messages', 'system', 'tools', 'tool_choice', 'metadata', 'max_tokens', 'thinking', 'context_management', 'output_config', 'stream', 'temperature', 'top_p', 'top_k', 'stop_sequences', 'service_tier', 'speed', 'diagnostics'];
 
 /**
  * The blocks a turn sends. A block can also declare a tool, one the API runs
@@ -89,12 +89,21 @@ function contentProblem(content: unknown): string | null {
   return null;
 }
 
+/** Claude Code's prompt-cache check: the id of the reply before this one. There is nothing in it to fetch. */
+function diagnosticsProblem(value: unknown): string | null {
+  if (value === undefined) return null;
+  const id = isObject(value) && !extra(value, ['previous_message_id']) ? value.previous_message_id : false;
+  return id === undefined || id === null || (typeof id === 'string' && id.length <= 200) ? null : 'a sealed run’s request may set only which reply came before in diagnostics';
+}
+
 function messagesProblem(body: Record<string, unknown>): string | null {
   const key = extra(body, MESSAGE_KEYS);
   if (key) return `a sealed run’s request may not set ${key}`;
   const { tools, messages, system } = body;
   // A tool with a `type` other than `custom` is one the API runs itself: web search, web fetch, code.
   if (tools !== undefined && !(Array.isArray(tools) && tools.every((t) => isObject(t) && (t.type === undefined || t.type === 'custom')))) return 'a sealed run has no web tools';
+  const diagnostics = diagnosticsProblem(body.diagnostics);
+  if (diagnostics) return diagnostics;
   if (!Array.isArray(messages)) return 'there are no messages';
   for (const m of messages) {
     if (!isObject(m)) return 'a message is not an object';

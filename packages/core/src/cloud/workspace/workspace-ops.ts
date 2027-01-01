@@ -89,7 +89,8 @@ export async function applyOp(ctx: OpContext, op: Record<string, unknown>): Prom
           return sent.then(() => ctx.asks.release(chatId));
         };
         return {
-          events: [...(created ? ([['row', ctx.row(chat)]] as [WorkspaceEvent['kind'], Record<string, unknown>][]) : []), ['send', { chatId, opId, queued: busy, askedBy: askedByOf(op.principal, p.askedBy), ...(typeof p.planMode === 'boolean' ? { planMode: p.planMode } : {}) }]],
+          // A new chat’s message is counted by the `send` after it, which says whether it waits.
+          events: [...(created ? ([['row', { ...ctx.row(chat), queued: 0 }]] as [WorkspaceEvent['kind'], Record<string, unknown>][]) : []), ['send', { chatId, opId, queued: busy, askedBy: askedByOf(op.principal, p.askedBy), ...(typeof p.planMode === 'boolean' ? { planMode: p.planMode } : {}) }]],
           receipt: receipt('applied', { queued: busy }),
         };
       }

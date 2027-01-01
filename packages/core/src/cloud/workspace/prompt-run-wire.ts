@@ -5,6 +5,7 @@
  * turn's own journaled event.
  */
 import type { ThinkingEffort } from '../../types/thinking-effort.js';
+import { maskTokens } from '../github/credentials.js';
 import type { PromptAttachment } from '../automation/prompt-types.js';
 
 /** The operation's kind. Target `workspace:<id>`, receipt and retries as any other. */
@@ -65,6 +66,8 @@ export type PromptRunEnd = {
   loud?: RunLoud;
   /** `automation_cannot_run`: why the run could not do its work. It does not count. */
   cannot?: string;
+  /** A failed turn's own error ({@link runError}). The harness's words, and read as the model's are. */
+  error?: string;
   /** Set for a trial run, and only by a workspace that ran it as one. */
   trial?: PromptRunTrial;
 };
@@ -80,13 +83,29 @@ export type PromptRunTrial = {
 
 export const CANNOT_RUN_MAX_CHARS = 500;
 
+export const RUN_ERROR_MAX_CHARS = 500;
+
+/** Keys that are known by their look: a vendor's, a bearer's, a signed token. */
+const KEY_SHAPES = /\bsk-[A-Za-z0-9_-]{8,}|\bsbp_[A-Za-z0-9_]{8,}|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g;
+
+/** Why a turn failed, as one bounded line with `secrets` and anything shaped like a key taken out. */
+export function runError(text: string, secrets: readonly string[] = []): string {
+  // Longest first, so a value that holds another goes whole.
+  const known = [...secrets].sort((a, b) => b.length - a.length).reduce((out, s) => (s ? out.split(s).join('***') : out), text);
+  const clean = maskTokens(known).replace(KEY_SHAPES, '***').replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer ***');
+  // Masked before it is cut: a key cut in half is no longer found.
+  return clean.replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim().slice(0, RUN_ERROR_MAX_CHARS);
+}
+
 /** How a run ended, from its turn's event. Null: not the end of a run's turn. */
 export function promptRunEndOf(body: Record<string, unknown>): { run: string; counted: boolean; reason: string | null } | null {
   const run = (body.promptRun as PromptRunEnd | undefined)?.run;
   const state = body.state;
   if (typeof run !== 'string' || !run || typeof state !== 'string' || state === 'running' || state === 'stopping') return null;
-  const said = (body.promptRun as PromptRunEnd).cannot;
+  const { cannot: said, error: failed } = body.promptRun as PromptRunEnd;
   const cannot = typeof said === 'string' && said ? said.slice(0, CANNOT_RUN_MAX_CHARS) : null;
   const counted = state === 'done' && !cannot;
-  return { run, counted, reason: counted ? null : (cannot ?? `the turn ended ${state.slice(0, 40)}`) };
+  // Masked and cut here too: the workspace's word is not taken for it.
+  const error = state === 'failed' && typeof failed === 'string' ? runError(failed) : '';
+  return { run, counted, reason: counted ? null : (cannot ?? `the turn ended ${state.slice(0, 40)}${error ? `: ${error}` : ''}`) };
 }
