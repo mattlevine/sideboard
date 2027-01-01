@@ -337,7 +337,9 @@ describe('a prompt automation switched on, its Mac then quit', { timeout: 120_00
     expect(readFileSync(join(off.root, 'seen.json'), 'utf8')).toBe('{"runs": 0}\n');
     expect(runs()).toHaveLength(1);
     const arrived = listThreads().filter((t) => !chatsBefore.has(t.id));
-    expect(arrived).toHaveLength(1);
+    // Which chats, should there ever be a second: CI shows only this message.
+    const said = arrived.map((t) => ({ id: t.id, title: t.title, status: t.status, agent: t.agent, error: t.lastError, quiet: t.ephemeralAutomationId, keys: Object.keys(t).length, messages: t.messages.map((m) => `${m.role}: ${m.text.slice(0, 100)}`) }));
+    expect(arrived, JSON.stringify({ said, runs: getSchedule(on.id)!.runs, agents: cloud.agents.length - agentsBefore, failed: cloud.failed })).toHaveLength(1);
     const chat = readThread(arrived[0]!.id)!;
     expect(chat.messages.map((m) => m.text).join('\n')).toContain('Bed 4 is dry.');
     expect(chat.queue ?? []).toEqual([]);
