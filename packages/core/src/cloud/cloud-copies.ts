@@ -1,3 +1,4 @@
+import { isTrialChat } from './automation/prompt-types.js';
 import { askHasText, type CloudAskView, type CloudRow } from './workspace-rows.js';
 
 /**
@@ -23,12 +24,15 @@ export function copyWorking(row: CloudRow, chatId: string): boolean {
   return RUNNING.has(row.chats[chatId]?.turn?.state ?? '') && !ASLEEP.has(row.machine ?? '');
 }
 
-/** The chats a row is about: those open there, one with a question, and one whose first message never arrived. */
+/**
+ * The chats a row is about: those open there, one with a question, and one whose first message never arrived.
+ * Never a trial run's: every approval leaves one, and its result is on the automation's row.
+ */
 export function copyChatIds(row: CloudRow): string[] {
   const ids = new Set(Object.values(row.chats).filter((c) => !c.archived).map((c) => c.chatId));
   for (const a of Object.values(row.asks)) if (!a.resolvedBy && a.chatId && !row.chats[a.chatId]) ids.add(a.chatId);
   for (const u of Object.values(row.unsent ?? {})) if (!row.chats[u.chatId]) ids.add(u.chatId);
-  return [...ids];
+  return [...ids].filter((id) => !isTrialChat(id));
 }
 
 /** Listed nowhere and never asks: gone, handed back to a Mac, or with no chat to be an agent. */

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed: trial runs of a cloud prompt automation no longer show under Only in your cloud.** Each approval added another row there.
+
 ## [0.1.405] - 2027-01-01
 
 These need `sideboard cloud upgrade` on your cloud host, from a Mac on this release.

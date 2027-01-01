@@ -177,6 +177,7 @@ export type PromptTrialCommand = { cmd: 'prompt-trial'; id: string; specHash: st
 
 /** A trial's run id starts with this, and so its chat's with `auto_` and this: it is no run of the automation. */
 export const PROMPT_TRIAL_RUN_PREFIX = 'trial-';
+export const isTrialChat = (chatId: string): boolean => chatId.startsWith(`auto_${PROMPT_TRIAL_RUN_PREFIX}`);
 
 // ── Records ──
 

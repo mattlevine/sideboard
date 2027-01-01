@@ -134,6 +134,16 @@ describe('what a cloud copy is on this Mac', () => {
     expect(state(row('ws', { asks: { q: question('a') } }, ['a'])).own.get('t1')?.cloud).toMatchObject({ waits: 'question' });
   });
 
+  it('lists no trial run, however many approvals an automation had', () => {
+    const trials = ['auto_trial-0a1b', 'auto_trial-2c3d'];
+    const only = row('tried', {}, trials);
+    expect([...copies([only]).alone]).toEqual([]);
+    expect(isDeadCopy(only)).toBe(true);
+    // A run of the automation beside them is still listed.
+    const ran = row('ran', {}, [...trials, 'auto_4e5f']);
+    expect(boardRows({ tried: only, ran }, {}, 'me', '/nowhere', copies([only, ran])).map((r) => [r.workspaceId, r.alone])).toEqual([['ran', ['auto_4e5f']]]);
+  });
+
   it('leaves work only the cloud has as its own entry', () => {
     expect([...copies([row('ws', {}, ['only'])]).alone]).toEqual([copyKey('ws', 'only')]);
   });
