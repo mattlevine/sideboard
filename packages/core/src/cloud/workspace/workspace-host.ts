@@ -261,7 +261,7 @@ export class WorkspaceHost {
         }
         if (!this.resumed && !this.archiving) {
           this.resumed = true;
-          this.inOrder(() => this.resume());
+          this.inOrder(() => this.chats.resume(this.store.allChats()));
         }
         return;
       }
@@ -334,20 +334,6 @@ export class WorkspaceHost {
 
   private inOrder(fn: () => Promise<void> | void): void {
     this.opChain = this.opChain.then(fn).catch((err) => this.say(`operation: ${(err as Error).message}`));
-  }
-
-  /** At the first welcome: queued messages start again, including one committed but not yet queued when the machine stopped. */
-  private async resume(): Promise<void> {
-    this.chats.resume();
-    for (const chat of this.store.allChats()) {
-      if (chat.state !== 'open') continue;
-      const queued = this.chats.queued(chat.chatId);
-      for (const item of chat.queue) {
-        const i = queued.indexOf(item.text);
-        if (i >= 0) queued.splice(i, 1);
-        else await this.chats.send(chat.chatId, chat.title, item.text, item.run);
-      }
-    }
   }
 
   /** Every operation is decided here (workspace-ops.ts). */
