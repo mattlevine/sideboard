@@ -1,13 +1,15 @@
 /**
  * A made-up job for the inventory's tests: a greenhouse check with a folder
  * beside it holding code it loads, and another holding made-up secrets. Written
- * under the test's throwaway home.
+ * under the test's throwaway home, and refused anywhere else: a run that skipped
+ * test setup would otherwise write over the person's own files.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createSchedule, recordScheduleRun } from '../../../store/schedules.js';
 import { createEmptyThread, writeThread } from '../../../store/thread-store.js';
 import { GLOBAL_WORKSPACE_ID } from '../../../store/global-workspace.js';
+import { guardStoreDir } from '../../../store/test-store-guard.js';
 import type { MessagePart, ThreadMessage } from '../../../types/thread.js';
 import { macHome } from '../mac-grant.js';
 import type { ProposalInput } from './agent-pass.js';
@@ -23,10 +25,14 @@ export const GROWERS = '\n        select name\n        from growers\n        whe
 export const FAKE_KEY = `sbp_${'0123456789'.repeat(4)}`;
 
 export function write(path: string, text: string): string {
+  guardStoreDir(path);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
   return path;
 }
+
+/** The home to make a job in, asked before the first write. */
+const fixtureHome = (): string => guardStoreDir(macHome());
 
 const CHECK = `#!/usr/bin/env python3
 import json, os, sys, subprocess
@@ -113,7 +119,7 @@ export function chat(title: string, cwd: string, messages: ThreadMessage[]): str
 }
 
 export function greenhouse(): Fixture {
-  const home = macHome();
+  const home = fixtureHome();
   const root = join(home, 'work', `greenhouse-${(part += 1)}`);
   const job = join(root, 'check');
   const shared = join(root, 'shared');
@@ -192,7 +198,7 @@ export interface Made {
 
 /** A made-up job under a folder of its own, run twice by `commands`, with anything else the runs did. */
 export function madeUpJob(files: Record<string, string>, commands: (root: string) => string, options: { extra?: MessagePart[]; prompt?: (root: string) => string } = {}): Made {
-  const home = macHome();
+  const home = fixtureHome();
   const root = join(home, 'jobs', String((made += 1)));
   for (const [path, text] of Object.entries(files)) write(join(root, path), text);
   const cwd = join(home, 'scratch');

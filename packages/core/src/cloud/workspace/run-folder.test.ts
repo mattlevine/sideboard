@@ -424,6 +424,35 @@ describe('what a run with no approved command left, asked for before its turn ha
   });
 });
 
+describe('what a run with no approved command left, where its files could not be collected', () => {
+  it('still gives back what was posted, once its turn has ended', async () => {
+    const { root } = machine();
+    const bundle = rigBundle([rigFile(SEEN, '1', 'state')]);
+    let ended: boolean | null = null;
+    const folders = new RunFolders({
+      storeDir: join(root, 'store'),
+      ops: {
+        run: async (job) => {
+          if (job.op === 'collect') throw new Error('made-up disk error');
+          return { place: { run: bundle.run, home: RIG_HOME, macPath: null, cwd: RIG_HOME, state: [SEEN], command: null, tracer: [] } };
+        },
+      },
+      say: () => {},
+      counted: () => ended,
+      posted: () => 'Two widgets are out of stock.',
+      working: () => false,
+      busy: () => {},
+    });
+    const sent = folders.receive({ run: bundle.run, part: 0, parts: 1, data: JSON.stringify(bundle) });
+    if (!sent?.ok) throw new Error('not taken');
+    await folders.lay(sent.bundle, { macPath: null, sealed: false }, {}, () => false);
+    ended = true;
+    const answer = await folders.returnPart(bundle.run, 0);
+    if (!answer.ok) throw new Error(answer.error);
+    expect(parseRunReturn(answer.data, bundle)).toEqual({ v: 2, run: bundle.run, state: null, command: null, missing: [], problem: 'what the run left could not be read', posted: 'Two widgets are out of stock.' });
+  });
+});
+
 describe('before setup', () => {
   it('has setup’s stores removed only where the approved command runs in the checkout', async () => {
     const asked = async (cwd: string) => {

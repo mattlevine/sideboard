@@ -291,7 +291,7 @@ export class RunFolders {
   /**
    * `run-return`: what the run leaves, in parts. While its turn still goes, or
    * where the rest could not be read, the command's record and what it posted,
-   * and nothing else: a run cut off at its time limit is not asked again.
+   * either or both, and nothing else: a run cut off at its time limit is not asked again.
    */
   async returnPart(run: string, part: number): Promise<RunReturnAnswer> {
     const ended = this.deps.counted(run);
@@ -309,7 +309,7 @@ export class RunFolders {
     // Only a run's own turn keeps a post, so a post says the run is here, with files or without.
     if (ended === null && !command && !posted) return { ok: false, error: 'this run has not ended here' };
     const unread = ended !== null && mine && !got;
-    if (unread && !command) return { ok: false, error: 'what the run left could not be read' };
+    if (unread && !command && !posted) return { ok: false, error: 'what the run left could not be read' };
     const problem = unread ? 'what the run left could not be read' : got?.problem;
     const reply = this.deps.reply?.(run);
     const answer: RunReturn = { v: 2, run, state: got?.state ?? null, command, missing: got?.missing ?? [], ...(problem ? { problem } : {}), ...(posted ? { posted } : {}), ...(reply ? { reply } : {}) };
