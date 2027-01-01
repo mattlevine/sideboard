@@ -5,8 +5,9 @@ import type { DatabaseSync } from 'node:sqlite';
 import { toB64url } from '../cloud/encoding.js';
 import { LINE_PREFIX, verifyLine } from '../cloud/keys.js';
 import { cloudPushMessage, ExpoRejected, isExpoPushToken, pushFailure, type CloudPushMessage } from '../remote/push.js';
-import { cloudPushSigningBytes, type CloudClientMessage, type CloudPushKind, type CloudPushResult } from './cloud-protocol.js';
-import type { AccountEventSink } from './account-events.js';
+import { cloudPushSigningBytes, type AccountNoticeKind, type CloudClientMessage, type CloudPushKind, type CloudPushResult } from './cloud-protocol.js';
+import type { AccountEventName, AccountEventSink } from './account-events.js';
+import { AccountNoticeCounts } from './account-notice-counts.js';
 import { openDatabase } from './cloud-store-db.js';
 import { DEADMAN_SWEEP_MS, DeadMan } from './deadman.js';
 import type { RelayCloudStore } from './cloud-store.js';
@@ -23,6 +24,11 @@ import type { RelayCloudStore } from './cloud-store.js';
 
 /** Phones one cloud host can alert. */
 export const CLOUD_PUSH_PHONES = 16;
+/** Account notices, per account and kind: enough for two Macs set up together, not for a loop. */
+const ACCOUNT_LIMIT = [
+  { max: 2, windowMs: 15 * 60_000 },
+  { max: 6, windowMs: 24 * 3_600_000 },
+] as const;
 /** Per cloud host: at most `max` of a kind in any `windowMs`. */
 export const CLOUD_PUSH_LIMITS: Record<CloudPushKind, readonly { max: number; windowMs: number }[]> = {
   needs_you: [
@@ -68,6 +74,29 @@ export const CLOUD_PUSH_LIMITS: Record<CloudPushKind, readonly { max: number; wi
   ],
   // Several devices can each sign a Lock.
   locked: [{ max: 1, windowMs: 24 * 3_600_000 }],
+  signed_in: ACCOUNT_LIMIT,
+  provider_added: ACCOUNT_LIMIT,
+  mac_added: ACCOUNT_LIMIT,
+  mac_removed: ACCOUNT_LIMIT,
+  phone_added: ACCOUNT_LIMIT,
+  phone_off: ACCOUNT_LIMIT,
+  cloud_off: ACCOUNT_LIMIT,
+  cloud_phone_removed: ACCOUNT_LIMIT,
+  cloud_phone_replaced: ACCOUNT_LIMIT,
+};
+/** Turning everything off drops the Mac alerts and then the cloud ones: the first notice covers this long. */
+const STOPPED_ONCE_MS = 10 * 60_000;
+/** The account events the account's phones are told about. */
+const ACCOUNT_NOTICES: Partial<Record<AccountEventName, AccountNoticeKind>> = {
+  credential_created: 'signed_in',
+  provider_attached: 'provider_added',
+  mac_registered: 'mac_added',
+  mac_forgotten: 'mac_removed',
+  phone_paired: 'phone_added',
+  phone_unregistered: 'phone_off',
+  cloud_phone_removed: 'cloud_phone_removed',
+  cloud_phone_replaced: 'cloud_phone_replaced',
+  cloud_alerts_off: 'cloud_off',
 };
 /** Sent ids are kept this long, so a host that lost an answer and asks again alerts nobody twice. */
 const KEEP_MS = 30 * 24 * 3_600_000;
@@ -77,9 +106,10 @@ export const LOCK_NOTICE_MS = 2 * 60_000;
 const NOTICE_RETRY_MS = 60_000;
 const NOTICE_KEEP_MS = 24 * 3_600_000;
 /** Expo takes at most this many messages in a request. */
-const NOTICE_PHONES = 100;
+const NOTICE_BATCH = 100;
 
-type Notice = { push_id: string; kind: 'removed' | 'watch_ended' | 'locked'; tokens: string; created_at: number };
+type HostNotice = 'removed' | 'watch_ended' | 'locked';
+type Notice = { push_id: string; kind: HostNotice | AccountNoticeKind; tokens: string; created_at: number };
 
 type Register = Extract<CloudClientMessage, { type: 'cloud_push_register' }>;
 
@@ -89,6 +119,9 @@ export class CloudPush {
   private readonly deadman: DeadMan;
   private readonly noticeTimer: ReturnType<typeof setInterval>;
   private readonly noticing = new Set<string>();
+  private readonly counts: AccountNoticeCounts;
+  /** When the phones were last told that a phone's Mac alerts stopped, by account and token. */
+  private readonly toldStopped = new Map<string, number>();
   private closed = false;
 
   constructor(
@@ -133,6 +166,8 @@ export class CloudPush {
     `);
     // Left unanswered by a relay that stopped mid-send: not known to have gone, so the host's next ask sends it.
     this.db.exec('DELETE FROM cloud_push_sent WHERE answered = 0');
+    this.counts = new AccountNoticeCounts(this.db);
+    this.counts.purge(this.now());
     this.deadman = new DeadMan(this.db, {
       push: (deviceId, id) => this.send(deviceId, 'missed', id),
       now: () => this.now(),
@@ -167,19 +202,76 @@ export class CloudPush {
    * Expo takes it. Call before forgetting the host, which drops its phones.
    * `also` is written in the same transaction, so neither lands without the other.
    */
-  notice(kind: Notice['kind'], deviceId: string, accountId: string, { after = 0, also }: { after?: number; also?: () => void } = {}): void {
-    const now = this.now();
+  notice(kind: HostNotice, deviceId: string, accountId: string, { after = 0, also }: { after?: number; also?: () => void } = {}): void {
     // Read first: the store has its own connection, which cannot write during this one's transaction.
-    const tokens = this.limited(deviceId, kind, now) ? [] : this.recipients(deviceId, accountId);
+    const tokens = this.limited(deviceId, kind, this.now()) ? [] : this.recipients(deviceId, accountId);
+    this.queue(kind, accountId, tokens, { deviceId, after, ...(also ? { also } : {}) });
+  }
+
+  /**
+   * Tell the account's phones of an account event. Who they are is read now, as
+   * the event is recorded, so nothing registered or dropped afterwards changes it.
+   */
+  accountEvent: AccountEventSink = (event, ids, phones = {}) => {
+    const kind = ACCOUNT_NOTICES[event];
+    const accountId = ids.accountId;
+    // A Mac that no phone had alerts on for leaves every registration as it was.
+    if (this.closed || !kind || !accountId || (kind === 'mac_removed' && !phones.also?.length)) return;
+    const now = this.now();
+    for (const [told, at] of this.toldStopped) if (now - at >= STOPPED_ONCE_MS) this.toldStopped.delete(told);
+    const stopped = phones.stopped ?? [];
+    const macs = this.store.accountPushTokens(accountId);
+    // Just told that this phone's Mac alerts stopped: its cloud ones going too is the same action.
+    if (kind === 'cloud_off' && stopped.every((token) => !macs.includes(token) && this.toldStopped.has(`${accountId}\n${token}`))) return;
+    if (this.counts.over(accountId, kind, CLOUD_PUSH_LIMITS[kind], now)) return;
+    const cloud = this.store.devicesFor(accountId).flatMap((device) => this.tokens(device.deviceId));
+    const all = new Set([...(phones.also ?? []), ...macs, ...cloud]);
+    for (const token of phones.except ?? []) all.delete(token);
+    const tokens = [...all].filter(isExpoPushToken);
+    this.queue(kind, accountId, tokens);
+    if (kind === 'phone_off' && tokens.length > 0) for (const token of stopped) this.toldStopped.set(`${accountId}\n${token}`, now);
+  };
+
+  /** After new log entries: a phone with alerts on that left the host. Its row goes, and the other phones are told. */
+  dropRemoved(deviceId: string): void {
+    const accountId = this.store.device(deviceId)?.accountId;
+    // A Lock removes every phone and says so itself (`locked`, `removed`).
+    if (!accountId || this.store.lockApplies(deviceId)) return;
+    const enrolled = this.enrolled(deviceId);
+    const rows = this.db.prepare('SELECT key_id, token FROM cloud_push_tokens WHERE device_id = ?').all(deviceId) as { key_id: string; token: string }[];
+    const gone = rows.filter((row) => !enrolled.has(row.key_id));
+    if (gone.length === 0) return;
+    for (const row of gone) this.db.prepare('DELETE FROM cloud_push_tokens WHERE device_id = ? AND key_id = ?').run(deviceId, row.key_id);
+    this.opts.onEvent?.('cloud_phone_removed', { accountId, deviceId }, { except: gone.map((row) => row.token) });
+  }
+
+  /** Record what a registration took from a cloud host's alerts: `before` is what `tokens` read ahead of it. */
+  private registrationLost(event: 'cloud_alerts_off' | 'cloud_phone_replaced', deviceId: string, before: string[], by?: string): void {
+    const after = this.tokens(deviceId);
+    const lost = before.filter((token) => !after.includes(token));
+    const accountId = this.store.device(deviceId)?.accountId;
+    if (lost.length === 0 || !accountId) return;
+    // Turned off: the phone that did it is not told. Replaced: the one that lost its alerts is, the new one is not.
+    const phones = by === undefined ? { except: lost, stopped: lost } : { also: lost, except: [by] };
+    this.opts.onEvent?.(event, { accountId, deviceId }, phones);
+  }
+
+  /**
+   * Keep a notice until Expo takes it, one row for each request's worth of
+   * phones, and count it once: against its cloud host, or else the account.
+   * With no phone to tell, nothing is kept and no limit is used up.
+   */
+  private queue(kind: Notice['kind'], accountId: string, tokens: string[], { deviceId = '', after = 0, also }: { deviceId?: string; after?: number; also?: () => void } = {}): void {
+    const now = this.now();
+    const newId = () => toB64url(randomBytes(16));
     this.db.exec('BEGIN');
     try {
       also?.();
       if (tokens.length > 0) {
-        const id = toB64url(randomBytes(16));
-        this.db.prepare('INSERT INTO cloud_push_sent (device_id, push_id, kind, sent_at, answered) VALUES (?, ?, ?, ?, 1)').run(deviceId, id, kind, now);
-        this.db
-          .prepare('INSERT INTO cloud_notices (push_id, account_id, device_id, kind, tokens, created_at, next_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-          .run(id, accountId, deviceId, kind, JSON.stringify(tokens), now, now + after);
+        if (deviceId) this.db.prepare('INSERT INTO cloud_push_sent (device_id, push_id, kind, sent_at, answered) VALUES (?, ?, ?, ?, 1)').run(deviceId, newId(), kind, now);
+        else this.counts.add(accountId, kind, now);
+        const insert = this.db.prepare('INSERT INTO cloud_notices (push_id, account_id, device_id, kind, tokens, created_at, next_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+        for (let i = 0; i < tokens.length; i += NOTICE_BATCH) insert.run(newId(), accountId, deviceId, kind, JSON.stringify(tokens.slice(i, i + NOTICE_BATCH)), now, now + after);
       }
       this.db.exec('COMMIT');
     } catch (err) {
@@ -193,13 +285,14 @@ export class CloudPush {
     const enrolled = new Set(this.store.evidence(deviceId)?.enrolledKeys ?? []);
     const rows = this.db.prepare('SELECT key_id, token FROM cloud_push_tokens WHERE device_id = ? ORDER BY updated_at').all(deviceId) as { key_id: string; token: string }[];
     const cloud = rows.filter((row) => enrolled.has(row.key_id)).map((row) => row.token);
-    return [...new Set([...cloud, ...this.store.accountPushTokens(accountId)])].filter(isExpoPushToken).slice(0, NOTICE_PHONES);
+    return [...new Set([...cloud, ...this.store.accountPushTokens(accountId)])].filter(isExpoPushToken);
   }
 
   /** Send every notice that is due. Each is handed to Expo before this first waits. */
   async sweepNotices(): Promise<void> {
     if (this.closed) return;
     try {
+      this.counts.purge(this.now());
       const rows = this.db.prepare('SELECT push_id, kind, tokens, created_at FROM cloud_notices WHERE next_at <= ?').all(this.now()) as Notice[];
       await Promise.all(rows.map((row) => this.sendNotice(row)));
     } catch (err) {
@@ -260,7 +353,9 @@ export class CloudPush {
     // Turning off needs only the key: a phone that just dropped its last Mac pairing has no account left to show.
     if (!msg.on) {
       if (!signed) return 'phone alerts refused';
+      const before = this.tokens(msg.deviceId);
       this.db.prepare('DELETE FROM cloud_push_tokens WHERE device_id = ? AND key_id = ?').run(msg.deviceId, msg.keyId);
+      this.registrationLost('cloud_alerts_off', msg.deviceId, before);
       return null;
     }
     const accountId = this.store.accountFor(msg);
@@ -271,11 +366,13 @@ export class CloudPush {
     // Removed phones give up their rows, so they never fill the cap.
     const held = this.db.prepare('SELECT key_id FROM cloud_push_tokens WHERE device_id = ?').all(device.deviceId) as { key_id: string }[];
     for (const row of held) if (!enrolled.has(row.key_id)) this.db.prepare('DELETE FROM cloud_push_tokens WHERE device_id = ? AND key_id = ?').run(device.deviceId, row.key_id);
+    const before = this.tokens(device.deviceId);
     // One row per key and per token: a new token replaces the old, and a phone added again keeps one.
     this.db.prepare('DELETE FROM cloud_push_tokens WHERE device_id = ? AND (key_id = ? OR token = ?)').run(device.deviceId, msg.keyId, msg.token);
     const { n } = this.db.prepare('SELECT COUNT(*) AS n FROM cloud_push_tokens WHERE device_id = ?').get(device.deviceId) as { n: number };
     if (n >= CLOUD_PUSH_PHONES) return 'too many phones';
     this.db.prepare('INSERT INTO cloud_push_tokens (device_id, key_id, token, updated_at) VALUES (?, ?, ?, ?)').run(device.deviceId, msg.keyId, msg.token, this.now());
+    this.registrationLost('cloud_phone_replaced', device.deviceId, before, msg.token);
     return null;
   }
 

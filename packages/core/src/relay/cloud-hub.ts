@@ -325,7 +325,7 @@ export class CloudRelayHub {
         const result = this.store.appendLog(deviceId, msg.entries);
         if (!result) return;
         send(socket, { type: 'cloud_log_ack', accepted: result.accepted, refused: result.refused, committed: result.committed });
-        this.noteLock(deviceId, result.added);
+        this.noteAdded(deviceId, result.added);
         return;
       }
       case 'cloud_ledger_put':
@@ -416,17 +416,17 @@ export class CloudRelayHub {
         const result = this.store.appendLog(attachment.deviceId, msg.entries);
         if (!result) return;
         send(socket, { type: 'cloud_log_ack', accepted: result.accepted, refused: result.refused, committed: result.committed });
-        // The host merges new revocations at once, even before the client's session is up.
-        // Only entries the relay checked and newly stored, never the raw message.
+        // The host merges new revocations at once, session up or not: only entries the relay checked and stored.
         if (host && result.added.length > 0) send(host.socket, { type: 'cloud_log_added', entries: result.added });
-        this.noteLock(attachment.deviceId, result.added);
+        this.noteAdded(attachment.deviceId, result.added);
         return;
       }
     }
   }
 
-  /** A Lock just stored. The account's phones hear of it if no `cloud_forget` follows. */
-  private noteLock(deviceId: string, added: { kind: string }[]): void {
+  /** New log entries. The account's phones hear of a phone that left, and of a Lock no `cloud_forget` follows. */
+  private noteAdded(deviceId: string, added: { kind: string }[]): void {
+    if (added.length > 0) this.opts.push?.dropRemoved(deviceId);
     const accountId = added.some((entry) => entry.kind === 'lock') ? this.store.device(deviceId)?.accountId : undefined;
     if (!accountId) return;
     this.opts.onEvent?.('cloud_locked', { accountId, deviceId });

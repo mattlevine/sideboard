@@ -17,7 +17,12 @@ export type AccountEventName =
   | 'credential_created'
   | 'provider_attached'
   | 'mac_registered'
+  | 'mac_forgotten'
   | 'phone_paired'
+  | 'phone_unregistered'
+  | 'cloud_phone_removed'
+  | 'cloud_phone_replaced'
+  | 'cloud_alerts_off'
   | 'cloud_enrolled'
   | 'cloud_locked'
   | 'cloud_forgotten'
@@ -27,7 +32,13 @@ export type AccountEventName =
 /** Ids only: never a token, an email or a name. */
 export type AccountEventIds = { accountId?: string; deviceId?: string; provider?: string; reason?: string };
 
-export type AccountEventSink = (event: AccountEventName, ids: AccountEventIds) => void;
+/**
+ * Expo tokens an event's notice also goes to, leaves out, or is about having
+ * stopped. Never logged or kept with the event.
+ */
+export type AccountEventPhones = { also?: string[]; except?: string[]; stopped?: string[] };
+
+export type AccountEventSink = (event: AccountEventName, ids: AccountEventIds, phones?: AccountEventPhones) => void;
 
 export const ACCOUNT_EVENT_KEEP_MS = 30 * 24 * 3_600_000;
 /** Kept per account and event in a day, so one repeating client cannot fill the volume. */
@@ -46,6 +57,7 @@ export class AccountEvents {
   private readonly store: boolean;
   private readonly ips: boolean;
   private readonly onLog: (line: string) => void;
+  private listener: AccountEventSink | null = null;
 
   constructor(opts: {
     /** The relay's database, or '' for none. Opened even with `store` off, so rows kept earlier still expire. */
@@ -95,8 +107,18 @@ export class AccountEvents {
     return this.ips ? this.address.run(ip, fn) : fn();
   }
 
+  /** Also hand every event to `listener`: the account's phones hear of some (cloud-push.ts). */
+  listen(listener: AccountEventSink): void {
+    this.listener = listener;
+  }
+
   /** Never throws: a record that cannot be written must not fail what it records. */
-  readonly record: AccountEventSink = (event, ids) => {
+  readonly record: AccountEventSink = (event, ids, phones) => {
+    try {
+      this.listener?.(event, ids, phones);
+    } catch (err) {
+      this.onLog(`account notice not queued: ${err instanceof Error ? err.message : String(err)}`);
+    }
     try {
       const account = clean(ids.accountId);
       const device = clean(ids.deviceId);

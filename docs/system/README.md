@@ -12,7 +12,7 @@ Canonical instructions for agents working **on this repository** (not for Sidebo
 | [conventions.md](conventions.md) | Build, test, docs, release |
 | [safety.md](safety.md) | Human-only land/purge, user-gated merge, secrets, remote control, settings the Lead changes (person-confirmed cards, audit) |
 | [deploy.md](deploy.md) | Marketing site + relay on Fly |
-| [relay-account-events.md](relay-account-events.md) | What the relay records about an account (off by default to store or keep addresses), and what phones are told when a cloud host leaves |
+| [relay-account-events.md](relay-account-events.md) | What the relay records about an account (off by default to store or keep addresses), and what phones are told: new access, a phone that stops getting alerts, a cloud host that leaves |
 | [dependency-security.md](dependency-security.md) | Vulnerable dependencies: what was updated, what was left and why, and how to scan the lockfile and images |
 | [self-hosted-cloud.md](self-hosted-cloud.md) | Self-hosted cloud workspaces (cloud host + workspace machines on Fly), approved 2026-12-14: threat model, decisions, slices with security checklists. §21 (proposed 2026-12-15): workspaces on Fly Sprites, with phase 0 evidence. §25–§26 (2026-12-24, design only): one workspace and chat, mirrored between the Mac and the cloud; the cloud leads only while the Mac is offline |
 | [cloud-automations-grant.md](cloud-automations-grant.md) | Cloud runs of a command automation: the approval, what is sent, the host's copy |

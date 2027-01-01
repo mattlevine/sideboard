@@ -147,6 +147,7 @@ export async function startRelayServer(
         ...(opts.cloudDeadman ? { deadman: opts.cloudDeadman } : {}),
       })
     : null;
+  if (cloudPush) events.listen(cloudPush.accountEvent);
   const edgeExpiry = new EdgeExpiry();
   const edgeHttp = opts.edge ? relayEdgeHttp(opts.edge, accountStore, log, cloudStore, edgeExpiry) : null;
   const slackTokenKey = (opts.slackTokenKey ?? process.env.SIDEBOARD_SLACK_TOKEN_KEY ?? '').trim();
@@ -174,8 +175,9 @@ export async function startRelayServer(
   const remoteHub = new RemoteHub({
     authorizeHost: accountStore
       ? (input) => {
+          const fresh = !accountStore.listMacs(input.accountToken)?.some((mac) => mac.deviceId === input.deviceId.trim());
           const decision = accountStore.authorizeHost(input);
-          return decision.ok ? { ok: true } : { ok: false, message: decision.message };
+          return decision.ok ? { ok: true, fresh } : { ok: false, message: decision.message };
         }
       : undefined,
     phoneSessions: accountStore

@@ -1,9 +1,9 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { AccountEventSink } from './account-events.js';
+import { openDatabase } from './cloud-store-db.js';
 
 /**
  * GitHub’s issuer. The subject is the numeric user id, not the login.
@@ -53,26 +53,6 @@ type IdentityRow = {
 
 type AccountRow = { id: string; device_cap: number };
 type DeviceRow = { device_id: string; account_id: string; host_secret_hash: string };
-
-/**
- * Filename for `createRequire`. Do not use `import.meta.url` — tsup CJS leaves
- * it empty. A direct `import from 'node:sqlite'` is rewritten to `require("sqlite")`,
- * which crashes the desktop on load. Electron never opens this store.
- */
-function thisModuleFile(): string {
-  // eslint-disable-next-line camelcase
-  const cjsFile = typeof __filename !== 'undefined' ? __filename : '';
-  return cjsFile || process.argv[1] || join(process.cwd(), 'package.json');
-}
-
-function openDatabase(filePath: string): DatabaseSync {
-  const req = createRequire(thisModuleFile());
-  const specifier = 'node:sqlite';
-  const { DatabaseSync: SqliteDatabase } = req(specifier) as typeof import('node:sqlite');
-  const db = new SqliteDatabase(filePath);
-  db.exec('PRAGMA journal_mode = WAL');
-  return db;
-}
 
 function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
@@ -243,6 +223,8 @@ export class RelayAccountStore {
     this.db.exec('BEGIN');
     try {
       this.db.prepare('DELETE FROM mcp_hosts WHERE device_id IN (SELECT device_id FROM devices WHERE account_id = ?)').run(id);
+      // A Mac may register again under another account: its phones' alerts go first.
+      this.db.prepare('DELETE FROM push_tokens WHERE device_id IN (SELECT device_id FROM devices WHERE account_id = ?)').run(id);
       this.db.prepare('DELETE FROM devices WHERE account_id = ?').run(id);
       this.db.prepare('DELETE FROM credentials WHERE account_id = ?').run(id);
       this.db.prepare('DELETE FROM identities WHERE account_id = ?').run(id);
@@ -259,7 +241,7 @@ export class RelayAccountStore {
       // Cloud pushes (relay/cloud-push.ts) are keyed by a cloud device, so they go with it.
       for (const t of ['cloud_push_tokens', 'cloud_push_sent', 'cloud_deadlines']) if (has(t) && has('cloud_devices')) this.db.prepare(`DELETE FROM ${t} WHERE device_id NOT IN (SELECT device_id FROM cloud_devices)`).run();
       if (has('cloud_tombstones')) this.db.prepare('DELETE FROM cloud_tombstones WHERE account_id = ?').run(id);
-      for (const t of ['account_events', 'cloud_notices']) if (has(t)) this.db.prepare(`DELETE FROM ${t} WHERE account_id = ?`).run(id);
+      for (const t of ['account_events', 'cloud_notices', 'account_notice_counts']) if (has(t)) this.db.prepare(`DELETE FROM ${t} WHERE account_id = ?`).run(id);
       this.db.exec('COMMIT');
     } catch (err) {
       this.db.exec('ROLLBACK');
@@ -306,6 +288,8 @@ export class RelayAccountStore {
           this.db.exec('ROLLBACK');
           return { ok: false, message: 'This account already has the maximum number of Macs.' };
         }
+        // No phone has paired with a Mac that is only now registering: a row left for its id is not this account's.
+        this.db.prepare('DELETE FROM push_tokens WHERE device_id = ?').run(deviceId);
         this.db
           .prepare(
             'INSERT INTO devices (device_id, account_id, host_secret_hash, device_label, created_at) VALUES (?, ?, ?, ?, ?)',
@@ -382,10 +366,12 @@ export class RelayAccountStore {
         this.db.exec('ROLLBACK');
         return { ok: false, message: 'Mac not found' };
       }
+      const phones = this.pushTokensFor(id);
       this.db.prepare('DELETE FROM push_tokens WHERE device_id = ?').run(id);
       this.db.prepare('DELETE FROM mcp_hosts WHERE device_id = ?').run(id);
       this.db.prepare('DELETE FROM devices WHERE device_id = ?').run(id);
       this.db.exec('COMMIT');
+      this.opts.onEvent?.('mac_forgotten', { accountId, deviceId: id }, { also: phones });
       return { ok: true };
     } catch (err) {
       this.db.exec('ROLLBACK');
@@ -422,18 +408,31 @@ export class RelayAccountStore {
     if (!id) return;
     const ids = [...new Set(deviceIds.map((row) => row.trim()).filter(Boolean))];
     const now = Date.now();
+    let left: string[];
     this.db.exec('BEGIN');
     try {
+      const before = this.accountsReaching(id);
       this.db.prepare('DELETE FROM push_tokens WHERE token = ?').run(id);
       const insert = this.db.prepare(
         'INSERT INTO push_tokens (token, device_id, updated_at) VALUES (?, ?, ?)',
       );
       for (const deviceId of ids) insert.run(id, deviceId, now);
+      const after = this.accountsReaching(id);
+      left = before.filter((accountId) => !after.includes(accountId));
       this.db.exec('COMMIT');
     } catch (err) {
       this.db.exec('ROLLBACK');
       throw err;
     }
+    for (const accountId of left) this.opts.onEvent?.('phone_unregistered', { accountId }, { except: [id], stopped: [id] });
+  }
+
+  /** Accounts with a Mac that alerts this Expo token. */
+  private accountsReaching(token: string): string[] {
+    const rows = this.db
+      .prepare('SELECT DISTINCT d.account_id FROM push_tokens p JOIN devices d ON d.device_id = p.device_id WHERE p.token = ?')
+      .all(token) as { account_id: string }[];
+    return rows.map((row) => row.account_id);
   }
 
   pushTokensFor(deviceId: string): string[] {
