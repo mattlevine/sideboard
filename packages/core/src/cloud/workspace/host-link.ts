@@ -22,7 +22,7 @@ export type PinnedResponse = { status: number; headers: http.IncomingHttpHeaders
 /** One HTTP request over a freshly pinned TLS connection. */
 export async function pinnedRequest(
   target: HostTarget,
-  req: { method: string; path: string; headers?: Record<string, string>; body?: Buffer | string; timeoutMs?: number },
+  req: { method: string; path: string; headers?: Record<string, string>; body?: Buffer | string; timeoutMs?: number; signal?: AbortSignal },
 ): Promise<PinnedResponse> {
   const socket = await connectPinned(target);
   return new Promise((resolve, reject) => {
@@ -32,6 +32,7 @@ export async function pinnedRequest(
         path: req.path,
         headers: { host: 'router.sideboard.internal', ...(req.headers ?? {}) },
         createConnection: () => socket,
+        ...(req.signal ? { signal: req.signal } : {}),
       },
       (res) => {
         const chunks: Buffer[] = [];

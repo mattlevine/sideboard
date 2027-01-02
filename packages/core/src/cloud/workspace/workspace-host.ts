@@ -145,6 +145,7 @@ export class WorkspaceHost {
       // A `row` entry: every cloud host journals it, and an older reader ignores what it does not know.
       show: (chatId, shown) => (this.runs.shown(chatId), this.forward(this.store.commit(() => ({ events: [['row', { chatId, ...shown }]] })))),
       repo: this.repo,
+      issueHost: opts,
       runs: this.runs,
       spawn,
       onTurnStarted: (chatId, prompt) => this.onTurnStarted(chatId, prompt),

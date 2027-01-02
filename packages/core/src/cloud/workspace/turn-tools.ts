@@ -9,6 +9,7 @@ import type { AgentProcess } from './agent-spawner.js';
 import type { AskDesk } from './ask-desk.js';
 import { ASK_HOLD_MS } from './ask-desk.js';
 import { withClaudeControl } from './claude-control.js';
+import type { GithubIssueBridge } from './github-issue-tools.js';
 import { cloudDirective, cloudToolServer, ORCHESTRATION_DIRECTIVE, automationWorkspaceDirective, runDirective, TRIAL_NOBODY, type CloudToolsContext } from './cloud-tools.js';
 import type { PromptRunTurns } from './prompt-run.js';
 import type { PromptAutomationRef } from './wire.js';
@@ -40,7 +41,8 @@ export type LaunchTools = {
   close(): void;
 };
 
-export type TurnTools = { open(thread: Thread): Promise<LaunchTools> };
+/** `bearer`: the launch's own, which stays with this host; its calls to the cloud host carry it. */
+export type TurnTools = { open(thread: Thread, launch: { bearer: string }): Promise<LaunchTools> };
 
 export type TurnToolsDeps = {
   desk: AskDesk;
@@ -60,6 +62,8 @@ export type TurnToolsDeps = {
   scripts(): Promise<CloudScripts>;
   briefing(opts: { notes: boolean }): Promise<string>;
   leaveNote(chatId: string, script: string, reason: string): Promise<string>;
+  /** Sideboard's GitHub issue tools, for a workspace that has a repository. */
+  githubIssues?: GithubIssueBridge | undefined;
 };
 
 async function body(req: IncomingMessage): Promise<unknown> {
@@ -120,7 +124,7 @@ export class CloudTurnTools implements TurnTools {
     await transport.handleRequest(req, res, message);
   }
 
-  async open(thread: Thread): Promise<LaunchTools> {
+  async open(thread: Thread, launch: { bearer: string }): Promise<LaunchTools> {
     const { url } = await this.listen();
     const bearer = randomBytes(24).toString('base64url');
     const chatId = thread.id;
@@ -155,8 +159,10 @@ export class CloudTurnTools implements TurnTools {
     if (postsTo) ctx.post = (message) => this.deps.runs.post(chatId, message);
     ctx.automationWorkspace = Boolean(automation);
     ctx.sealed = automation?.sealed === true;
+    const issues = orchestration ? undefined : this.deps.githubIssues;
+    if (issues) ctx.githubIssues = { bridge: issues, bearer: launch.bearer };
     this.launches.set(bearer, ctx);
-    const base = orchestration ? ORCHESTRATION_DIRECTIVE : [cloudDirective(thread.agent), await this.deps.briefing({ notes: !automation })].filter(Boolean).join('\n');
+    const base = orchestration ? ORCHESTRATION_DIRECTIVE : [cloudDirective(thread.agent, Boolean(issues)), await this.deps.briefing({ notes: !automation })].filter(Boolean).join('\n');
     const checkout = Boolean(automation && this.deps.checkout);
     // The host's own follow-up to a run is no run, and is as unwatched.
     const unwatched = this.deps.runs.runOf(chatId);

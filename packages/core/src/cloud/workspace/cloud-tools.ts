@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { WORKTREE_MCP_TOOLS } from '../../mcp/profile.js';
 import { PRESENT_PLAN_REQUIRES_PLAN_MODE, PRESENT_PLAN_TOOL_DESCRIPTION } from '../../plan/plan-present.js';
 import { registerCloudShowTools, type CloudShowContext, type CloudShown } from './show-tools.js';
+import { registerCloudGithubIssueTools, type GithubIssueCalls } from './github-issue-tools.js';
 import { NOTE_MAX, SCRIPT_NAME_MAX } from '../mac-note-wire.js';
 import { scriptList, type CloudScripts } from './script-sides.js';
 import { askPlan, askQuestions, questionAsk, type TurnAskContext } from './turn-asks.js';
@@ -81,6 +82,8 @@ export type CloudToolsContext = TurnAskContext & {
   automationWorkspace?: boolean | undefined;
   /** Set for a run that posts to a chat: the post. False: the turn posts nowhere. */
   post?: ((message: string) => boolean) | undefined;
+  /** Set where there is a repository: its GitHub issue tools, run by the cloud host. */
+  githubIssues?: GithubIssueCalls | undefined;
 };
 
 /** The Mac's names for sending to a chat: a run that posts has them, for its one chat. */
@@ -139,6 +142,7 @@ export function cloudToolServer(ctx: CloudToolsContext): McpServer {
     );
   }
   registerCloudShowTools(server, ctx);
+  if (ctx.githubIssues) registerCloudGithubIssueTools(server, ctx.githubIssues, ctx.mode);
   const cannotRun = ctx.cannotRun;
   if (cannotRun) {
     server.registerTool(
@@ -212,7 +216,7 @@ export const ORCHESTRATION_DIRECTIVE = [
 
 /** Added where a prompt automation runs, after the directive for the kind of chat. */
 /** What holds in an automation's workspace whoever's turn it is (its takeover limits). */
-const AUTOMATION_CHECKOUT = 'Files changed here do not go back to their Mac: push a branch to keep work. GitHub refuses merges, comments, closes, reviews and forced pushes.';
+const AUTOMATION_CHECKOUT = 'Files changed here do not go back to their Mac: push a branch to keep work. GitHub refuses merges, comments, closes, reviews, forced pushes and every change to an issue.';
 
 /** In its place for a trial run, which pushes nothing. */
 const TRIAL_CHECKOUT = 'Files changed here are thrown away, so change nothing that would need keeping. GitHub is read only in a trial run.';
@@ -243,14 +247,22 @@ export function runDirective(input: { checkout: boolean; macPath: string | null;
   ].join('\n');
 }
 
-/** Told to the agent on every turn, so it does not reach for a tool that is not here. */
-export function cloudDirective(harness: string): string {
+/**
+ * Told to the agent on every turn, so it does not reach for a tool that is not
+ * here. Neither workspace image has `gh`. `issues`: this launch has the GitHub
+ * issue tools.
+ */
+export function cloudDirective(harness: string, issues = true): string {
   return [
     'This chat is running in your person’s cloud workspace, not on their Mac.',
     'Commit with the git name and email this checkout already has. If git has none, ask your person before setting one, and never take it from earlier commits.',
     'Sideboard’s tools here: ask_user (waits for their answer, which reaches their phone and Mac); in Plan mode, present_plan (waits for their approval); present_artifact and present_schema (shown on their Mac and phone; put content in the call itself, never a $file: path or a Brightsy resource); notify_orchestrator (a short status to your orchestrator, which it wakes); list_run_scripts; and leave_note_for_mac (names a run script for them to run on their Mac).',
+    ...(issues
+      ? ['Sideboard’s GitHub issue tools work here under their usual names (github_search_issues, github_get_issue, github_create_issue, github_update_issue, github_comment, github_download_attachment), for this repository only; use them for issues.']
+      : []),
     'Every other Sideboard tool is Mac-only and refuses: the Files pane, starting and stopping run scripts, background jobs, other chats, schedules, follow-ups and keys.',
-    'Sideboard’s GitHub, Linear and AbleTime tools are Mac-only too: use git and gh, or a connected MCP server.',
+    `GitHub Projects, ${issues ? 'an issue’s parent and relations, ' : ''}and Sideboard’s Linear and AbleTime tools are Mac-only too: for those trackers use a connected MCP server if there is one.`,
+    'There is no gh here. For pull requests and anything else on GitHub, use git and the GitHub API with $GH_TOKEN (with curl, say).',
     ...(harness === 'codex'
       ? ['When you call ask_user or present_plan from exec, start the script with `// @exec: {"yield_time_ms": 3600000}` so it can wait for the person.']
       : []),

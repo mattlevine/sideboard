@@ -210,7 +210,7 @@ export async function spawnCloudTurn(
       const noConnectors = orchestration || Boolean(boot.promptAutomation);
       if (orchestration && thread.agent !== 'claude') throw new Error('In your cloud an orchestration chat runs on Claude only.');
       const adapter = getAdapter(thread.agent);
-      tools = (await turnTools?.open(thread)) ?? null;
+      tools = (await turnTools?.open(thread, { bearer: launch.bearer })) ?? null;
       const control = tools?.control;
       const settings = thread.agent === 'claude' ? await cloudRepoRules(deps.spawner, checkoutDir, deps.baseEnv) : undefined;
       const run = async (record: Thread, turnInput: AgentTurnInput) => {
