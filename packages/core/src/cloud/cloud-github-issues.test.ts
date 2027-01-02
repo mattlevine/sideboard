@@ -138,10 +138,16 @@ describe('the person’s own cloud chat', { timeout: 90_000 }, () => {
   });
 
   it('is held to a budget of changes', async () => {
-    const { mine, turn } = await setup();
+    const { env, mine, turn } = await setup();
     const { tool } = await turn();
-    for (let i = 0; i < ISSUE_WRITES_PER_MINUTE; i++) expect((await tool('github_comment', { id: String(mine.number), body: `${i}` })).isError).toBe(false);
-    expect((await tool('github_comment', { id: String(mine.number), body: 'more' })).body.error).toContain('too many issue changes');
+    // The host's clock is held, so a slow machine does not refill the budget between calls.
+    const at = Date.now();
+    const comment = (body: string) => {
+      env.clock.skew = at - Date.now();
+      return tool('github_comment', { id: String(mine.number), body });
+    };
+    for (let i = 0; i < ISSUE_WRITES_PER_MINUTE; i++) expect((await comment(`${i}`)).isError).toBe(false);
+    expect((await comment('more')).body.error).toContain('too many issue changes');
     expect(mine.comments).toHaveLength(ISSUE_WRITES_PER_MINUTE);
   });
 });
@@ -245,6 +251,7 @@ describe('an issue attachment', { timeout: 90_000 }, () => {
     env.fake.issues.files.set('/user-attachments/assets/a3', { bytes: Buffer.from('x'), type: 'text/plain' });
     const { tool } = await turn();
     expect((await tool('github_download_attachment', { url: asset('a3') })).body.error).toContain(SEALED_READS_ONLY);
-    expect(env.fake.requests.some((r) => r.path.includes('a3'))).toBe(false);
+    // No attachment was asked for. (A bare `a3` also turns up in the random setup code's path.)
+    expect(env.fake.requests.some((r) => r.path.startsWith('/user-attachments/') || r.path.startsWith('/_host/'))).toBe(false);
   });
 });
