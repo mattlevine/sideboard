@@ -31,14 +31,14 @@ afterEach(async () => {
   env = undefined;
 });
 
-async function setup(opts: { automation?: PromptAutomationRef } = {}) {
+async function setup(opts: { automation?: PromptAutomationRef; noProject?: boolean } = {}) {
   env = await startGithubEnv();
   seedSignIn(env.stack.host);
   const stand = standInSpawner();
   const real = new DirectSpawner();
   // The one other program of a turn here, run for real: saving an attachment.
   const spawner: AgentSpawner = { spawn: (spec) => (spec.argv[2] === ATTACHMENT_WRITER ? real.spawn(spec) : stand.spawner.spawn(spec)), killAll: () => stand.spawner.killAll() };
-  const m = await env.workspaces.machine({ project: '/repo/a', agent: 'claude', spawner, repo: 'owner/repo', ...(opts.automation ? { promptAutomation: opts.automation } : {}) });
+  const m = await env.workspaces.machine({ project: '/repo/a', agent: 'claude', spawner, repo: opts.noProject ? '' : 'owner/repo', ...(opts.noProject ? { kind: 'automation' as const } : {}), ...(opts.automation ? { promptAutomation: opts.automation } : {}) });
   m.start();
   await until(() => m.host.connected, 5000, 'connected');
   const gh = env.fake.issues;
@@ -137,6 +137,38 @@ describe('the person’s own cloud chat', { timeout: 90_000 }, () => {
     expect(wrote()).toEqual([]);
   });
 
+  it('is told a change was made when only reading it back fails', async () => {
+    const { env, mine, turn } = await setup();
+    const { tool } = await turn();
+    env.fake.issues.faults.readsFailAfterWrite = true;
+    const made = await tool('github_create_issue', { title: 'Once' });
+    expect(made.isError).toBe(false);
+    const number = env.fake.issues.issues.at(-1)!.number;
+    expect(made.body).toMatchObject({ identifier: `#${number}`, title: 'Once', comments: [], warning: expect.stringContaining(`#${number} was created`) });
+    expect(made.body.warning).toContain('Do not send the change again');
+    env.fake.issues.faults.wrote = false;
+    const closed = await tool('github_update_issue', { id: String(mine.number), state: 'closed' });
+    expect(closed.isError).toBe(false);
+    expect(closed.body).toMatchObject({ number: mine.number, state: 'CLOSED', warning: expect.stringContaining('was updated') });
+    expect(env.fake.issues.issues.filter((i) => i.title === 'Once')).toHaveLength(1);
+  });
+
+  it('reads every comment, and says so when there are more than it reads', async () => {
+    const { mine, other, turn } = await setup();
+    const url = 'https://github.com/user-attachments/assets/last';
+    const many = (n: number) => Array.from({ length: n }, (_, i) => ({ id: 10_000 + i, body: i === n - 1 ? `![shot](${url})` : `c${i}`, by: 'owner', at: '2026-12-01T00:00:00Z' }));
+    mine.comments = many(501);
+    other.comments = many(5001);
+    const { tool } = await turn();
+    const whole = (await tool('github_get_issue', { id: String(mine.number), include: 'full' })).body;
+    expect(whole.comments).toHaveLength(501);
+    expect(whole.attachments.map((a: any) => a.url)).toContain(url);
+    expect(whole.warning).toBeUndefined();
+    const cut = (await tool('github_get_issue', { id: String(other.number), include: 'full' })).body;
+    expect(cut.comments).toHaveLength(5000);
+    expect(cut.warning).toContain('Incomplete: only the oldest 5000 comments');
+  });
+
   it('is held to a budget of changes', async () => {
     const { env, mine, turn } = await setup();
     const { tool } = await turn();
@@ -188,6 +220,17 @@ describe('a launch that reads only', { timeout: 90_000 }, () => {
         void promptStore(env.stack.host).setTrialRecord('p1', { trial: { specHash: 'h', approvedAt: 1, state: 'running', at: Date.now(), found: 'not-exercised', why: null }, starts: 0, workspaceId: m.workspaceId }),
       { id: 'p1', macPath: null, sealed: false },
     );
+  });
+});
+
+describe('a workspace with no repository', { timeout: 90_000 }, () => {
+  it('an automation with no project lists none of the tools', async () => {
+    const { turn } = await setup({ automation: { id: 'p1', macPath: null, sealed: false }, noProject: true });
+    const { agent } = await turn();
+    const listed = await agent.tools();
+    expect(listed).toContain('ask_user');
+    expect(listed.filter((name) => name.startsWith('github_'))).toEqual([]);
+    expect(JSON.stringify([agent.spec, agent.wrote])).not.toContain('github_search_issues');
   });
 });
 

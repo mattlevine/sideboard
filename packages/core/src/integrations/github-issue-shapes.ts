@@ -33,6 +33,8 @@ export interface GitHubIssue {
   projects?: GitHubProjectRef[];
   /** Set when `gh` refused project fields (usually a missing `read:project` scope). */
   projectsError?: string;
+  /** What this answer lacks, or what has already happened, said to the caller. */
+  warning?: string;
 }
 
 export function parseGitHubIssueNumber(id: string): number {

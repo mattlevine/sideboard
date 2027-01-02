@@ -5516,11 +5516,13 @@ Added to §2.2's table. **T12d ("local content never reaches the cloud") is reve
 
 ### 26.10 GitHub issue tools (as built)
 
-Cloud chats, workspaces and prompt automations have Sideboard's GitHub issue tools under the Mac's names and arguments (`mcp/github-tool-specs.ts`, shared). First slice of issue providers in the cloud; Linear and AbleTime are not in it.
+Cloud chats, workspaces and prompt automations have Sideboard's GitHub issue tools under the Mac's names and arguments (`mcp/github-tool-specs.ts`, shared). First slice of issue providers in the cloud; Linear and AbleTime are not in it. A launch with no repository (`hasNoRepo`: an orchestration chat, or an automation with no project) has none of them.
 
 **Where it runs.** The tools run on the cloud host. The workspace's `sideboard` MCP server registers the names and forwards each call (`cloud/workspace/github-issue-tools.ts`) to `POST /v1/github-issues` on 8791, with the machine token and the launch's bearer, which stays with the workspace host (uid `sideboard`). The host (`cloud/github/issue-route.ts`, `issues.ts`) takes the repository from its own machine row, attaches the App's one-repository token, applies the limits, calls GitHub's REST API and audits. No token or placeholder reaches the workspace, the model, a prompt or a result, and the workspace gets no new network access. The App already has Issues write, so no install needs approving again.
 
 **Same shape as the Mac.** The Mac runs `gh`; the host has neither `gh` nor a checkout. What GitHub answers over REST is put into `gh --json`'s shape and turned into a result by the Mac's own code (`integrations/github-issue-shapes.ts`).
+
+**Whole answers.** `github_get_issue` reads every comment, as `gh` does, up to 5,000; past that the result carries `warning`, saying the newer ones are missing. A create or update that GitHub accepted is answered as done even when reading the issue back fails: the number and what GitHub returned, with `warning` saying not to send it again.
 
 **What a launch may do.** Never more than it already may to issues through `git` and the API. Every write is also judged by the proxy's own policy (`restWriteVerdict`), and the launch, Lock, admission and the row are checked again right before it is sent.
 

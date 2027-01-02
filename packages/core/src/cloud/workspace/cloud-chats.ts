@@ -19,7 +19,7 @@ import { transcriptPage, type TranscriptPage } from './transcript-page.js';
 import { CloudTurnTools, type TurnToolsDeps } from './turn-tools.js';
 import { githubIssueBridge } from './github-issue-tools.js';
 import type { HostTarget } from './host-link.js';
-import { hasNoCheckout } from './wire.js';
+import { hasNoRepo } from './wire.js';
 import type { CloudShown } from './show-tools.js';
 
 /**
@@ -81,8 +81,8 @@ export class CloudChats {
       automation: opts.spawn.boot.promptAutomation,
       checkout: Boolean(opts.spawn.boot.repo),
       runs: opts.runs,
-      // A kind with no checkout (an orchestration chat, an automation with no project) has no repository.
-      githubIssues: hasNoCheckout(opts.spawn.boot.kind)
+      // No repository (an orchestration chat, or an automation with no project, which still has a shell): no tools.
+      githubIssues: hasNoRepo(opts.spawn.boot)
         ? undefined
         : githubIssueBridge({ ...opts.issueHost, spawner: opts.spawn.spawner, checkoutDir: opts.spawn.checkoutDir, path: opts.spawn.baseEnv.PATH ?? '/usr/local/bin:/usr/bin:/bin' }),
       thread: (chatId) => this.scope(() => readThread(chatId)),

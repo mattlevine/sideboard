@@ -41,7 +41,8 @@ export const RELATIONS_ARE_MAC_ONLY = 'an issue’s parent and blocks / blockedB
 const MAX_TITLE = 256;
 const MAX_BODY = 65_536;
 const MAX_LABELS = 100;
-const COMMENT_PAGES = 5;
+/** 5,000 comments. `gh` reads them all; past this the answer says it is not whole. */
+const COMMENT_PAGES = 50;
 const LIST_PAGES = 10;
 const LABEL_PAGES = 10;
 
@@ -134,15 +135,8 @@ async function search(gh: IssueGithub, args: SearchArgs) {
   return note ? { ...out, hint: out.hint ? `${note} ${out.hint}` : note } : out;
 }
 
-async function readIssue(gh: IssueGithub, number: number): Promise<GitHubIssue> {
-  const at = `repos/${gh.repo}/issues/${number}`;
-  const raw = rec(await gh.get(at));
-  const comments: Rec[] = [];
-  for (let page = 1; page <= COMMENT_PAGES; page++) {
-    const items = list(await gh.get(`${at}/comments?per_page=100&page=${page}`));
-    comments.push(...items.map(rec));
-    if (items.length < 100) break;
-  }
+/** A REST issue and its comments as `gh issue view --json` would give them. */
+function shaped(raw: Rec, comments: Rec[]): GitHubIssue {
   const issue = toGitHubIssue({
     number: raw.number,
     title: raw.title,
@@ -157,6 +151,41 @@ async function readIssue(gh: IssueGithub, number: number): Promise<GitHubIssue> 
   issue.projects = [];
   issue.projectsError = PROJECTS_ARE_MAC_ONLY;
   return issue;
+}
+
+/** Every comment, oldest first, up to the bound. `cut`: there are more. */
+async function readComments(gh: IssueGithub, at: string): Promise<{ comments: Rec[]; cut: boolean }> {
+  const comments: Rec[] = [];
+  for (let page = 1; ; page++) {
+    const items = list(await gh.get(`${at}/comments?per_page=100&page=${page}`));
+    if (page > COMMENT_PAGES) return { comments, cut: items.length > 0 };
+    comments.push(...items.map(rec));
+    if (items.length < 100) return { comments, cut: false };
+  }
+}
+
+async function readIssue(gh: IssueGithub, number: number): Promise<GitHubIssue> {
+  const at = `repos/${gh.repo}/issues/${number}`;
+  const raw = rec(await gh.get(at));
+  const { comments, cut } = await readComments(gh, at);
+  const issue = shaped(raw, comments);
+  if (cut) issue.warning = `Incomplete: only the oldest ${comments.length} comments were read. The newer ones, and any attachment in them, are not here.`;
+  return issue;
+}
+
+/**
+ * The issue after a change GitHub has already accepted. A read that fails now
+ * must not look like a failed change, or it is sent again: the answer is a
+ * success, from what GitHub returned to the change itself.
+ */
+async function readBack(gh: IssueGithub, number: number, written: Rec, done: 'created' | 'updated'): Promise<GitHubIssue> {
+  try {
+    return await readIssue(gh, number);
+  } catch (err) {
+    const issue = shaped({ ...written, number }, []);
+    issue.warning = `#${number} was ${done}, but reading it back failed (${(err as Error).message}), so its comments are not here. Do not send the change again; read it with github_get_issue.`;
+    return issue;
+  }
 }
 
 /** The repository's own names for these labels: like `gh`, a label it does not have is an error, not a new label. */
@@ -195,8 +224,8 @@ async function update(gh: IssueGithub, args: UpdateArgs): Promise<GitHubIssue> {
     ...(args.labels !== undefined ? { labels: await labelNames(gh, args.labels.map((l) => l.trim()).filter(Boolean)) } : {}),
     ...(state ? { state: state.startsWith('clos') ? 'closed' : 'open' } : {}),
   };
-  await gh.write('PATCH', ['issues', String(number)], patch);
-  return readIssue(gh, number);
+  const written = rec(await gh.write('PATCH', ['issues', String(number)], patch));
+  return readBack(gh, number, written, 'updated');
 }
 
 type CreateArgs = { title: string; body?: string; parent?: string };
@@ -207,7 +236,7 @@ async function create(gh: IssueGithub, args: CreateArgs): Promise<GitHubIssue> {
   const parent = args.parent?.trim() ? numberHere(gh, args.parent.trim()) : null;
   const body = [parent ? `Spin-off of #${parent}.` : null, args.body?.trim() || null].filter(Boolean).join('\n\n');
   const made = rec(await gh.write('POST', ['issues'], { title: bounded('title', title, MAX_TITLE), ...(body ? { body: bounded('body', body, MAX_BODY) } : {}) }));
-  return readIssue(gh, Number(made.number));
+  return readBack(gh, Number(made.number), made, 'created');
 }
 
 type CommentArgs = { id: string; body: string; review?: 'comment' | 'approve' | 'request_changes' };

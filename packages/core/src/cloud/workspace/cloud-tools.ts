@@ -262,7 +262,7 @@ export function cloudDirective(harness: string, issues = true): string {
       : []),
     'Every other Sideboard tool is Mac-only and refuses: the Files pane, starting and stopping run scripts, background jobs, other chats, schedules, follow-ups and keys.',
     `GitHub Projects, ${issues ? 'an issue’s parent and relations, ' : ''}and Sideboard’s Linear and AbleTime tools are Mac-only too: for those trackers use a connected MCP server if there is one.`,
-    'There is no gh here. For pull requests and anything else on GitHub, use git and the GitHub API with $GH_TOKEN (with curl, say).',
+    issues ? 'There is no gh here. For pull requests and anything else on GitHub, use git and the GitHub API with $GH_TOKEN (with curl, say).' : 'There is no gh here.',
     ...(harness === 'codex'
       ? ['When you call ask_user or present_plan from exec, start the script with `// @exec: {"yield_time_ms": 3600000}` so it can wait for the person.']
       : []),

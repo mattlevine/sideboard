@@ -15,6 +15,8 @@ export function fakeIssues() {
   const labels = ['bug', 'docs'];
   /** By path: `/user-attachments/assets/…`, or `/_host/<host>/…` for a storage host. */
   const files = new Map<string, FakeFile>();
+  /** `readsFailAfterWrite`: once a change has landed, every later issue read is a 502. */
+  const faults = { readsFailAfterWrite: false, wrote: false };
   let next = 100;
   const at = '2026-12-01T00:00:00Z';
 
@@ -75,10 +77,20 @@ export function fakeIssues() {
       send(res, 404, { message: 'Not Found' });
       return true;
     }
+    if (req.method !== 'GET') faults.wrote = true;
+    else if (faults.readsFailAfterWrite && faults.wrote) {
+      send(res, 502, { message: 'Server Error' });
+      return true;
+    }
     const here = issues.filter((i) => i.repo === repo);
+    const paged = <T>(items: T[]): T[] => {
+      const size = Number(url.searchParams.get('per_page') ?? 30);
+      const from = (Number(url.searchParams.get('page') ?? 1) - 1) * size;
+      return items.slice(from, from + size);
+    };
     const body = () => JSON.parse(raw) as { title?: string; body?: string; state?: 'open' | 'closed'; labels?: string[] };
     if (kind === 'labels') send(res, 200, labels.map((name) => ({ name })));
-    else if (which === 'comments') send(res, 200, here.flatMap((i) => i.comments.map((c) => commentView(i, c))));
+    else if (which === 'comments') send(res, 200, paged(here.flatMap((i) => i.comments.map((c) => commentView(i, c)))));
     else if (which === undefined && req.method === 'GET') {
       const who = url.searchParams.get('assignee');
       send(res, 200, here.filter((i) => i.state === 'open' && (!who || (who === 'none' ? i.assignees.length === 0 : i.assignees.includes(who)))).map(view));
@@ -86,7 +98,7 @@ export function fakeIssues() {
     else {
       const issue = here.find((i) => i.number === Number(which));
       if (!issue) send(res, 404, { message: 'Not Found' });
-      else if (comments && req.method === 'GET') send(res, 200, issue.comments.map((c) => commentView(issue, c)));
+      else if (comments && req.method === 'GET') send(res, 200, paged(issue.comments).map((c) => commentView(issue, c)));
       else if (comments) {
         const comment = { id: ++next, body: body().body!, by: 'sideboard-cloud-test[bot]', at };
         issue.comments.push(comment);
@@ -99,5 +111,5 @@ export function fakeIssues() {
     return true;
   };
 
-  return { issues, files, add, handle };
+  return { issues, files, faults, add, handle };
 }
