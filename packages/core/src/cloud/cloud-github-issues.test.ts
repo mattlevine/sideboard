@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, symlinkSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GITHUB_ISSUE_MCP_TOOL_NAMES } from '../mcp/github-tool-specs.js';
 import { workspaceOp } from './client/client-flows.js';
 import { AUTOMATION_READS_ONLY, ISSUE_WRITES_PER_MINUTE } from './github/issue-route.js';
@@ -141,11 +141,8 @@ describe('the person’s own cloud chat', { timeout: 90_000 }, () => {
     const { env, mine, turn } = await setup();
     const { tool } = await turn();
     // The host's clock is held, so a slow machine does not refill the budget between calls.
-    const at = Date.now();
-    const comment = (body: string) => {
-      env.clock.skew = at - Date.now();
-      return tool('github_comment', { id: String(mine.number), body });
-    };
+    vi.spyOn(env.stack.host, 'now').mockReturnValue(Date.now());
+    const comment = (body: string) => tool('github_comment', { id: String(mine.number), body });
     for (let i = 0; i < ISSUE_WRITES_PER_MINUTE; i++) expect((await comment(`${i}`)).isError).toBe(false);
     expect((await comment('more')).body.error).toContain('too many issue changes');
     expect(mine.comments).toHaveLength(ISSUE_WRITES_PER_MINUTE);
