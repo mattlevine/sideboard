@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { WORKTREE_MCP_TOOLS } from '../mcp/profile.js';
+import { WORKTREE_GITHUB_MCP_TOOLS, WORKTREE_MCP_TOOLS } from '../mcp/profile.js';
 import { makeApproval, signApproval } from './approvals.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { answerWorkspaceAsk, removeClient, workspaceOp } from './client/client-flows.js';
@@ -221,7 +221,7 @@ describe('Sideboard’s tools in a cloud turn', { timeout: 60_000 }, () => {
     await send('go');
     const agent = await turn(1);
     // The Mac's, plus the one only a cloud turn has (C5): a note that waits for Run on the Mac.
-    expect((await agent.tools()).sort()).toEqual([...WORKTREE_MCP_TOOLS, 'leave_note_for_mac'].sort());
+    expect((await agent.tools()).sort()).toEqual([...WORKTREE_MCP_TOOLS, ...WORKTREE_GITHUB_MCP_TOOLS, 'leave_note_for_mac'].sort());
     for (const name of ['run_dev_script', 'get_orchestrator', 'show_plan', 'set_env', 'computer_use', 'present_files']) {
       expect(await agent.tool(name)).toMatchObject({ isError: true, text: expect.stringContaining(`${name} is Mac-only`) });
     }
