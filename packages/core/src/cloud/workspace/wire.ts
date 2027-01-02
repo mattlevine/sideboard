@@ -17,6 +17,7 @@ import type { CloudHarnessId } from '../harnesses.js';
  * | `GET  /v1/control` (WS)     | machine token                      | operations, ready, idle report, events, lease |
  * | `POST /v1/launch-env`       | machine token                      | the env for one launch, and its bearer      |
  * | `POST /v1/audit`            | machine token                      | append-only audit events, tagged by machine |
+ * | `POST /v1/github-issues`    | machine token + launch bearer      | one GitHub issue tool call (github/issue-route.ts) |
  * | `*    /mcp/<server>/…`      | machine token; MCP bearer (broker) | the MCP broker (S3: `host.mcp.handle`)      |
  * | `*    /inject/<host>/…`     | machine token + launch bearer      | secret injection (S4 mounts it)             |
  *
@@ -171,6 +172,8 @@ export const ROUTES = {
   control: '/v1/control',
   launchEnv: '/v1/launch-env',
   audit: '/v1/audit',
+  /** Sideboard's GitHub issue tools, run by the host for a launch (github/issue-route.ts). */
+  githubIssues: '/v1/github-issues',
   /** §28: the vendor hosts this machine's proxy is to carry to `inject`, for the connected accounts. */
   mcp: '/mcp/',
   inject: '/inject/',
@@ -181,9 +184,19 @@ export const FIXED_SURFACE = [
   { method: 'GET', path: ROUTES.control, credential: 'machine', upgrade: 'websocket' },
   { method: 'POST', path: ROUTES.launchEnv, credential: 'machine' },
   { method: 'POST', path: ROUTES.audit, credential: 'machine' },
+  { method: 'POST', path: ROUTES.githubIssues, credential: 'machine+bearer', mountedBy: 'S4' },
   { method: '*', path: `${ROUTES.mcp}*`, credential: 'machine; the broker checks its bearer', mountedBy: 'S3' },
   { method: '*', path: `${ROUTES.inject}*`, credential: 'machine+bearer', mountedBy: 'S4' },
 ] as const;
+
+/** One issue tool call. The launch bearer says which launch it is; the host reads the rest from its own row. */
+export type GithubIssueRequest = { tool: string; args: Record<string, unknown> };
+/** The tool's payload, shaped as on the Mac, or why there is none. An attachment answers with its bytes instead. */
+export type GithubIssueReply = { result?: unknown; error?: string };
+/** With an attachment's bytes: its file name (URI-encoded) and type, as GitHub gave them. */
+export const ATTACHMENT_NAME_HEADER = 'x-sideboard-filename';
+export const ATTACHMENT_TYPE_HEADER = 'x-sideboard-content-type';
+export const MAX_ISSUE_REQUEST = 512 * 1024;
 
 export const MACHINE_AUTH_SCHEME = 'Machine';
 /** Added by the egress proxy on routes the agent reaches (MCP, inject). */

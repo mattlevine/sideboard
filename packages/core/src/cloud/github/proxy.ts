@@ -4,6 +4,7 @@ import type { MachineRecord } from '../host/router.js';
 import { raiseCard, resolveCard } from '../host/host-journal-ops.js';
 import type { ApprovalPayload } from '../approvals.js';
 import type { LaunchBinding } from '../workspace/wire.js';
+import { GithubIssueRoute } from './issue-route.js';
 import { appView, convertManifest, GITHUB_UPSTREAM, InstallationTokens, ownerOf, Unavailable, type GithubApp, type GithubAppView, type GithubGap, type GithubUpstream, type GithubView } from './app.js';
 import { hasMergeQueue, isAncestor, readPull, unmetNeed, type PullRequest, type RepoAccess } from './checks.js';
 import { graphqlVerdict } from './graphql-policy.js';
@@ -68,6 +69,8 @@ export class GithubProxy {
       opts.askMs,
     );
     cloud.router.mount('github', (req, res, ctx) => void this.handle(req, res, ctx));
+    // The same App, tokens and limits for Sideboard's issue tools (issue-route.ts).
+    new GithubIssueRoute(cloud, this);
     // A launch that ended (exit, revoke, Lock) cannot finish a request it had open.
     cloud.router.bearers.onEnd((ended) => {
       for (const b of ended) for (const a of this.live.get(b.launchId) ?? []) a.abort();

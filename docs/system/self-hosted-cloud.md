@@ -651,7 +651,7 @@ Vault values never go into the Machines API config (`env` and `files` persist th
 
 ## 7. Workspace machines
 
-- **Image.** `sideboard-workspace:<release>`: Debian, git, gh, Node 22, Python, common build tools, pinned `claude` and `codex` CLIs, and Sideboard core. It runs as three uids (`sideboard`, `agent`, `egress`), and the entrypoint installs nftables as root first (ROADMAP item 7.2: core on Linux, headless).
+- **Image.** `sideboard-workspace:<release>`: Debian, git (no `gh`: agents use `git` and the API), Node 22, Python, common build tools, pinned `claude` and `codex` CLIs, and Sideboard core. It runs as three uids (`sideboard`, `agent`, `egress`), and the entrypoint installs nftables as root first (ROADMAP item 7.2: core on Linux, headless).
 - **Storage.** A volume per workspace (default 10 GB) at `/work` holds the checkout, `.context/` and the workspace host's store (chats and transcripts). **No credential is ever written there** by Sideboard: launch env is in memory, and harness logins are in tmpfs (§6.3). Fly's rootfs resets on stop and start.
 - **What Fly snapshots allow, and the policy.** Fly volume snapshots **cannot be deleted on demand**: "snapshots are only removed at the end of their retention periods". Retention is set per volume, "from 1 to 60 days", "5 days by default", and a change "won't affect existing snapshots" ([snapshots](https://docs.fly.io/volumes/snapshots)). "You can restore data from a deleted volume using a volume snapshot" within retention, given the volume's ID ([manage volumes](https://docs.fly.io/volumes/volume-manage)). So:
   - Every workspace volume is created with `auto_backup_enabled: false` (no scheduled daily snapshots) and `snapshot_retention: 1`, both at creation, because retention changes do not apply to existing snapshots.
@@ -1276,7 +1276,7 @@ Checklist:
 The interface S3's broker and S4's injection build on. Code: `cloud/workspace/wire.ts` (the contract), `cloud/host/router.ts`, `cloud/host/launch-bearers.ts`, `cloud/identity-tls.ts`, `cloud/workspace/host-link.ts` (the workspace side). Changing a shape here is a `stackProtocol` bump (§9.3).
 
 - **TLS with the identity key.** The router serves a self-signed X.509 certificate whose key is the cloud host's Ed25519 identity key, TLS 1.3 only. A workspace (`connectPinned`) checks that the presented key equals the pinned key before it writes any byte of its own; TLS 1.3's CertificateVerify proves the server holds the private half. Names and dates in the certificate are never checked.
-- **The fixed route table** (`FIXED_SURFACE`, `router.routeTable()`): `GET /v1/control` (WebSocket), `POST /v1/launch-env`, `POST /v1/audit`, `* /mcp/<server>/…` (S3), `* /inject/<host>/…` (S4). Anything else is 404 and audited (`router-refused`). The audit route accepts at most 50 events per request, flat data only, and the host tags each with the connection's machine and workspace, overriding whatever the machine claims.
+- **The fixed route table** (`FIXED_SURFACE`, `router.routeTable()`): `GET /v1/control` (WebSocket), `POST /v1/launch-env`, `POST /v1/audit`, `POST /v1/github-issues` ("GitHub issue tools", §26.10), `* /mcp/<server>/…` (S3), `* /inject/<host>/…` (S4). Anything else is 404 and audited (`router-refused`). The audit route accepts at most 50 events per request, flat data only, and the host tags each with the connection's machine and workspace, overriding whatever the machine claims.
 - **Credentials.** The machine token (`sbm_…`) is made at create and delivered in the Machines API `files`; the host keeps only its SHA-256 in `workspaces.json` (`machine-registry.ts`). Control, launch env and audit carry `Authorization: Machine <token>`. Proxied routes carry the machine token in `X-Sideboard-Machine` (the egress proxy sets it and strips any the agent sent) and the launch bearer (`sbl_…`) in `Authorization: Bearer`. The source address is checked against the machine's private address when the registry has one, as a second factor.
 - **Launch bearers** (`LaunchBearers`) are made with each launch's env, kept only as hashes in memory, and so die with the boot, like approvals. `resolve(bearer, machineId)` returns the `LaunchBinding {launchId, machineId, workspaceId, project, issuedAt}` only for the machine the request came from. They end on `launch-ended` (a control-channel message, not a route), on the machine's disconnect, on `endProject` (revoke) and `endAll` (Lock, router stop). `onEnd` tells listeners, so S3 can abort live streams.
 - **For S3 (changed 2026-12-14 at S3's request).** The broker is `host.mcp` (`cloud/host/mcp-broker.ts`, `CloudMcpBroker`); S3 replaces S2a's stub with its own (`SharedMcpBroker`, see S3, as built). 401 for any missing, unknown, ended or other-workspace bearer; 403 for a live bearer on a server its project doesn't allow (decided 2026-12-14).
@@ -5226,7 +5226,8 @@ A cloud turn can ask its person three things: a question, a permission prompt an
 | `list_run_scripts` | Works (C5): which run scripts run here, and which are Mac-only |
 | `leave_note_for_mac` (cloud only) | Works (C5): names a run script for **Run** on the Mac (§25.9) |
 | Every other tool a Mac worktree chat has (`show_plan`, `wait_for_job`, `stop_job`, starting and stopping run scripts, `get_run_log`, `get_orchestrator`, `list_peers`, `send_to_peer`, `list_env`, `set_env`, `delete_env`, schedules, follow-ups and the rest of `WORKTREE_MCP_TOOLS`) | **Mac-only.** Listed, and refuses with "`<name>` is Mac-only: it does not run in a cloud chat" and what to do instead |
-| The orchestrator's GitHub, Linear and AbleTime tools | **Mac-only**, and not listed (worktree chats do not have them). The launch directive says to use `git`, `gh` or a connected MCP server |
+| The GitHub issue tools (`github_search_issues`, `github_get_issue`, `github_create_issue`, `github_update_issue`, `github_comment`, `github_download_attachment`, `github_list_projects`) | Work, for the workspace's own repository, run by the cloud host (§26.10). Not in an orchestration chat |
+| Sideboard's Linear and AbleTime tools | **Mac-only**, and not listed. The launch directive says to use a connected MCP server |
 
 Nothing a cloud turn calls runs anything on the Mac: the tool server is in the workspace, and the Mac only reads rows and sends the person's answers.
 
@@ -5293,7 +5294,7 @@ A local chat and a cloud chat read the file in their own checkout (`agents/repo-
 | Completion check, Proof, review chats | Yes | None | F6, F4 |
 | Global instructions, memory, skills | `~/.claude`, `~/.codex`, `~/.sideboard` | Repo files only | F16 mirrors instructions, memory and skills. **Hooks and settings files are not sent:** they run Mac commands |
 | MCP servers | Registered, the harness's own, claude.ai | Registered ones, shared by default (M2 built, §23.7) | Brightsy through its hosted server (§26.8) |
-| GitHub: clone, push, PR, checks, issues | The Mac's `gh` | **The person's own GitHub App, built (#688, §16):** clone, fetch, push to the workspace's own branch, open PRs and comment, through `git` and the API with a per-repo token that never reaches the machine. A merge needs the person's signature; a push to the default branch is refused; there is no `gh` in the images | Set up in Settings → Cloud, or by an agent; a repo with no App installed is named. Checks and issue reads are as the API allows (not re-verified). What a silent takeover adds is in §25.3 (F11) |
+| GitHub: clone, push, PR, checks, issues | The Mac's `gh` | **The person's own GitHub App, built (#688, §16):** clone, fetch, push to the workspace's own branch, open PRs and comment, through `git` and the API with a per-repo token that never reaches the machine. A merge needs the person's signature; a push to the default branch is refused; there is no `gh` in the images. Issue tools: §26.10 | Set up in Settings → Cloud, or by an agent; a repo with no App installed is named. Checks and issue reads are as the API allows (not re-verified). What a silent takeover adds is in §25.3 (F11) |
 | Linear and AbleTime | The Mac's sign-ins | None | **Gap:** host sign-ins not designed |
 | CLIs such as `vercel` and `supabase`, and their tokens | In the environment | Env files, and keys marked cloud-only | The images carry them, or setup installs them. A token shared with the Mac does not reach (§2.5) |
 | Dependencies and run scripts | Present | Built by setup | C4, C5, C6 |
@@ -5484,7 +5485,8 @@ The person: connectors "should just be shared". So:
 | Shared connectors | The same, through the host's broker |
 | Brightsy | Its hosted server, if it connects |
 | Claude in Chrome, computer use, local programs | **Cannot** |
-| GitHub issue and PR tools on `gh` | Through the GitHub App, once built |
+| GitHub issue tools | **Worktree chats and automations only** (§26.10). The Lead's launch reaches no repository today, so giving it the tools would widen what it can reach |
+| GitHub PR tools on `gh` | Through the GitHub App, once built |
 | Linear and AbleTime | **Missing** (§26.2) |
 | Posting to Slack | **Missing** until the Slack connection is designed on the host |
 
@@ -5511,6 +5513,41 @@ Added to §2.2's table. **T12d ("local content never reaches the cloud") is reve
 | **T19e** Someone adds their own Mac to the stack, and gets the work and the sign-ins' use | Approval with a matching code on an enrolled Mac; listed with Remove; Lock | A Mac already in can add another |
 | **T19f** A cloud turn inherits a task that needs the VPN, and is given a way into the company network | The Mac's VPN config and tokens are never sent; no tunnel through the Mac; private addresses blocked | A secret for an internal service in an env file is sent like any other (§25.5), and works if that service is also reachable from the public web |
 | **T19g** In the cloud, where an internal registry can't be reached, a package of the same name is fetched from a public one and runs | The agent is told which registries are Mac-only and not to work around them (proposed, §25.9) | Telling is not enforcement, and a setup script can do it too. A changed lockfile comes back to the Mac (T19a) |
+
+### 26.10 GitHub issue tools (as built)
+
+Cloud chats, workspaces and prompt automations have Sideboard's GitHub issue tools under the Mac's names and arguments (`mcp/github-tool-specs.ts`, shared). First slice of issue providers in the cloud; Linear and AbleTime are not in it. A launch with no repository (`hasNoRepo`: an orchestration chat, or an automation with no project) has none of them.
+
+**Where it runs.** The tools run on the cloud host. The workspace's `sideboard` MCP server registers the names and forwards each call (`cloud/workspace/github-issue-tools.ts`) to `POST /v1/github-issues` on 8791, with the machine token and the launch's bearer, which stays with the workspace host (uid `sideboard`). The host (`cloud/github/issue-route.ts`, `issues.ts`) takes the repository from its own machine row, attaches the App's one-repository token, applies the limits, calls GitHub's REST API and audits. No token or placeholder reaches the workspace, the model, a prompt or a result, and the workspace gets no new network access. The App already has Issues write, so no install needs approving again.
+
+**Same shape as the Mac.** The Mac runs `gh`; the host has neither `gh` nor a checkout. What GitHub answers over REST is put into `gh --json`'s shape and turned into a result by the Mac's own code (`integrations/github-issue-shapes.ts`).
+
+**Whole answers.** `github_get_issue` reads every comment, as `gh` does, up to 5,000; past that the result carries `warning`, saying the newer ones are missing. A create or update that GitHub accepted is answered as done even when reading the issue back fails: the number and what GitHub returned, with `warning` saying not to send it again.
+
+**What a launch may do.** Never more than it already may to issues through `git` and the API. Every write is also judged by the proxy's own policy (`restWriteVerdict`), and the launch, Lock, admission and the row are checked again right before it is sent.
+
+| Launch | Read | Comment, update, create |
+|---|---|---|
+| A person's chat | Yes | Yes. Not in Plan mode |
+| A workspace the cloud took over from a silent Mac (§25.3) | Yes | No, until the Mac has it back |
+| A prompt automation | Yes | No |
+| A sealed run | Yes, its own repository | No |
+| A trial run | Yes | No |
+| An orchestration chat | Not listed | Not listed |
+
+Plan mode is refused by the workspace's tool server: a Codex plan turn has no network of its own, but this call goes out from the tool server. It is a guardrail like Plan mode's other refusals, not the host's.
+
+**Differences from the Mac.** One repository: `repoPath` is ignored, and an issue URL of another repository is refused. GitHub Projects are Mac-only (`github_list_projects` refuses; reads carry `projectsError`). An issue's parent and blocks / blockedBy relations cannot be set, since the proxy's policy allows neither. Approving a pull request is refused, as through the proxy. "me" is the owner of the person's App when that is a user's account; for an organization's App a default search lists every open issue and says so, and `assignee=me` is an error.
+
+**Limits.** 60 calls and 20 changes a minute per machine. A request is at most 512 KB, one answer from GitHub 12 MB, an attachment 25 MB.
+
+**Attachments.** The host downloads and streams the bytes; a program running as uid `agent` writes them into `.context/attachments/` (`attachment-writer.ts`), never through a link that leads out of the checkout. Only GitHub's own attachment addresses are fetched; redirects only to GitHub's file and storage hosts, and the token is never sent on to them. A sealed or trial run downloads only what its launch may read through the proxy (its own repository's files). **Not shown to work:** GitHub generally serves a private repository's `user-attachments` only to a signed-in browser, and nothing here has shown an App installation token can download one. Such a failure says so in the result.
+
+**Audit.** `github-issue` (every accepted call), `github-write` (each change, with the tool), `github-refused`, `github-failed`.
+
+**Checked by** `cloud/cloud-github-issues.test.ts`: a stand-in agent's tool call through the workspace host and 8791 to a fake GitHub, for a person's chat, a takeover, an automation, a sealed run and a trial run, plus Plan mode, the budget and attachments.
+
+**Only real GitHub can prove:** that an installation token may search and list issues, comment on a pull request and read `users/<owner>` as used here; the exact messages and redirect hosts; whether it can download a private repository's attachment at all; and GitHub's own rate limits and search delay.
 
 ## 27. Every supported harness (2026-12-24)
 

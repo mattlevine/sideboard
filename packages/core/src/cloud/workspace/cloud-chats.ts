@@ -17,6 +17,9 @@ import { CLOUD_HARNESSES, isCloudHarnessId } from '../harnesses.js';
 import { ReplyLog } from './reply-log.js';
 import { transcriptPage, type TranscriptPage } from './transcript-page.js';
 import { CloudTurnTools, type TurnToolsDeps } from './turn-tools.js';
+import { githubIssueBridge } from './github-issue-tools.js';
+import type { HostTarget } from './host-link.js';
+import { hasNoRepo } from './wire.js';
 import type { CloudShown } from './show-tools.js';
 
 /**
@@ -40,6 +43,8 @@ export type CloudChatsOptions = {
   runs: TurnToolsDeps['runs'];
   /** C5: the run scripts by side and notes for the Mac (workspace-host.ts). */
   repo: Pick<TurnToolsDeps, 'scripts' | 'briefing' | 'leaveNote'>;
+  /** Where this workspace's GitHub issue tool calls go (github-issue-tools.ts). */
+  issueHost: { target: HostTarget; machineToken: string };
   onTurnStarted(chatId: string, prompt: string): void;
   onTurnFinished(chatId: string, exitCode: number | null, stopped: boolean): void;
 };
@@ -76,6 +81,10 @@ export class CloudChats {
       automation: opts.spawn.boot.promptAutomation,
       checkout: Boolean(opts.spawn.boot.repo),
       runs: opts.runs,
+      // No repository (an orchestration chat, or an automation with no project, which still has a shell): no tools.
+      githubIssues: hasNoRepo(opts.spawn.boot)
+        ? undefined
+        : githubIssueBridge({ ...opts.issueHost, spawner: opts.spawn.spawner, checkoutDir: opts.spawn.checkoutDir, path: opts.spawn.baseEnv.PATH ?? '/usr/local/bin:/usr/bin:/bin' }),
       thread: (chatId) => this.scope(() => readThread(chatId)),
       leavePlanMode: (chatId) => this.setPlanMode(chatId, false),
       show: (chatId, shown) => opts.show(chatId, shown),

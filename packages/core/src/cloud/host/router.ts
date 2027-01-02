@@ -174,7 +174,7 @@ export class WorkspaceRouter {
   readonly bearers: LaunchBearers;
   private server: https.Server | null = null;
   private readonly wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
-  private readonly mounts: { inject?: ProxiedHandler; github?: GithubHandler; automation?: GithubHandler; connections?: GithubHandler; run?: GithubHandler } = {};
+  private readonly mounts: { inject?: ProxiedHandler; githubIssues?: ProxiedHandler; github?: GithubHandler; automation?: GithubHandler; connections?: GithubHandler; run?: GithubHandler } = {};
   private readonly controls = new Map<string, ControlConnection>();
   /** Sockets an upgrade took over: the HTTP server no longer tracks them, so close() ends them itself. */
   private readonly upgraded = new Set<Duplex>();
@@ -188,10 +188,11 @@ export class WorkspaceRouter {
   }
 
   /** S4 mounts `github`. A route with nothing mounted authenticates, then answers 503. (`mcp` is the host's broker.) */
-  mount(route: 'inject', handler: ProxiedHandler): void;
+  mount(route: 'inject' | 'githubIssues', handler: ProxiedHandler): void;
   mount(route: 'github' | 'automation' | 'connections' | 'run', handler: GithubHandler): void;
-  mount(route: 'inject' | 'github' | 'automation' | 'connections' | 'run', handler: ProxiedHandler | GithubHandler): void {
-    if (route === 'run') this.mounts.run = handler as GithubHandler;
+  mount(route: 'inject' | 'githubIssues' | 'github' | 'automation' | 'connections' | 'run', handler: ProxiedHandler | GithubHandler): void {
+    if (route === 'githubIssues') this.mounts.githubIssues = handler as ProxiedHandler;
+    else if (route === 'run') this.mounts.run = handler as GithubHandler;
     else if (route === 'connections') this.mounts.connections = handler as GithubHandler;
     else if (route === 'github') this.mounts.github = handler as GithubHandler;
     else if (route === 'automation') this.mounts.automation = handler as GithubHandler;
@@ -204,6 +205,7 @@ export class WorkspaceRouter {
       { method: 'GET', path: ROUTES.control, mounted: true },
       { method: 'POST', path: ROUTES.launchEnv, mounted: true },
       { method: 'POST', path: ROUTES.audit, mounted: true },
+      { method: 'POST', path: ROUTES.githubIssues, mounted: Boolean(this.mounts.githubIssues) },
       { method: '*', path: `${ROUTES.mcp}*`, mounted: true },
       { method: '*', path: `${ROUTES.inject}*`, mounted: Boolean(this.mounts.inject || this.mounts.github || this.mounts.automation || this.mounts.connections || this.mounts.run) },
     ];
@@ -288,7 +290,7 @@ export class WorkspaceRouter {
     if ((this.mounts.automation && isVendorHost(named)) || ((this.mounts.connections || this.mounts.run) && connectionServiceOf(named))) {
       return this.onVendor(req, res, raw.slice(ROUTES.inject.length));
     }
-    const route = path === ROUTES.launchEnv ? 'launch-env' : path === ROUTES.audit ? 'audit' : path.startsWith(ROUTES.mcp) ? 'mcp' : path.startsWith(ROUTES.inject) ? 'inject' : null;
+    const route = path === ROUTES.launchEnv ? 'launch-env' : path === ROUTES.audit ? 'audit' : path === ROUTES.githubIssues ? 'github-issues' : path.startsWith(ROUTES.mcp) ? 'mcp' : path.startsWith(ROUTES.inject) ? 'inject' : null;
     // `..` and friends are resolved away above: a path that was rewritten is not the path that was sent.
     if (route && raw !== path) {
       this.refuse(res, 404, 'no such route', { method: req.method ?? '', path: path.slice(0, 200) });
@@ -301,12 +303,13 @@ export class WorkspaceRouter {
       req.resume();
       return;
     }
-    if (((route === 'launch-env' || route === 'audit') && req.method !== 'POST')) {
+    if (route !== 'mcp' && route !== 'inject' && req.method !== 'POST') {
       this.refuse(res, 405, 'method not allowed', { path });
       req.resume();
       return;
     }
-    const machine = this.authenticate(req, route === 'mcp' || route === 'inject' ? 'header' : 'authorization');
+    // Where `Authorization` is a launch's own credential, the machine token travels beside it.
+    const machine = this.authenticate(req, route === 'launch-env' || route === 'audit' ? 'authorization' : 'header');
     if ('status' in machine) {
       this.refuse(res, machine.status, machine.reason, { route });
       req.resume();
@@ -335,7 +338,7 @@ export class WorkspaceRouter {
       req.resume();
       return;
     }
-    const handler = route === 'inject' ? this.mounts.inject : undefined;
+    const handler = route === 'inject' ? this.mounts.inject : this.mounts.githubIssues;
     if (!handler) {
       this.refuse(res, 503, `${route} is not served by this release`, { route, machine: machine.machineId });
       req.resume();

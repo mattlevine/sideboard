@@ -14,6 +14,7 @@ import {
   searchAbleTimeTasks,
   toAbleTimeIssueInfo,
 } from './abletime.js';
+import { toListedGitHubIssue } from './github-issue-shapes.js';
 import { githubProjectsOnIssue, listGitHubIssueCommentsSince } from './github-issues.js';
 import {
   formatGitHubSearchUpdatedSince,
@@ -185,42 +186,12 @@ export async function listGitHubIssues(
   }
 
   return parsed.map((raw) => {
-    const item = raw as {
-      number?: number;
-      title?: string;
-      url?: string;
-      createdAt?: string;
-      updatedAt?: string;
-      labels?: Array<{ name?: string } | string>;
-      assignees?: Array<{ login?: string } | string>;
-    };
-    const number = Number(item.number);
-    const identifier = Number.isFinite(number) ? `#${number}` : String(item.title ?? '');
-    const labels = (item.labels ?? []).map((l) =>
-      typeof l === 'string' ? l : String(l?.name ?? ''),
-    ).filter(Boolean);
-    const assignees = (item.assignees ?? [])
-      .map((a) => (typeof a === 'string' ? a : String(a?.login ?? '')))
-      .map((login) => login.trim())
-      .filter(Boolean);
-    const createdAt = item.createdAt?.trim() || undefined;
-    const updatedAt = item.updatedAt?.trim() || undefined;
     const record = raw as Record<string, unknown>;
-    const projects = githubProjectsOnIssue(record);
     const readProjects =
       'projectItems' in record || 'projects' in record || 'projectItemsV2' in record;
     return {
-      id: Number.isFinite(number) ? `gh-${number}` : identifier,
-      identifier,
-      title: String(item.title ?? ''),
-      url: String(item.url ?? ''),
-      labels,
-      provider: 'github' as const,
-      assignee: assignees[0],
-      assignees,
-      ...(readProjects ? { projects } : {}),
-      ...(createdAt ? { createdAt } : {}),
-      ...(updatedAt ? { updatedAt } : {}),
+      ...toListedGitHubIssue(record),
+      ...(readProjects ? { projects: githubProjectsOnIssue(record) } : {}),
     };
   });
 }

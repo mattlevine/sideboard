@@ -1,5 +1,4 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { z } from 'zod';
 import { resolveRepoRoot } from '../git/worktree.js';
 import {
   commentGitHubIssue,
@@ -16,11 +15,10 @@ import { parseIssueSince } from '../integrations/issue-since.js';
 import {
   clampMcpIssueLimit,
   formatListedIssuesForMcp,
-  mcpIssueUpdatedSinceSchema,
   mcpJson,
 } from './issue-list.js';
-import { formatGitHubIssuePayload, mcpIssueIncludeSchema } from './issue-payload.js';
-import { REVIEW_WRITE_RULE } from './review-write-rule.js';
+import { formatGitHubIssuePayload } from './issue-payload.js';
+import { GITHUB_ISSUE_TOOL_SPECS } from './github-tool-specs.js';
 
 function text(payload: unknown, isError = false) {
   return mcpJson(payload, isError);
@@ -62,20 +60,7 @@ export async function postGitHubComment({
   }
 }
 
-const repoPathSchema = z
-  .string()
-  .optional()
-  .describe('Worktree path; default cwd.');
-
-export const GITHUB_ISSUE_MCP_TOOL_NAMES = [
-  'github_search_issues',
-  'github_list_projects',
-  'github_get_issue',
-  'github_download_attachment',
-  'github_comment',
-  'github_update_issue',
-  'github_create_issue',
-] as const;
+export { GITHUB_ISSUE_MCP_TOOL_NAMES } from './github-tool-specs.js';
 
 /**
  * GitHub Issues via Account `gh` (Settings → Git). Not a vendor GitHub MCP.
@@ -83,26 +68,8 @@ export const GITHUB_ISSUE_MCP_TOOL_NAMES = [
 export function registerGithubIssueTools(server: McpServer): void {
   server.tool(
     'github_search_issues',
-    'Search or list open GitHub issues in this repo; truncated=true when more exist. A Cursor or Entire origin returns unavailableReason.',
-    {
-      query: z
-        .string()
-        .optional()
-        .describe('Matches title, body, identifiers. Omit to list by assignee.'),
-      assignee: z
-        .string()
-        .optional()
-        .describe('me, unassigned, all, or a login. Default: all with query, else me.'),
-      limit: z
-        .number()
-        .int()
-        .positive()
-        .max(250)
-        .optional()
-        .describe('Default 40, max 250.'),
-      updatedSince: mcpIssueUpdatedSinceSchema,
-      repoPath: repoPathSchema,
-    },
+    GITHUB_ISSUE_TOOL_SPECS.github_search_issues.description,
+    GITHUB_ISSUE_TOOL_SPECS.github_search_issues.inputSchema,
     async ({ query, assignee, limit, updatedSince, repoPath }) => {
       try {
         const cwd = await resolveRepoRoot((repoPath ?? '').trim() || process.cwd());
@@ -150,8 +117,8 @@ export function registerGithubIssueTools(server: McpServer): void {
 
   server.tool(
     'github_list_projects',
-    'List open GitHub Projects for you and the repo owner (title, number, id). Needs read:project (`gh auth refresh -s read:project`).',
-    { repoPath: repoPathSchema },
+    GITHUB_ISSUE_TOOL_SPECS.github_list_projects.description,
+    GITHUB_ISSUE_TOOL_SPECS.github_list_projects.inputSchema,
     async ({ repoPath }) => {
       try {
         const blocked = await cursorIssueBlock(repoPath);
@@ -165,8 +132,8 @@ export function registerGithubIssueTools(server: McpServer): void {
 
   server.tool(
     'github_get_issue',
-    'Get a GitHub issue (#123 or URL): body, comments, state, projects, attachments. projectsError: usually missing read:project.',
-    { id: z.string(), include: mcpIssueIncludeSchema, repoPath: repoPathSchema },
+    GITHUB_ISSUE_TOOL_SPECS.github_get_issue.description,
+    GITHUB_ISSUE_TOOL_SPECS.github_get_issue.inputSchema,
     async ({ id, include, repoPath }) => {
       try {
         const blocked = await cursorIssueBlock(repoPath);
@@ -180,12 +147,8 @@ export function registerGithubIssueTools(server: McpServer): void {
 
   server.tool(
     'github_download_attachment',
-    'Download a GitHub issue attachment into `.context/attachments/`. Returns its worktree-relative path.',
-    {
-      url: z.string().describe('github.com/user-attachments or githubusercontent.com URL.'),
-      name: z.string().optional(),
-      repoPath: repoPathSchema,
-    },
+    GITHUB_ISSUE_TOOL_SPECS.github_download_attachment.description,
+    GITHUB_ISSUE_TOOL_SPECS.github_download_attachment.inputSchema,
     async ({ url, name, repoPath }) => {
       try {
         return text(await downloadGitHubIssueAttachment({ url, name }, { repoPath }));
@@ -197,55 +160,15 @@ export function registerGithubIssueTools(server: McpServer): void {
 
   server.tool(
     'github_comment',
-    'Comment on a GitHub issue (#123 or URL), or on a pull request with review. ' +
-      REVIEW_WRITE_RULE,
-    {
-      id: z.string(),
-      body: z.string(),
-      review: z
-        .enum(['comment', 'approve', 'request_changes'])
-        .optional()
-        .describe('Pull request only: comment, approve, or request_changes.'),
-      repoPath: repoPathSchema,
-    },
+    GITHUB_ISSUE_TOOL_SPECS.github_comment.description,
+    GITHUB_ISSUE_TOOL_SPECS.github_comment.inputSchema,
     async (input) => postGitHubComment(input),
   );
 
-  const relationInputSchema = z.object({
-    type: z.string().describe('blocks or blockedBy, from this issue\'s view.'),
-    issue: z.string().describe('#123 or URL.'),
-  });
-
   server.tool(
     'github_update_issue',
-    'Update a GitHub issue (#123 or URL). Relations need `gh` 2.94+. ' + REVIEW_WRITE_RULE,
-    {
-      id: z.string(),
-      title: z.string().optional(),
-      body: z.string().optional(),
-      state: z.string().optional().describe('open or closed'),
-      labels: z
-        .array(z.string())
-        .optional()
-        .describe('Replaces all labels; [] clears.'),
-      project: z
-        .string()
-        .nullable()
-        .optional()
-        .describe('Project title, or "none" to remove all.'),
-      parent: z
-        .string()
-        .nullable()
-        .optional()
-        .describe('#123 or URL, or "none".'),
-      relations: z
-        .array(relationInputSchema)
-        .optional(),
-      removeRelations: z
-        .array(relationInputSchema)
-        .optional(),
-      repoPath: repoPathSchema,
-    },
+    GITHUB_ISSUE_TOOL_SPECS.github_update_issue.description,
+    GITHUB_ISSUE_TOOL_SPECS.github_update_issue.inputSchema,
     async (args) => {
       try {
         const blocked = await cursorIssueBlock(args.repoPath);
@@ -259,13 +182,8 @@ export function registerGithubIssueTools(server: McpServer): void {
 
   server.tool(
     'github_create_issue',
-    'Create a GitHub issue.',
-    {
-      title: z.string(),
-      body: z.string().optional(),
-      parent: z.string().optional().describe('Parent #123 or URL: marks this spin-off in the body.'),
-      repoPath: repoPathSchema,
-    },
+    GITHUB_ISSUE_TOOL_SPECS.github_create_issue.description,
+    GITHUB_ISSUE_TOOL_SPECS.github_create_issue.inputSchema,
     async (args) => {
       try {
         const blocked = await cursorIssueBlock(args.repoPath);

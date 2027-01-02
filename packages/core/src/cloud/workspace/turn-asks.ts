@@ -105,7 +105,8 @@ export async function cloudCanUseTool(ctx: TurnAskContext, request: CanUseTool, 
     return decided.approved ? goOn() : deny(decided.message);
   }
 
-  // Sideboard's own tools here only ask the person or refuse, so Plan mode does not block them. An ask rule still asks.
+  // Sideboard's own tools here ask the person, refuse, or judge the call themselves (the GitHub issue
+  // tools refuse a change in Plan mode, and the cloud host holds each to the launch). An ask rule still asks.
   if (request.toolName.startsWith('mcp__sideboard__') && request.decisionReasonType !== 'rule') return allow();
 
   const result = await claudePermissionResult({

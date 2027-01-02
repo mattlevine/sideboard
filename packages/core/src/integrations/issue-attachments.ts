@@ -183,14 +183,14 @@ export function mergeIssueAttachments(
   return out;
 }
 
-function extensionForContentType(contentType: string | undefined, name: string): string {
+export function extensionForContentType(contentType: string | undefined, name: string): string {
   if (extname(name)) return name;
   const mime = (contentType ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
   const ext = EXT_BY_MIME[mime];
   return ext ? `${name}${ext}` : name;
 }
 
-function assertNotHtml(contentType: string | undefined, url: string): void {
+export function assertNotHtml(contentType: string | undefined, url: string): void {
   const mime = (contentType ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
   if (mime === 'text/html' || mime === 'application/xhtml+xml') {
     throw new Error(

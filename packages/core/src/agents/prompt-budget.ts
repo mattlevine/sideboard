@@ -355,7 +355,11 @@ export function renderToolDescriptions(): {
       ) {
         mcpRegistrations += 1;
         const own: string[] = [textOf(node.arguments[1]!, sf, 0)];
-        for (const arg of node.arguments.slice(2)) collectDescribeCalls(arg, sf, own);
+        for (const arg of node.arguments.slice(2)) {
+          // A schema shared from another module (`SPECS.tool.inputSchema`) is read where it is written.
+          const shared = ts.isPropertyAccessExpression(arg) ? resolveProperty(arg, sf) : null;
+          collectDescribeCalls(shared?.node ?? arg, shared?.sf ?? sf, own);
+        }
         parts.push(...own);
         const name = node.arguments[0]!;
         if (ts.isStringLiteral(name)) (byTool[name.text] ??= []).push(...own);
@@ -432,6 +436,22 @@ function resolveIdentifier(name: string, sf: ts.SourceFile): Resolved | null {
   return null;
 }
 
+/** `a.b.c`, where `a` is an object literal this or an imported module declares. */
+function resolveProperty(node: ts.PropertyAccessExpression, sf: ts.SourceFile): Resolved | null {
+  const base = ts.isIdentifier(node.expression)
+    ? resolveIdentifier(node.expression.text, sf)
+    : ts.isPropertyAccessExpression(node.expression)
+      ? resolveProperty(node.expression, sf)
+      : null;
+  const obj = base && unwrap(base.node);
+  if (!base || !obj || !ts.isObjectLiteralExpression(obj)) return null;
+  const prop = obj.properties.find(
+    (p): p is ts.PropertyAssignment =>
+      ts.isPropertyAssignment(p) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && p.name.text === node.name.text,
+  );
+  return prop ? { node: prop.initializer, sf: base.sf } : null;
+}
+
 /** `{ … } as const` → the object literal. */
 function unwrap(node: ts.Expression): ts.Expression {
   return ts.isAsExpression(node) ? unwrap(node.expression) : node;
@@ -458,19 +478,9 @@ function textOf(node: ts.Expression, sf: ts.SourceFile, depth: number): string {
       const hit = resolveIdentifier(n.text, sf);
       if (hit) return textOf(hit.node, hit.sf, depth + 1);
     }
-    if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression)) {
-      const hit = resolveIdentifier(n.expression.text, sf);
-      const obj = hit && unwrap(hit.node);
-      const prop =
-        obj && ts.isObjectLiteralExpression(obj)
-          ? obj.properties.find(
-              (p): p is ts.PropertyAssignment =>
-                ts.isPropertyAssignment(p) &&
-                (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) &&
-                p.name.text === n.name.text,
-            )
-          : undefined;
-      if (prop && hit) return textOf(prop.initializer, hit.sf, depth + 1);
+    if (ts.isPropertyAccessExpression(n)) {
+      const hit = resolveProperty(n, sf);
+      if (hit) return textOf(hit.node, hit.sf, depth + 1);
     }
   }
   unresolved += 1;

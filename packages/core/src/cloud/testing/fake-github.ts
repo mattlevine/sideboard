@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Kind, parse, valueFromASTUntyped, type FieldNode, type OperationDefinitionNode } from 'graphql';
+import { fakeIssues } from './fake-github-issues.js';
 
 /**
  * GitHub as the cloud host's proxy sees it, in one process (docs/system/self-hosted-cloud.md
@@ -75,6 +76,7 @@ export async function startFakeGithub(repoNames: string[] = ['owner/repo', 'owne
   const queued = new Set<string>(); // `repo:branch` that requires a merge queue
   const merges: { repo: string; pr: number; sha: string; via: 'rest' | 'graphql' }[] = [];
   const state = { now: () => Date.now() };
+  const issues = fakeIssues();
 
   const sha = (repo: string, branch: string): string | null => {
     try {
@@ -270,6 +272,7 @@ export async function startFakeGithub(repoNames: string[] = ['owner/repo', 'owne
       if (!holds) return send(res, 401, { message: 'Bad credentials' });
       return graphql(res, holds, json());
     }
+    if (issues.handle(req, res, url, raw, holds)) return;
     if ((m = /^\/repos\/([^/]+\/[^/]+)(\/.*)?$/.exec(url.pathname))) {
       const repo = m[1]!;
       const tail = m[2] ?? '';
@@ -326,6 +329,7 @@ export async function startFakeGithub(repoNames: string[] = ['owner/repo', 'owne
       return code;
     },
     installed,
+    issues,
     tokens,
     requests,
     prs,
